@@ -139,6 +139,25 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_loop_blocks() {
+    assert_same_output("\
+fn main() {
+    var i = 0
+    loop {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 6 {
+            break
+        }
+        print(i)
+    }
+}
+");
+}
+
+#[test]
 fn lowers_and_matches_break_in_nested_if() {
     assert_same_output("\
 fn main() {

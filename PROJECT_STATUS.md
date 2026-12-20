@@ -4,8 +4,8 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 5 — optimization flags and benchmarks: complete.**
-Next: `loop`, standard library design, or further optimizer work.
+**Milestone 5.5 — `loop`: complete.**
+Next: standard library design or further optimizer work.
 
 ## Completed features
 
@@ -30,10 +30,11 @@ Next: `loop`, standard library design, or further optimizer work.
   immutable-assignment detection (E0001, E0300–E0303, E0400, E0403–E0406,
   E0500). `break`/`continue` outside a loop are rejected with `E0202`; `for`
   range bounds must be `Int` (E0400), and the loop variable is immutable and
-  scoped to the body.
+  scoped to the body. All three loop forms (`while`, `for`, `loop`) are
+  checked.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
-  `break`/`continue` in `while` and `for` loops; runtime checks kept as
+  `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
   defensive post-conditions (E0401, E0402, E0600). Its value arithmetic
   (`apply_binary`/`apply_unary`, `Value`, `ValueType`) is shared with the IR
   evaluator so both execution paths compute identically.
@@ -45,7 +46,7 @@ Next: `loop`, standard library design, or further optimizer work.
   `if` arms all return get no unreachable merge. `break`/`continue` lower to
   jumps to the loop's end/step blocks via a loop stack; `for` ranges lower
   to a counter slot with a separate step block so `continue` still advances
-  the counter.
+  the counter; `loop` lowers to a body block with a back edge.
 - IR validator: proves every slot/value/parameter is typed, every block has
   a terminator, jumps target existing blocks, operands match operator rules,
   calls match signatures, and return types match declarations (E0700–E0711).
@@ -82,29 +83,27 @@ None. Milestone 4 is closed.
 
 ## Not implemented
 
-- Optimizer flag plumbing (`kyro build --release` and friends); LLVM
-  optimization passes run only at clang's default level.
 - Memory model enforcement, references, heap/arena allocation.
-- `loop`, structs, enums, pattern matching, arrays, tuples, slices, modules,
+- Structs, enums, pattern matching, arrays, tuples, slices, modules,
   generics, traits, closures, methods, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
-  runner, LSP, benchmarks.
+  runner, LSP.
 - Profiles (`debug`, `release`, `release-lto`, `size`, `pgo`).
 
 ## Test results
 
-`cargo test --workspace` — **172 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **177 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
 |-------|-------|
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
-| kyro-parser | 22 |
-| kyro-semantics | 40 |
-| kyro-interpreter | 37 |
-| kyro-ir (faithfulness + validator) | 27 |
-| kyro-codegen-llvm (native execution) | 5 |
+| kyro-parser | 23 |
+| kyro-semantics | 41 |
+| kyro-interpreter | 38 |
+| kyro-ir (faithfulness + validator) | 28 |
+| kyro-codegen-llvm (native execution) | 6 |
 | kyro-cli (integration) | 18 |
 
 ## Performance measurements
@@ -164,7 +163,7 @@ checked semantics only where the codegen guards provide them.`
 
 ## Next tasks
 
-1. Language gaps before more backend work: `loop` (unbounded loops with
-   `break`), then the standard library design.
+1. Standard library design and implementation (string helpers, math, I/O
+   beyond `print`).
 2. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

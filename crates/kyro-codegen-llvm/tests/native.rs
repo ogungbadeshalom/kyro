@@ -94,6 +94,28 @@ fn main() {
 }
 
 #[test]
+fn builds_loop_native() {
+    let src = "\
+fn main() {
+    var i = 0
+    loop {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 7 {
+            break
+        }
+        print(i)
+    }
+}
+";
+    let expected = "1\n3\n5\n7\n";
+    assert_eq!(native_output(src, "kyro-native-loop.exe"), expected);
+    assert_eq!(native_output(src, "kyro-native-loop.exe"), interpreter_output(src));
+}
+
+#[test]
 fn builds_recursion_native() {
     let src = "\
 fn fib(n: Int) -> Int {

@@ -108,5 +108,13 @@ Acceptance evidence:
 - [ ] Full profile matrix (`debug`, `release`, `release-lto`, `size`, `pgo`).
 - [ ] Reproducible benchmark suites and published methodology.
 
+## Milestone 5.5 — `loop` (done)
+
+- [x] Lexer: `loop` moves from reserved to implemented.
+- [x] Parser: `loop` block statement (`loop { ... }`).
+- [x] Semantics: `break`/`continue` valid inside `loop` (loop-depth counter).
+- [x] Interpreter, IR lowering (back-edge block), and native codegen all
+      handle `loop`; faithfulness test compares AST, IR, and native output.
+
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

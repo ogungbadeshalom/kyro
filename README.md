@@ -3,12 +3,13 @@
 Kyro is a performance-first, statically typed programming language compiled
 ahead of time to native machine code through LLVM.
 
-**Status: native compiler (milestone 4).** The front end — lexer, parser,
+**Status: native compiler (milestone 5.5).** The front end — lexer, parser,
 static type checker — works, programs run on a tree-walking interpreter,
 every program lowers to a validated typed IR that is proven to execute
 identically, and `kyro build` compiles programs to native executables
-through LLVM (textual IR + the `clang` driver, LLVM 17.0.6). There is no
-memory-safety guarantee yet.
+through LLVM (textual IR + the `clang` driver, LLVM 17.0.6; `--release`
+maps to `-O2`). The language has `while`, `for ... in` ranges, and `loop`
+with `break`/`continue`. There is no memory-safety guarantee yet.
 See [PROJECT_STATUS.md](PROJECT_STATUS.md) for exactly what works.
 
 ## Quick start

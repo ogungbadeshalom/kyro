@@ -92,6 +92,11 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    Loop {
+        /// Unbounded; only `break` exits.
+        body: Block,
+        span: Span,
+    },
     Break {
         span: Span,
     },
@@ -109,6 +114,7 @@ impl Stmt {
             | Stmt::If { span, .. }
             | Stmt::While { span, .. }
             | Stmt::For { span, .. }
+            | Stmt::Loop { span, .. }
             | Stmt::Break { span }
             | Stmt::Continue { span } => *span,
             Stmt::Expr(expr) => expr.span(),

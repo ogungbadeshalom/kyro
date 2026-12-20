@@ -412,7 +412,7 @@ impl<'a> Checker<'a> {
                         "E0202",
                         format!("`{keyword}` outside of a loop"),
                         *span,
-                        format!("`{keyword}` is only valid inside a `while` or `for` loop"),
+                        format!("`{keyword}` is only valid inside a `while`, `for`, or `loop`"),
                     );
                 }
             }
@@ -430,6 +430,11 @@ impl<'a> Checker<'a> {
                         condition.span(),
                     );
                 }
+                self.loop_depth += 1;
+                self.check_block(body);
+                self.loop_depth -= 1;
+            }
+            Stmt::Loop { body, .. } => {
                 self.loop_depth += 1;
                 self.check_block(body);
                 self.loop_depth -= 1;
@@ -1026,6 +1031,21 @@ fn main() {
             continue
         }
         if i > 5 {
+            break
+        }
+    }
+    print(i)
+}");
+    }
+
+    #[test]
+    fn accepts_loop_blocks() {
+        ok("\
+fn main() {
+    var i = 0
+    loop {
+        i = i + 1
+        if i > 3 {
             break
         }
     }

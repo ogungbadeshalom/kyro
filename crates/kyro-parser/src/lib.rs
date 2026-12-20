@@ -292,6 +292,7 @@ impl<'a> Parser<'a> {
             TokenKind::Let | TokenKind::Var => self.let_stmt(),
             TokenKind::Return => self.return_stmt(),
             TokenKind::If => self.if_stmt(),
+            TokenKind::Loop => self.loop_stmt(),
             TokenKind::While => self.while_stmt(),
             TokenKind::For => self.for_stmt(),
             TokenKind::Break => self.simple_stmt(|span| Stmt::Break { span }),
@@ -421,6 +422,13 @@ impl<'a> Parser<'a> {
             body,
             span,
         })
+    }
+
+    fn loop_stmt(&mut self) -> Option<Stmt> {
+        let keyword = self.bump();
+        let body = self.block();
+        let span = keyword.span.merge(body.span);
+        Some(Stmt::Loop { body, span })
     }
 
     fn for_stmt(&mut self) -> Option<Stmt> {
@@ -801,6 +809,15 @@ mod tests {
             panic!("expected while");
         };
         assert!(matches!(loop_body.statements[0], Stmt::Continue { .. }));
+    }
+
+    #[test]
+    fn parses_loop_blocks() {
+        let program = clean("fn f() {\nloop {\nbreak\n}\n}");
+        assert!(matches!(
+            program.functions[0].body.statements[0],
+            Stmt::Loop { .. }
+        ));
     }
 
     #[test]

@@ -545,6 +545,23 @@ impl<'a> Lowerer<'a> {
                     *span,
                 ),
             },
+            Stmt::Loop { body, .. } => {
+                let body_block = self.builder.new_block();
+                let end_block = self.builder.new_block();
+
+                self.builder.jump(body_block);
+                self.loop_stack.push((body_block, end_block));
+                self.builder.switch_to(body_block);
+                self.lower_block(body);
+                self.loop_stack.pop();
+                if !self.builder.is_terminated() {
+                    // Unbounded loop: fall-through goes back to the top. A
+                    // body that always returns needs no back edge.
+                    self.builder.jump(body_block);
+                }
+
+                self.builder.switch_to(end_block);
+            }
             Stmt::For {
                 name,
                 name_span,

@@ -13,13 +13,14 @@ type        = IDENT ;
 
 block       = "{" NEWLINE* { statement NEWLINE* } "}" ;
 
-statement   = let | assign | return | if | while | for | break | continue | expr ;
+statement   = let | assign | return | if | while | for | loop | break | continue | expr ;
 let         = ( "let" | "var" ) IDENT [ ":" type ] "=" expr ;
 assign      = IDENT "=" expr ;
 return      = "return" [ expr ] ;
 if          = "if" expr block [ "else" ( if | block ) ] ;
 while       = "while" expr block ;
 for         = "for" IDENT "in" expr ".." expr block ;
+loop        = "loop" block ;
 break       = "break" ;
 continue    = "continue" ;
 
@@ -49,11 +50,11 @@ args        = expr { "," NEWLINE* expr } [ "," ] NEWLINE* ;
 
 ## Reserved words
 
-`struct enum match loop import pub const` are lexed as
+`struct enum match import pub const` are lexed as
 keywords and rejected by the parser with `E0202` ("reserved and not
 implemented yet"). They cannot be used as identifiers. `break`/`continue`
-(Milestone 3.5) and `for`/`in`/`..` (Milestone 3.6) are now part of the
-language.
+(Milestone 3.5), `for`/`in`/`..` (Milestone 3.6), and `loop` (Milestone 5.5)
+are now part of the language.
 
 ## Notes on the implemented parser
 
@@ -65,6 +66,6 @@ language.
 - Call targets are plain identifiers (`IDENT "(" ... ")"`), not general
   expressions.
 
-Not in the grammar yet: `for`, `struct`, `enum`, `match`, `loop`,
+Not in the grammar yet: `struct`, `enum`, `match`,
 `import`, `pub`, `const`, module paths, method calls, array and
 tuple types, generic parameters.

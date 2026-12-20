@@ -32,10 +32,10 @@ fn main() {
 - **Comments**: `//` to end of line. Block comments are not implemented.
 - **Identifiers**: ASCII letter or `_`, followed by ASCII letters, digits, or
   `_`.
-- **Keywords (implemented)**: `fn let var return if else while for in break continue
-  true false`.
-- **Keywords (reserved, rejected with `E0202`)**: `struct enum match loop
-  import pub const`.
+- **Keywords (implemented)**: `fn let var return if else while for in break
+  continue loop true false`.
+- **Keywords (reserved, rejected with `E0202`)**: `struct enum match import
+  pub const`.
 - **Integer literals**: decimal digits with optional `_` separators, must fit
   in `Int` (signed 64-bit).
 - **Float literals**: `1.5`, `1e10`, `1.5e-3` — a `.` is part of the number
@@ -111,10 +111,27 @@ while running {
 
 The condition must be `Bool`. `break` exits the loop immediately; `continue`
 skips the rest of the body and re-tests the condition. Both are valid inside
-`while` and `for` loops; using them elsewhere is a compile-time error. `loop`
-is reserved and not implemented.
+`while`, `for`, and `loop`; using them elsewhere is a compile-time error.
 
-### 4.6 `for ... in` integer ranges
+### 4.6 `loop`
+
+```kyro
+var i = 0
+loop {
+    i = i + 1
+    if i > 3 {
+        break
+    }
+}
+```
+
+An unbounded loop: the body repeats until `break` (or a `return`) exits it.
+`continue` jumps back to the top. Since there is no condition, `break` is the
+only way out; a `loop` body that contains no `break` or `return` never
+terminates. `break` and `continue` are valid inside `loop` as in the other
+loop forms.
+
+### 4.7 `for ... in` integer ranges
 
 ```kyro
 for i in 0..5 {
@@ -128,7 +145,7 @@ scoped to the body: assigning to it is `E0403`, and reading it after the loop
 is `E0001`. Equal bounds run the body zero times. `break` and `continue`
 work as in `while`; `continue` still advances the counter.
 
-### 4.7 `break` and `continue`
+### 4.8 `break` and `continue`
 
 ```kyro
 while true {
@@ -146,7 +163,7 @@ while true {
 and take no operands. The checker rejects them outside any loop (`E0202`),
 including inside an `if` that is itself not in a loop.
 
-### 4.8 Expression statements
+### 4.9 Expression statements
 
 A call such as `print(x)` is an expression statement. Any other expression is
 evaluated and discarded.
@@ -230,12 +247,12 @@ Notes:
 
 ## 8. Not implemented (planned)
 
-`loop`, structs, enums, pattern matching,
+structs, enums, pattern matching,
 arrays, slices, tuples, modules/imports, generics, traits, closures,
 methods, first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
-FFI, native code generation. (Static type checking is implemented as of
-Milestone 2; `break`/`continue` as of Milestone 3.5; `for ... in` integer
-ranges as of Milestone 3.6.)
+FFI. (Static type checking is implemented as of Milestone 2; `break`/
+`continue` as of Milestone 3.5; `for ... in` integer ranges as of Milestone
+3.6; `loop` as of Milestone 5.5; native code generation as of Milestone 4.)
 
 See [roadmap.md](roadmap.md).

@@ -425,6 +425,16 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            Stmt::Loop { body, .. } => {
+                loop {
+                    match self.block(body)? {
+                        Flow::Normal | Flow::Continue => {}
+                        Flow::Break => break,
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
             Stmt::For {
                 name,
                 start,
@@ -1015,6 +1025,26 @@ fn main() {
         // i runs 1..10; break fires at i == 10 (even, so `continue` fires
         // first at 10? No: 10 % 2 == 0 continues, then i = 11 breaks).
         assert_eq!(output(src), "11\n25\n");
+    }
+
+    #[test]
+    fn loop_blocks_run_until_break() {
+        let src = "\
+fn main() {
+    var i = 0
+    loop {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 6 {
+            break
+        }
+        print(i)
+    }
+}
+";
+        assert_eq!(output(src), "1\n3\n5\n");
     }
 
     #[test]
