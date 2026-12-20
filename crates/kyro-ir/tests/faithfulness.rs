@@ -380,6 +380,52 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_struct_returns() {
+    assert_same_output("\
+struct Point { x: Int, y: Int }
+
+fn make(x: Int, y: Int) -> Point {
+    return Point { x: x, y: y }
+}
+
+fn swap(p: Point) -> Point {
+    return Point { x: p.y, y: p.x }
+}
+
+fn main() {
+    let p = make(3, 4)
+    print(p.x + p.y)
+    let s = swap(p)
+    print(s.x)
+    print(s.y)
+    print(make(10, 20).x)
+    var r = make(1, 1)
+    r = swap(r)
+    print(r.x)
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_struct_return_from_literal_binding() {
+    // Returning a struct held in a variable, not a literal.
+    assert_same_output("\
+struct Counter { n: Int }
+
+fn bump(c: Counter) -> Counter {
+    var out = c
+    out.n = out.n + 1
+    return out
+}
+
+fn main() {
+    let c = bump(Counter { n: 41 })
+    print(c.n)
+}
+");
+}
+
+#[test]
 fn matches_integer_overflow_error() {
     let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
     assert_eq!(ast_code, "E0402");
@@ -452,7 +498,7 @@ fn validator_catches_a_missing_terminator() {
     use kyro_ir::{Constant, FunctionBuilder, Instruction, ValueType};
 
     // Build a function whose block has instructions but no terminator.
-    let mut builder = FunctionBuilder::new("broken", Span::point(0), ValueType::Int);
+    let mut builder = FunctionBuilder::new("broken", Span::point(0), vec![ValueType::Int]);
     let value = builder.constant(Constant::Int(1), Span::point(0));
     let doubled = builder.binary(BinaryOp::Add, value, value, Span::point(0));
     assert_eq!(doubled, kyro_ir::ValueId(1));
@@ -480,12 +526,12 @@ fn validator_catches_type_mismatch_in_store() {
     use kyro_diagnostics::Span;
     use kyro_ir::{Constant, FunctionBuilder, ValueType};
 
-    let mut builder = FunctionBuilder::new("mismatch", Span::point(0), ValueType::Unit);
+    let mut builder = FunctionBuilder::new("mismatch", Span::point(0), vec![ValueType::Unit]);
     let slot = builder.add_slot("text", ValueType::Str, true, Span::point(0));
     let number = builder.constant(Constant::Int(1), Span::point(0));
     builder.store(slot, number, Span::point(0));
     let unit = builder.constant(Constant::Unit, Span::point(0));
-    builder.ret(unit, Span::point(0));
+    builder.ret(vec![unit], Span::point(0));
 
     let function = builder.finish();
     let module = kyro_ir::Module {
@@ -503,12 +549,12 @@ fn validator_catches_an_untyped_slot_reference() {
     use kyro_diagnostics::Span;
     use kyro_ir::{Constant, FunctionBuilder, ValueType};
 
-    let mut builder = FunctionBuilder::new("badload", Span::point(0), ValueType::Unit);
+    let mut builder = FunctionBuilder::new("badload", Span::point(0), vec![ValueType::Unit]);
     let missing = kyro_ir::SlotId(99);
     let loaded = builder.load(missing, Span::point(0));
     let _ = loaded;
     let unit = builder.constant(Constant::Unit, Span::point(0));
-    builder.ret(unit, Span::point(0));
+    builder.ret(vec![unit], Span::point(0));
 
     let function = builder.finish();
     let module = kyro_ir::Module {

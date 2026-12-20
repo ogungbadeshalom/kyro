@@ -205,9 +205,13 @@ fn main() {
   or `r = q` on a `var`).
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
-- **Not supported yet**: functions returning structs (the interpreter accepts
-  them, but lowering/`kyro build` does not — a future milestone), nested
-  struct fields, methods.
+- **Structs as return values** (Milestone 8): a function whose return type is
+  a struct returns all fields at once (`return Point { x: 1, y: 2 }` or
+  `return p`), and callers get a struct-typed value they can bind, pass on,
+  assign to, or read fields from (`make(3, 4).x` works directly). The IR
+  represents this as one return value per field; native codegen uses an
+  LLVM aggregate.
+- **Not supported yet**: nested struct fields, methods.
 
 ## 6. Expressions
 
@@ -307,7 +311,7 @@ FFI. (Static type checking is implemented as of Milestone 2; `break`/
 `continue` as of Milestone 3.5; `for ... in` integer ranges as of Milestone
 3.6; `loop` as of Milestone 5.5; native code generation as of Milestone 4;
 structs — declaration, literals, field access, field assignment, struct
-parameters and copies — as of Milestone 7. Functions returning structs are
-parsed and checked but not yet supported by the IR/codegen path.)
+parameters and copies — as of Milestone 7; struct-returning functions as of
+Milestone 8.)
 
 See [roadmap.md](roadmap.md).

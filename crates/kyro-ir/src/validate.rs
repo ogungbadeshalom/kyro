@@ -15,33 +15,33 @@ use crate::{BlockId, Function, Instruction, Module, SlotId, Terminator, ValueId}
 /// Validate every function in the module.
 pub fn validate(module: &Module) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let mut signatures: HashMap<String, (Vec<ValueType>, ValueType)> = HashMap::new();
-    signatures.insert("print".to_string(), (vec![], ValueType::Unit));
-    signatures.insert("abs".to_string(), (vec![ValueType::Int], ValueType::Int));
+    let mut signatures: HashMap<String, (Vec<ValueType>, Vec<ValueType>)> = HashMap::new();
+    signatures.insert("print".to_string(), (vec![], vec![ValueType::Unit]));
+    signatures.insert("abs".to_string(), (vec![ValueType::Int], vec![ValueType::Int]));
     signatures.insert(
         "min".to_string(),
-        (vec![ValueType::Int, ValueType::Int], ValueType::Int),
+        (vec![ValueType::Int, ValueType::Int], vec![ValueType::Int]),
     );
     signatures.insert(
         "max".to_string(),
-        (vec![ValueType::Int, ValueType::Int], ValueType::Int),
+        (vec![ValueType::Int, ValueType::Int], vec![ValueType::Int]),
     );
     signatures.insert(
         "sqrt".to_string(),
-        (vec![ValueType::Float], ValueType::Float),
+        (vec![ValueType::Float], vec![ValueType::Float]),
     );
     signatures.insert(
         "floor".to_string(),
-        (vec![ValueType::Float], ValueType::Float),
+        (vec![ValueType::Float], vec![ValueType::Float]),
     );
     signatures.insert(
         "ceil".to_string(),
-        (vec![ValueType::Float], ValueType::Float),
+        (vec![ValueType::Float], vec![ValueType::Float]),
     );
-    signatures.insert("len".to_string(), (vec![ValueType::Str], ValueType::Int));
+    signatures.insert("len".to_string(), (vec![ValueType::Str], vec![ValueType::Int]));
     for function in &module.functions {
         let params = function.params.iter().map(|p| p.ty).collect();
-        signatures.insert(function.name.clone(), (params, function.ret));
+        signatures.insert(function.name.clone(), (params, function.rets.clone()));
     }
     for function in &module.functions {
         validate_function(function, &signatures, &mut diagnostics);
@@ -51,7 +51,7 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
 
 fn validate_function(
     function: &Function,
-    signatures: &HashMap<String, (Vec<ValueType>, ValueType)>,
+    signatures: &HashMap<String, (Vec<ValueType>, Vec<ValueType>)>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let ctx = FnContext {
@@ -120,7 +120,7 @@ fn validate_function(
 
 struct FnContext<'a> {
     function: &'a Function,
-    signatures: &'a HashMap<String, (Vec<ValueType>, ValueType)>,
+    signatures: &'a HashMap<String, (Vec<ValueType>, Vec<ValueType>)>,
 }
 
 impl FnContext<'_> {
@@ -217,14 +217,14 @@ fn validate_instruction(
             }
             check_value(ctx, *target, operand_ty, span, diagnostics);
         }
-        Instruction::Call { target, callee, args, span } => {
+        Instruction::Call { targets, callee, args, span } => {
             match ctx.signatures.get(callee) {
                 None => diagnostics.push(Diagnostic::error(
                     "E0707",
                     format!("call to unknown function `{callee}`"),
                     *span,
                 )),
-                Some((params, ret)) if callee != "print" => {
+                Some((params, rets)) if callee != "print" => {
                     if args.len() != params.len() {
                         diagnostics.push(Diagnostic::error(
                             "E0708",
@@ -251,7 +251,20 @@ fn validate_instruction(
                             }
                         }
                     }
-                    check_value(ctx, *target, *ret, span, diagnostics);
+                    if targets.len() != rets.len() {
+                        diagnostics.push(Diagnostic::error(
+                            "E0708",
+                            format!(
+                                "`{callee}` returns {} value(s), call has {} target(s)",
+                                rets.len(),
+                                targets.len()
+                            ),
+                            *span,
+                        ));
+                    }
+                    for (target, ret) in targets.iter().zip(rets) {
+                        check_value(ctx, *target, *ret, span, diagnostics);
+                    }
                 }
                 Some(_) => {
                     // `print` accepts one argument of any type and yields Unit.
@@ -262,7 +275,9 @@ fn validate_instruction(
                             *span,
                         ));
                     }
-                    check_value(ctx, *target, ValueType::Unit, span, diagnostics);
+                    for target in targets {
+                        check_value(ctx, *target, ValueType::Unit, span, diagnostics);
+                    }
                 }
             }
         }
@@ -289,19 +304,34 @@ fn validate_terminator(
         }
     };
     match terminator {
-        Terminator::Return { value, span } => {
-            let value_ty = ctx.value_type(*value).unwrap_or(ValueType::Unit);
-            if value_ty != ctx.function.ret {
+        Terminator::Return { values, span } => {
+            let rets = &ctx.function.rets;
+            if values.len() != rets.len() {
                 diagnostics.push(Diagnostic::error(
                     "E0710",
                     format!(
-                        "`{}` returns `{}` but declares `{}`",
+                        "`{}` returns {} value(s) but declares {}",
                         ctx.function.name,
-                        value_ty.name(),
-                        ctx.function.ret.name()
+                        values.len(),
+                        rets.len()
                     ),
                     *span,
                 ));
+            }
+            for (value, ret) in values.iter().zip(rets) {
+                let value_ty = ctx.value_type(*value).unwrap_or(ValueType::Unit);
+                if value_ty != *ret {
+                    diagnostics.push(Diagnostic::error(
+                        "E0710",
+                        format!(
+                            "`{}` returns `{}` but declares `{}`",
+                            ctx.function.name,
+                            value_ty.name(),
+                            ret.name()
+                        ),
+                        *span,
+                    ));
+                }
             }
         }
         Terminator::Jump { target } => check_target(*target, ctx.function.name_span, diagnostics),

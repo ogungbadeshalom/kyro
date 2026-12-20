@@ -157,6 +157,33 @@ fn main() {
 }
 
 #[test]
+fn builds_struct_returns_native() {
+    let src = "\
+struct Point { x: Int, y: Int }
+
+fn make(x: Int, y: Int) -> Point {
+    return Point { x: x, y: y }
+}
+
+fn swap(p: Point) -> Point {
+    return Point { x: p.y, y: p.x }
+}
+
+fn main() {
+    let p = make(3, 4)
+    print(p.x + p.y)
+    let s = swap(p)
+    print(s.x)
+    print(s.y)
+    print(make(10, 20).x)
+}
+";
+    let expected = "7\n4\n3\n10\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-structret.exe"), expected);
+    assert_eq!(native_output(src, "kyro-native-structret.exe"), interpreter_output(src));
+}
+
+#[test]
 fn builds_builtins_native() {    let src = "\
 fn main() {
     print(abs(-5))

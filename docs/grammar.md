@@ -75,9 +75,8 @@ are now part of the language.
 - A struct literal is an identifier followed by `{` and a `field: expr`
   list (`Name { x: 1, y: 2 }`); an identifier followed by `(` is a call.
 - Postfix field access (`p.x`) chains (`p.x.y` is parsed, though nested
-  struct fields are not typeable yet — see language-spec.md) and also
-  applies to call results (`make().x` is parsed but not supported: calls
-  cannot return structs through the IR yet).
+  struct fields are not typeable yet — see language-spec.md) and applies
+  to call results (`make(3, 4).x`, supported since Milestone 8).
 
 Not in the grammar yet: `enum`, `match`,
 `import`, `pub`, `const`, module paths, method calls, array and

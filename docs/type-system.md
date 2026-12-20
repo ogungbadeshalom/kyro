@@ -23,8 +23,8 @@ errors.
 Struct types (Milestone 7) are names, not type constructors: two structs with
 identical field lists are still different types. A struct type is only
 usable where the six built-in types are: annotations, parameters, literals,
-field access, field assignment. Functions cannot return structs through the
-IR/codegen path yet.
+field access, field assignment. Functions can return structs (one value
+per field through the IR; an LLVM aggregate in native code).
 
 ## Core rules
 
@@ -46,7 +46,7 @@ IR/codegen path yet.
    struct names are valid annotations (`E0406` otherwise). Struct field
    types must be built-in types (`E0210`).
 
-## Struct rules (Milestone 7)
+- **Struct rules (Milestone 7, extended in Milestone 8)**
 
 - Declaration: `struct Name { field: Type, ... }`; duplicate struct or
   field-of-struct names are `E0215`/`E0211`; field types must be built-in
@@ -57,6 +57,9 @@ IR/codegen path yet.
   existing field (`E0213`).
 - Field assignment `c.x = v` requires a `var` struct binding (`E0403` on
   `let`) and a matching value type (`E0404`).
+- Struct returns (Milestone 8): the returned value must match the declared
+  struct type (`E0405` otherwise); the returned struct's fields travel as
+  one IR value per field.
 - Structs have no operator overloading: `==`, `+`, etc. on whole structs
   are `E0400`. Compare or combine fields instead.
 

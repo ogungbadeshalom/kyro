@@ -145,9 +145,26 @@ Acceptance evidence:
       test matches the interpreter.
 - [x] Faithfulness tests: struct parameter passing, field assignment,
       copy/reassign (AST interpreter, IR evaluator, and native execution).
-- Limitation: functions returning structs run on the interpreter but are
-  rejected by IR lowering with misleading diagnostics; a future milestone
-  (multi-value returns or a struct return convention) will lift this.
+
+## Milestone 8 — Struct returns (done)
+
+- [x] IR: `Function.rets` is a list, `Return` carries one value per field,
+      and `Call` has one target per returned field — the mirror of how
+      struct parameters and arguments already expanded field-wise.
+- [x] Lowering: struct returns expand per field (from literals, variables,
+      or call results); callers bind struct returns field-wise into the
+      same flattened slot layout as M7; `make(3, 4).x` reads the matching
+      target directly.
+- [x] Validator: per-target call checks (E0705/E0708) and per-value return
+      checks (E0710) against the new list signatures.
+- [x] Native codegen: multi-field returns become an LLVM aggregate
+      (`{ i64, i64, ... }` built with `insertvalue`, consumed with
+      `extractvalue`); single-field returns unchanged.
+- [x] Faithfulness tests: struct-returning functions through the AST
+      interpreter, IR evaluator, and native executables (make, swap, field
+      access on call results, struct-let/var binding of call results).
+- This closes the Milestone 7 limitation: functions returning structs were
+  interpreter-only before Milestone 8.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

@@ -334,8 +334,30 @@ fn format_float(v: f64) -> String {
     }
 }
 
+fn ret_type_name(function: &Function) -> String {
+    match function.rets.len() {
+        0 | 1 => type_name(
+            function
+                .rets
+                .first()
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit),
+        )
+        .to_string(),
+        _ => format!(
+            "{{ {} }}",
+            function
+                .rets
+                .iter()
+                .map(|ty| type_name(*ty))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 fn emit_function(out: &mut String, function: &Function, strings: &[String]) {
-    let _ = writeln!(out, "\ndefine {} @kyro_{}(", type_name(function.ret), function.name);
+    let _ = writeln!(out, "\ndefine {} @kyro_{}(", ret_type_name(function), function.name);
     // Parameters are named SSA values (%p0, %p1, ...) stored into their
     // slots at entry; Kyro's ValueId registers are minted per instruction.
     for (i, param) in function.params.iter().enumerate() {
@@ -376,14 +398,41 @@ fn emit_function(out: &mut String, function: &Function, strings: &[String]) {
             emit_instruction(out, function, instruction, strings);
         }
         match block.terminator.as_ref() {
-            Some(Terminator::Return { value, .. }) => {
-                let ty = function.value_types.get(value.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
-                let _ = writeln!(
-                    out,
-                    "  ret {} {}",
-                    type_name(ty),
-                    value_reg(*value)
-                );
+            Some(Terminator::Return { values, .. }) => {
+                match values.len() {
+                    0 => {
+                        let _ = writeln!(out, "  ret i1 false");
+                    }
+                    1 => {
+                        let ty = function
+                            .value_types
+                            .get(values[0].0)
+                            .copied()
+                            .unwrap_or(kyro_ir::ValueType::Unit);
+                        let _ = writeln!(out, "  ret {} {}", type_name(ty), value_reg(values[0]));
+                    }
+                    _ => {
+                        // Multi-field return: build the literal aggregate.
+                        let agg_ty = ret_type_name(function);
+                        let mut current = "undef".to_string();
+                        for (index, value) in values.iter().enumerate() {
+                            let ty = function
+                                .value_types
+                                .get(value.0)
+                                .copied()
+                                .unwrap_or(kyro_ir::ValueType::Unit);
+                            let reg = format!("%agg{}", index);
+                            let _ = writeln!(
+                                out,
+                                "  {reg} = insertvalue {agg_ty} {current}, {} {}, {index}",
+                                type_name(ty),
+                                value_reg(*value)
+                            );
+                            current = reg;
+                        }
+                        let _ = writeln!(out, "  ret {agg_ty} {current}");
+                    }
+                }
             }
             Some(Terminator::Jump { target }) => {
                 let _ = writeln!(out, "  br label %{}", block_label(*target));
@@ -482,8 +531,8 @@ fn emit_instruction(
                 }
             }
         }
-        Instruction::Call { target, callee, args, .. } => {
-            emit_call(out, function, *target, callee, args);
+        Instruction::Call { targets, callee, args, .. } => {
+            emit_call(out, function, targets, callee, args);
         }
     }
 }
@@ -535,10 +584,11 @@ fn emit_binary(
 fn emit_call(
     out: &mut String,
     function: &Function,
-    target: ValueId,
+    targets: &[ValueId],
     callee: &str,
     args: &[ValueId],
 ) {
+    let target = targets.first().copied().unwrap_or(ValueId(0));
     let target_str = value_reg(target);
     if callee == "print" {
         // Dispatch on the argument's type to the right runtime helper.
@@ -643,6 +693,59 @@ fn emit_call(
             return;
         }
         _ => {}
+    }
+
+    // User function call. A multi-target call receives a struct return
+    // value: call into an aggregate register, then extract one value per
+    // field target.
+    if targets.len() > 1 {
+        // The aggregate type comes from the callee's declared returns; the
+        // module is validated, so every function of that name shares it.
+        let field_tys: Vec<kyro_ir::ValueType> = targets
+            .iter()
+            .map(|t| {
+                function
+                    .value_types
+                    .get(t.0)
+                    .copied()
+                    .unwrap_or(kyro_ir::ValueType::Unit)
+            })
+            .collect();
+        let agg_ty = format!(
+            "{{ {} }}",
+            field_tys
+                .iter()
+                .map(|ty| type_name(*ty))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let args_text: Vec<String> = args
+            .iter()
+            .map(|arg| {
+                let ty = function
+                    .value_types
+                    .get(arg.0)
+                    .copied()
+                    .unwrap_or(kyro_ir::ValueType::Unit);
+                format!("{} {}", type_name(ty), value_reg(*arg))
+            })
+            .collect();
+        let agg_reg = format!("%callagg{}", target.0);
+        let _ = writeln!(
+            out,
+            "  {agg_reg} = call {agg_ty} @kyro_{callee}({})",
+            args_text.join(", ")
+        );
+        for (index, target) in targets.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "  {} = extractvalue {} {}, {index}",
+                value_reg(*target),
+                agg_ty,
+                agg_reg
+            );
+        }
+        return;
     }
 
     let function_ty = function

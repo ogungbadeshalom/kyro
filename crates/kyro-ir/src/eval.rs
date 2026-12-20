@@ -88,11 +88,11 @@ struct Machine<'a> {
 }
 
 enum Flow {
-    Return(Value),
+    Return(Vec<Value>),
 }
 
 impl<'a> Machine<'a> {
-    fn call(&mut self, function: &'a crate::Function, args: Vec<Value>) -> Result<Value, Diagnostic> {
+    fn call(&mut self, function: &'a crate::Function, args: Vec<Value>) -> Result<Vec<Value>, Diagnostic> {
         if self.depth >= MAX_CALL_DEPTH {
             return Err(Diagnostic::error(
                 "E0600",
@@ -116,7 +116,7 @@ impl<'a> Machine<'a> {
         let result = self.execute(function, &mut frame);
         self.depth -= 1;
         result.map(|flow| match flow {
-            Flow::Return(value) => value,
+            Flow::Return(values) => values,
         })
     }
 
@@ -145,8 +145,10 @@ impl<'a> Machine<'a> {
             }
 
             match block.terminator.as_ref() {
-                Some(Terminator::Return { value, .. }) => {
-                    return Ok(Flow::Return(registers[value.0].clone()));
+                Some(Terminator::Return { values, .. }) => {
+                    return Ok(Flow::Return(
+                        values.iter().map(|v| registers[v.0].clone()).collect(),
+                    ));
                 }
                 Some(Terminator::Jump { target }) => {
                     current = *target;
@@ -208,15 +210,18 @@ impl<'a> Machine<'a> {
                 let value = registers[operand.0].clone();
                 registers[target.0] = apply_unary(*op, value, *span)?;
             }
-            Instruction::Call { target, callee, args, span } => {
+            Instruction::Call { targets, callee, args, span } => {
                 let arg_values: Vec<Value> = args.iter().map(|arg| registers[arg.0].clone()).collect();
-                registers[target.0] = self.invoke(callee, arg_values, *span)?;
+                let results = self.invoke(callee, arg_values, *span)?;
+                for (target, value) in targets.iter().zip(results) {
+                    registers[target.0] = value;
+                }
             }
         }
         Ok(())
     }
 
-    fn invoke(&mut self, callee: &str, args: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
+    fn invoke(&mut self, callee: &str, args: Vec<Value>, span: Span) -> Result<Vec<Value>, Diagnostic> {
         if callee == "print" {
             if args.len() != 1 {
                 return Err(Diagnostic::error(
@@ -227,12 +232,11 @@ impl<'a> Machine<'a> {
             }
             self.output.push_str(&args[0].display());
             self.output.push('\n');
-            return Ok(Value::Unit);
+            return Ok(vec![Value::Unit]);
         }
 
-        match kyro_interpreter::eval_builtin(callee, &args, span)? {
-            Some(value) => return Ok(value),
-            None => {}
+        if let Some(value) = kyro_interpreter::eval_builtin(callee, &args, span)? {
+            return Ok(vec![value]);
         }
 
         let function = self.functions.get(callee).copied().ok_or_else(|| {

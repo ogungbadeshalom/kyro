@@ -42,7 +42,7 @@ fn main() {
     }
 
     for function in &module.functions {
-        println!("fn {} -> {}", function.name, function.ret.name());
+        println!("fn {} -> {:?}", function.name, function.rets);
         for (index, slot) in function.slots.iter().enumerate() {
             println!(
                 "  slot {}: {} : {} (mutable={})",
