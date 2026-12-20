@@ -2,6 +2,9 @@
 
 - Status: accepted
 - Date: 2026-12-20
+- Update: Milestone 2 delivered `kyro-semantics` as planned. The runtime
+  checks described below are now defensive post-conditions; the static
+  checker is the primary enforcement point.
 
 ## Context
 

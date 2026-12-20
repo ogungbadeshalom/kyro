@@ -10,8 +10,8 @@ records the evidence.
 | 1 | Lexer with spans, literals, diagnostics | M1 | **done** |
 | 2 | AST and parser with diagnostics | M1 | **done** |
 | 3 | Minimal tree-walking interpreter | M1 | **done** |
-| 4 | Static type system and name resolution (`kyro-semantics`) | M2 | next |
-| 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | planned |
+| 4 | Static type system and name resolution (`kyro-semantics`) | M2 | **done** |
+| 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | next |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | planned |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
@@ -36,18 +36,19 @@ Acceptance evidence:
 - [x] `cargo test --workspace` passes (86 tests at the time of writing).
 - [x] Documentation reflects what is implemented and what is not.
 
-## Milestone 2 — Static type checking (next)
+## Milestone 2 — Static type checking (done)
 
-- New crate `kyro-semantics`: symbol tables, scopes, duplicate detection,
-  function signatures, expression typing, return-path checking, static
-  arity and type diagnostics.
-- `kyro check` reports semantic errors without running the program.
-- Negative test suite: one test per error code and rule.
-- Interpreter consumes the checked program; undefined-variable and type
-  errors can no longer happen at run time.
-- `main` signature validated statically.
+- [x] New crate `kyro-semantics`: symbol tables, scopes, duplicate detection,
+      function signatures, expression typing, return-path checking, static
+      arity and type diagnostics.
+- [x] `kyro check` reports semantic errors without running the program.
+- [x] Negative test suite: one test per error code and rule (34 tests).
+- [x] Interpreter consumes the checked program; undefined-variable and type
+      errors can no longer happen at run time (its checks remain as defensive
+      post-conditions).
+- [x] `main` signature validated statically.
 
-## Milestone 3 — Kyro IR
+## Milestone 3 — Kyro IR (next)
 
 - `kyro-ir` with functions, blocks, typed instructions, terminators.
 - Lowering from the checked AST; an IR validator with its own tests.

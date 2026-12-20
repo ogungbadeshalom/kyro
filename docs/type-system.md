@@ -1,8 +1,12 @@
 # Kyro Type System
 
-Status: the type **rules** below are implemented by the interpreter at run
-time. Static checking is milestone 2 (`kyro-semantics`) and does not exist
-yet. When it lands, the same rules become compile-time errors.
+Status: the rules below are enforced **statically** by `kyro-semantics`
+before a program runs. The interpreter still checks them at run time as
+defensive post-conditions, but a program that passes `kyro check` cannot hit
+those errors again. `E0001`, `E0300`, `E0301`, `E0302`, `E0303`, `E0400`,
+`E0403`, `E0404`, `E0405`, `E0406`, and `E0500` are compile-time
+diagnostics; `E0401` (division by zero) and `E0402` (overflow) remain run-time
+errors.
 
 ## Built-in types
 

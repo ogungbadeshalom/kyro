@@ -149,16 +149,49 @@ verbatim; `Char` as itself; `Unit` as `()`.
 
 ## 7. Execution model (current)
 
-`kyro run` lexes, parses, and interprets the program with a tree-walking
-interpreter. Before interpretation a program is rejected if it has lexical or
-syntax errors. Name, type, and arity errors are detected when the offending
-code runs, because the static checker does not exist yet.
+`kyro run` runs the program through the full front end, then interprets it:
+
+1. Lexer and parser — lexical and syntax errors stop the pipeline.
+2. `kyro-semantics` — resolves names, checks scopes, annotations, call
+   signatures, argument types, return types, return paths on every branch,
+   operator operand types, and the `main` signature. Any diagnostic stops the
+   pipeline; nothing is executed.
+3. Tree-walking interpreter — executes the checked program.
+
+```text
+$ kyro check main.kyro     # lex + parse + static checks, nothing executed
+$ kyro run main.kyro       # all of the above, then execute
+```
+
+`kyro check` reports the same semantic diagnostics as `kyro run` (E0001,
+E03xx, E04xx, E0500) without running anything.
+
+Rules enforced statically:
+
+- Every variable must be declared before use and is scoped to its block
+  (`E0001`); inner blocks may shadow outer bindings.
+- Assignments require a `var` binding (`E0403`) and the same type (`E0400`).
+- Type annotations, arguments, conditions, operands, and return values must
+  match the rules in [type-system.md](type-system.md).
+- A function with a non-`Unit` return type must return on every path
+  (`E0405`).
+- Duplicate functions (`E0302`), duplicate parameters (`E0303`), redefining
+  `print` (`E0302`), and an invalid or missing `main` (`E0500`) are errors.
+- Unknown type names are `E0406`.
+
+Runtime errors that remain:
+
+- Integer overflow (`E0402`) and integer division/remainder by zero
+  (`E0401`).
+- Call depth above 512 frames (`E0600`).
+
+Notes:
 
 - Evaluation order: left to right, except that `&&`/`||` may skip the right
-  operand.
-- Call depth is capped at 512 frames (`E0600`); exceeding it is a runtime
-  error, not a crash.
+  operand. Both operands are still type-checked.
 - `print` output produced before a runtime error is still written.
+- A function call's result may be discarded; `Unit` results cannot be used as
+  operands (`E0400`).
 
 ## 8. Not implemented (planned)
 

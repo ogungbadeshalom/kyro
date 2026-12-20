@@ -14,3 +14,4 @@ kyro-diagnostics = { path = "../kyro-diagnostics" }
 kyro-interpreter = { path = "../kyro-interpreter" }
 kyro-lexer = { path = "../kyro-lexer" }
 kyro-parser = { path = "../kyro-parser" }
+kyro-semantics = { path = "../kyro-semantics" }

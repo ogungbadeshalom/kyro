@@ -13,10 +13,10 @@ source (.kyro)
   -> system linker     native executable
 ```
 
-Milestone 1 implements the first two stages plus a temporary interpreter:
+Milestone 2 implements the first three stages plus a temporary interpreter:
 
 ```text
-source -> lexer -> parser -> kyro-interpreter (tree-walking)
+source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (tree-walking)
 ```
 
 ## Crates and responsibilities
@@ -27,12 +27,12 @@ source -> lexer -> parser -> kyro-interpreter (tree-walking)
 | `kyro-lexer` | tokens, literal decoding, lexical diagnostics | diagnostics |
 | `kyro-ast` | untyped syntax tree with spans | diagnostics |
 | `kyro-parser` | recursive-descent statements, Pratt expressions, error recovery | ast, diagnostics, lexer |
+| `kyro-semantics` | name resolution, scopes, type checking, return-path analysis | ast, diagnostics |
 | `kyro-interpreter` | temporary executable semantics | ast, diagnostics |
 | `kyro-cli` | `kyro run / check / new / version` | all of the above |
 
 Planned crates (not created until they have a defined responsibility):
-`kyro-semantics`, `kyro-ir`, `kyro-optimizer`, `kyro-codegen-llvm`,
-`kyro-runtime`.
+`kyro-ir`, `kyro-optimizer`, `kyro-codegen-llvm`, `kyro-runtime`.
 
 ## Design rules
 
@@ -55,12 +55,18 @@ Planned crates (not created until they have a defined responsibility):
 
 1. `kyro_lexer::lex(source)` — if any diagnostic, render them and stop.
 2. `kyro_parser::parse(&tokens)` — if any diagnostic, render them and stop.
-3. Hand the `Program` to the next stage (`kyro run`: interpreter).
+3. `kyro_semantics::check(&program)` — if any diagnostic, render them and
+   stop. Name resolution, typing, and return-path errors are reported here.
+4. Hand the checked `Program` to the next stage (`kyro run`: interpreter;
+   later: Kyro IR lowering).
 
-`kyro check` stops after step 2. Because there is no semantic stage yet,
-`check` does **not** catch undefined variables, type errors, bad arity, or
-missing `main`; those surface when `kyro run` executes the relevant code. This
-closes when `kyro-semantics` lands.
+`kyro check` stops after step 3 and never executes the program. Because the
+checker runs before anything is interpreted, a program with a type error
+produces no partial output even under `kyro run`.
+
+The interpreter keeps its own name/type/return checks as defensive
+post-conditions. They are unreachable for programs that passed step 3 and
+exist so the interpreter cannot silently misbehave if the checker has a bug.
 
 ## Error recovery
 
@@ -82,8 +88,8 @@ caps call depth at 512 frames so runaway recursion produces a diagnostic
 ## Testing strategy
 
 - Unit tests live with each crate: lexer token/error cases, parser shape and
-  recovery, diagnostics rendering, interpreter semantics and every runtime
-  error code.
+  recovery, diagnostics rendering, semantic rules and error codes, interpreter
+  semantics and every runtime error code.
 - `crates/kyro-cli/tests/cli.rs` drives the real binary end to end: every
   example, diagnostic formatting, exit codes, `new`, `version`, and
   unimplemented verbs.

@@ -4,13 +4,14 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 1 — Language foundation (Phases 0–3): complete.**
-Next: Milestone 2 — static type checking (`kyro-semantics`).
+**Milestone 2 — Static type checking (Phases 1–4): complete.**
+Next: Milestone 3 — Kyro IR (`kyro-ir`).
 
 ## Completed features
 
-- Rust workspace with six crates: `kyro-diagnostics`, `kyro-lexer`,
-  `kyro-ast`, `kyro-parser`, `kyro-interpreter`, `kyro-cli`.
+- Rust workspace with seven crates: `kyro-diagnostics`, `kyro-lexer`,
+  `kyro-ast`, `kyro-parser`, `kyro-semantics`, `kyro-interpreter`,
+  `kyro-cli`.
 - Lexer: keywords, reserved keywords, identifiers, `Int`/`Float`/`String`/
   `Char` literals with escapes, operators, punctuation, newline tokens, line
   comments, spans, and lexical diagnostics (E0100–E0106).
@@ -20,12 +21,18 @@ Next: Milestone 2 — static type checking (`kyro-semantics`).
   handling, and brace-aware error recovery (E0200–E0203).
 - Diagnostics: coded errors with file:line:column, source line, caret span,
   and `help:` lines; rendered by the CLI.
+- Static semantics (`kyro-semantics`): name resolution with block scoping and
+  shadowing, duplicate function/parameter detection, `print` redefinition
+  rejection, type resolution and checking of annotations, operands,
+  conditions, arguments, and return values, return-path analysis for
+  non-`Unit` functions, `main` signature validation, arity checks, and
+  immutable-assignment detection (E0001, E0300–E0303, E0400, E0403–E0406,
+  E0500).
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`; runtime
-  checks for undefined names, arity, types, overflow, division by zero,
-  return types, duplicate definitions, `main` signature, and call depth.
-- CLI: `kyro run`, `kyro check` (lex + parse only), `kyro new`, `kyro
-  version`, `kyro help`. `build`, `test`, `fmt`, `clean` print "not
+  checks kept as defensive post-conditions (E0401, E0402, E0600).
+- CLI: `kyro run`, `kyro check` (lex + parse + static semantics), `kyro new`,
+  `kyro version`, `kyro help`. `build`, `test`, `fmt`, `clean` print "not
   implemented yet" and exit 2.
 - Examples: `hello_world`, `variables`, `functions`, `control_flow`, each run
   by a CLI integration test.
@@ -35,12 +42,10 @@ Next: Milestone 2 — static type checking (`kyro-semantics`).
 
 ## In-progress features
 
-None. Milestone 1 is closed.
+None. Milestone 2 is closed.
 
 ## Not implemented
 
-- Static name resolution and type checking (`kyro check` does not catch
-  semantic errors yet).
 - Kyro IR, optimizer, LLVM backend, native executables (`kyro build`).
 - Memory model enforcement, references, heap/arena allocation.
 - `for ... in`, `break`, `continue`, `loop`, structs, enums, pattern
@@ -52,7 +57,7 @@ None. Milestone 1 is closed.
 
 ## Test results
 
-`cargo test --workspace` — **86 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **122 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0):
 
 | Crate | Tests |
@@ -60,8 +65,9 @@ x86-64, Rust 1.100.0):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 19 |
+| kyro-semantics | 34 |
 | kyro-interpreter | 31 |
-| kyro-cli (integration) | 13 |
+| kyro-cli (integration) | 15 |
 
 ## Performance measurements
 
@@ -71,8 +77,9 @@ Milestone 5.
 
 ## Known limitations
 
-- Semantic errors are runtime errors; `kyro check` only reports lexical and
-  syntax errors.
+- Integer overflow (`E0402`), integer division by zero (`E0401`), and the
+  call-depth limit (`E0600`) are runtime errors; everything else is caught
+  statically.
 - Interpreter call depth is capped at 512 frames and runs on a 32 MiB
   thread stack.
 - Interpreted execution only; no native output.
@@ -90,14 +97,15 @@ Milestone 5.
 - ADR-0003: `Int` = i64, overflow panics in every profile, no implicit
   conversions.
 - ADR-0004: interpreter validates the front end before static checking and
-  LLVM.
+  LLVM. The static checker (Milestone 2) now supersedes its runtime checks
+  as the primary enforcement point; the interpreter keeps them as defensive
+  post-conditions.
 
 ## Next tasks
 
-1. Create `kyro-semantics`: symbol tables, scope resolution, duplicate
-   detection, expression typing, static arity and return-path checks.
-2. Wire it into `kyro run` and `kyro check`; turn E0001/E0300/E0301/E040x/
-   E0500 into compile-time diagnostics.
-3. Add a negative test for every semantic rule; mark the interpreter's
-   checks as post-conditions or remove what became unreachable.
-4. Then Milestone 3: `kyro-ir` with validation.
+1. Create `kyro-ir`: functions, basic blocks, typed instructions,
+   terminators, and an IR validator with its own tests.
+2. Lower the checked AST into Kyro IR; run the validator on every lowering.
+3. Add an interpreter or evaluator over Kyro IR to prove the lowering is
+   faithful (compare outputs against the AST interpreter on the examples).
+4. Then Milestone 4: LLVM backend (blocked on installing LLVM).

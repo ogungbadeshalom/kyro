@@ -1,0 +1,963 @@
+//! Static name resolution and type checking.
+//!
+//! Every program is checked before it is handed to the interpreter or, later,
+//! to IR lowering. The rules are the ones in `docs/type-system.md`; the error
+//! codes match what the interpreter used to report at run time.
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+
+use kyro_ast::{BinaryOp, Block, ElseBranch, Expr, FnDecl, Program, Stmt, TypeExpr, UnaryOp};
+use kyro_diagnostics::{Diagnostic, Span};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    Int,
+    Float,
+    Bool,
+    String,
+    Char,
+    Unit,
+    /// Error recovery only: the type could not be determined because an error
+    /// was already reported. Compatible with everything, suppresses cascades.
+    Unknown,
+}
+
+impl Type {
+    pub fn from_name(name: &str) -> Option<Type> {
+        Some(match name {
+            "Int" => Type::Int,
+            "Float" => Type::Float,
+            "Bool" => Type::Bool,
+            "String" => Type::String,
+            "Char" => Type::Char,
+            "Unit" => Type::Unit,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Type::Int => "Int",
+            Type::Float => "Float",
+            Type::Bool => "Bool",
+            Type::String => "String",
+            Type::Char => "Char",
+            Type::Unit => "Unit",
+            Type::Unknown => "unknown",
+        }
+    }
+
+    fn is_unknown(self) -> bool {
+        matches!(self, Type::Unknown)
+    }
+
+    fn is_numeric(self) -> bool {
+        matches!(self, Type::Int | Type::Float)
+    }
+
+    fn is_value(self) -> bool {
+        !matches!(self, Type::Unit | Type::Unknown)
+    }
+}
+
+fn compatible(expected: Type, actual: Type) -> bool {
+    expected == actual || expected.is_unknown() || actual.is_unknown()
+}
+
+/// Check a parsed program. Returns every diagnostic found; an empty vector
+/// means the program is well-typed and ready to execute.
+pub fn check(program: &Program) -> Vec<Diagnostic> {
+    let mut checker = Checker {
+        functions: HashMap::new(),
+        pending: Vec::new(),
+        scopes: Vec::new(),
+        current_function: "",
+        current_return: Type::Unit,
+        diagnostics: Vec::new(),
+    };
+    checker.run(program);
+    checker.diagnostics
+}
+
+#[derive(Clone)]
+struct FnSig {
+    params: Vec<(String, Type)>,
+    ret: Type,
+    name_span: Span,
+    ret_span: Option<Span>,
+}
+
+#[derive(Clone, Copy)]
+struct Binding {
+    ty: Type,
+    mutable: bool,
+}
+
+struct Checker<'a> {
+    functions: HashMap<&'a str, FnSig>,
+    pending: Vec<&'a FnDecl>,
+    scopes: Vec<HashMap<String, Binding>>,
+    current_function: &'a str,
+    current_return: Type,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Checker<'a> {
+    fn run(&mut self, program: &'a Program) {
+        // Pass 1: signatures, so calls may appear before declarations.
+        for function in &program.functions {
+            if function.name == "print" {
+                self.error(
+                    "E0302",
+                    "`print` is a built-in function and cannot be redefined",
+                    function.name_span,
+                );
+                continue;
+            }
+            if self.functions.contains_key(function.name.as_str()) {
+                self.error_with_help(
+                    "E0302",
+                    format!("function `{}` is defined more than once", function.name),
+                    function.name_span,
+                    "rename one of the definitions",
+                );
+                continue;
+            }
+
+            let mut params = Vec::new();
+            let mut seen: HashMap<&str, ()> = HashMap::new();
+            for param in &function.params {
+                if seen.insert(param.name.as_str(), ()).is_some() {
+                    self.error(
+                        "E0303",
+                        format!("parameter `{}` is declared more than once", param.name),
+                        param.name_span,
+                    );
+                }
+                let ty = self.resolve_type(&param.ty);
+                params.push((param.name.clone(), ty));
+            }
+
+            let ret = match &function.return_type {
+                Some(ty) => self.resolve_type(ty),
+                None => Type::Unit,
+            };
+
+            self.functions.insert(
+                function.name.as_str(),
+                FnSig {
+                    params,
+                    ret,
+                    name_span: function.name_span,
+                    ret_span: function.return_type.as_ref().map(|t| t.span),
+                },
+            );
+            self.pending.push(function);
+        }
+
+        // Pass 2: entry point.
+        match self.functions.get("main").cloned() {
+            None => {
+                self.error_with_help(
+                    "E0500",
+                    "no `main` function",
+                    program.span,
+                    "add `fn main() { ... }` as the program entry point",
+                );
+            }
+            Some(main) => {
+                if !main.params.is_empty() {
+                    self.error(
+                        "E0500",
+                        format!(
+                            "`main` must take no parameters, found {}",
+                            main.params.len()
+                        ),
+                        main.name_span,
+                    );
+                }
+                if main.ret.is_value() {
+                    let span = main.ret_span.unwrap_or(main.name_span);
+                    self.error_with_help(
+                        "E0500",
+                        format!("`main` must not return `{}`", main.ret.name()),
+                        span,
+                        "`main` has no return value",
+                    );
+                }
+            }
+        }
+
+        // Pass 3: bodies.
+        let pending = std::mem::take(&mut self.pending);
+        for function in pending {
+            self.check_function(function);
+        }
+    }
+
+    fn check_function(&mut self, function: &'a FnDecl) {
+        let Some(signature) = self.functions.get(function.name.as_str()).cloned() else {
+            return;
+        };
+        self.current_function = function.name.as_str();
+        self.current_return = signature.ret;
+
+        self.scopes.push(HashMap::new());
+        for (name, ty) in &signature.params {
+            self.declare(
+                name,
+                Binding {
+                    ty: *ty,
+                    mutable: false,
+                },
+            );
+        }
+        self.check_block(&function.body);
+        self.scopes.pop();
+
+        if signature.ret.is_value() && !block_always_returns(&function.body) {
+            self.error_with_help(
+                "E0405",
+                format!(
+                    "function `{}` must return `{}` on every path",
+                    function.name,
+                    signature.ret.name()
+                ),
+                function.name_span,
+                "add a `return` at the end of the function or an `else` branch",
+            );
+        }
+    }
+
+    fn resolve_type(&mut self, annotated: &TypeExpr) -> Type {
+        match Type::from_name(&annotated.name) {
+            Some(ty) => ty,
+            None => {
+                self.error_with_help(
+                    "E0406",
+                    format!("unknown type `{}`", annotated.name),
+                    annotated.span,
+                    "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char` and `Unit`",
+                );
+                Type::Unknown
+            }
+        }
+    }
+
+    fn check_block(&mut self, block: &Block) {
+        self.scopes.push(HashMap::new());
+        for statement in &block.statements {
+            self.check_statement(statement);
+        }
+        self.scopes.pop();
+    }
+
+    fn check_statement(&mut self, statement: &Stmt) {
+        match statement {
+            Stmt::Let {
+                mutable,
+                name,
+                ty,
+                value,
+                ..
+            } => {
+                let value_ty = self.check_expr(value);
+                let annotated = ty.as_ref().map(|t| self.resolve_type(t));
+                let binding_ty = match annotated {
+                    Some(declared) => {
+                        if !compatible(declared, value_ty) {
+                            self.error(
+                                "E0404",
+                                format!(
+                                    "expected `{}`, found `{}`",
+                                    declared.name(),
+                                    value_ty.name()
+                                ),
+                                value.span(),
+                            );
+                        }
+                        if declared.is_unknown() {
+                            value_ty
+                        } else {
+                            declared
+                        }
+                    }
+                    None => value_ty,
+                };
+                self.declare(
+                    name,
+                    Binding {
+                        ty: binding_ty,
+                        mutable: *mutable,
+                    },
+                );
+            }
+            Stmt::Assign {
+                name,
+                name_span,
+                value,
+                ..
+            } => {
+                let value_ty = self.check_expr(value);
+                match self.lookup(name) {
+                    None => {
+                        self.error_with_help(
+                            "E0001",
+                            format!("undefined variable `{name}`"),
+                            *name_span,
+                            format!("declare `{name}` with `let` before assigning to it"),
+                        );
+                    }
+                    Some(binding) => {
+                        if !binding.mutable {
+                            self.error_with_help(
+                                "E0403",
+                                format!("cannot assign to immutable binding `{name}`"),
+                                *name_span,
+                                format!("declare it with `var {name}` if it must change"),
+                            );
+                        } else if !compatible(binding.ty, value_ty) {
+                            self.error(
+                                "E0400",
+                                format!(
+                                    "cannot assign `{}` to `{name}`, which holds `{}`",
+                                    value_ty.name(),
+                                    binding.ty.name()
+                                ),
+                                *name_span,
+                            );
+                        }
+                    }
+                }
+            }
+            Stmt::Expr(expr) => {
+                self.check_expr(expr);
+            }
+            Stmt::Return { value, span } => {
+                let value_ty = match value {
+                    Some(expr) => self.check_expr(expr),
+                    None => Type::Unit,
+                };
+                let expected = self.current_return;
+                match expected {
+                    Type::Unknown => {}
+                    Type::Unit => {
+                        if value_ty.is_value() {
+                            self.error_with_help(
+                                "E0405",
+                                format!(
+                                    "function `{}` does not return a value, found `{}`",
+                                    self.current_function,
+                                    value_ty.name()
+                                ),
+                                *span,
+                                "remove the value or declare a return type",
+                            );
+                        }
+                    }
+                    declared => {
+                        if !compatible(declared, value_ty) {
+                            self.error(
+                                "E0405",
+                                format!(
+                                    "function `{}` must return `{}`, found `{}`",
+                                    self.current_function,
+                                    declared.name(),
+                                    value_ty.name()
+                                ),
+                                *span,
+                            );
+                        }
+                    }
+                }
+            }
+            Stmt::If {
+                condition,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                let condition_ty = self.check_expr(condition);
+                if !compatible(Type::Bool, condition_ty) {
+                    self.error(
+                        "E0400",
+                        format!(
+                            "`if` condition must be `Bool`, found `{}`",
+                            condition_ty.name()
+                        ),
+                        condition.span(),
+                    );
+                }
+                self.check_block(then_block);
+                match else_branch {
+                    Some(ElseBranch::Block(block)) => self.check_block(block),
+                    Some(ElseBranch::If(nested)) => self.check_statement(nested),
+                    None => {}
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                let condition_ty = self.check_expr(condition);
+                if !compatible(Type::Bool, condition_ty) {
+                    self.error(
+                        "E0400",
+                        format!(
+                            "`while` condition must be `Bool`, found `{}`",
+                            condition_ty.name()
+                        ),
+                        condition.span(),
+                    );
+                }
+                self.check_block(body);
+            }
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr) -> Type {
+        match expr {
+            Expr::Int { .. } => Type::Int,
+            Expr::Float { .. } => Type::Float,
+            Expr::Bool { .. } => Type::Bool,
+            Expr::Str { .. } => Type::String,
+            Expr::Char { .. } => Type::Char,
+            Expr::Ident { name, span } => match self.lookup(name) {
+                Some(binding) => binding.ty,
+                None => {
+                    self.error_with_help(
+                        "E0001",
+                        format!("undefined variable `{name}`"),
+                        *span,
+                        format!("declare `{name}` with `let` before using it"),
+                    );
+                    Type::Unknown
+                }
+            },
+            Expr::Unary { op, operand, span } => {
+                let operand_ty = self.check_expr(operand);
+                if operand_ty.is_unknown() {
+                    return Type::Unknown;
+                }
+                match (op, operand_ty) {
+                    (UnaryOp::Neg, Type::Int) => Type::Int,
+                    (UnaryOp::Neg, Type::Float) => Type::Float,
+                    (UnaryOp::Not, Type::Bool) => Type::Bool,
+                    _ => {
+                        self.error(
+                            "E0400",
+                            format!(
+                                "cannot apply `{}` to `{}`",
+                                op.symbol(),
+                                operand_ty.name()
+                            ),
+                            *span,
+                        );
+                        Type::Unknown
+                    }
+                }
+            }
+            Expr::Binary {
+                op, lhs, rhs, span, ..
+            } => self.check_binary(*op, lhs, rhs, *span),
+            Expr::Call {
+                callee,
+                callee_span,
+                args,
+                ..
+            } => self.check_call(callee, *callee_span, args),
+            Expr::Group { inner, .. } => self.check_expr(inner),
+        }
+    }
+
+    fn check_binary(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr, span: Span) -> Type {
+        use BinaryOp::*;
+        use Type::*;
+
+        let left = self.check_expr(lhs);
+        let right = self.check_expr(rhs);
+
+        if left.is_unknown() || right.is_unknown() {
+            return match op {
+                Eq | Ne | Lt | Le | Gt | Ge | And | Or => Bool,
+                _ => Unknown,
+            };
+        }
+
+        let result_on_mismatch = match op {
+            Eq | Ne | Lt | Le | Gt | Ge | And | Or => Bool,
+            _ => Unknown,
+        };
+        let matches = match op {
+            Add => matches!((left, right), (Int, Int) | (Float, Float) | (String, String)),
+            Sub | Mul | Div | Rem => matches!((left, right), (Int, Int) | (Float, Float)),
+            Eq | Ne => left == right,
+            Lt | Le | Gt | Ge => matches!(
+                (left, right),
+                (Int, Int) | (Float, Float) | (String, String) | (Char, Char)
+            ),
+            And | Or => matches!((left, right), (Bool, Bool)),
+        };
+
+        if !matches {
+            let help = if left.is_numeric() && right.is_numeric() {
+                "Kyro does not convert numbers implicitly; write `1.0` or `2` explicitly"
+            } else {
+                "both operands must have the same type"
+            };
+            self.error_with_help(
+                "E0400",
+                format!(
+                    "cannot apply `{}` to `{}` and `{}`",
+                    op.symbol(),
+                    left.name(),
+                    right.name()
+                ),
+                span,
+                help,
+            );
+            return result_on_mismatch;
+        }
+
+        match op {
+            Add | Sub | Mul | Div | Rem | And | Or => left,
+            Eq | Ne | Lt | Le | Gt | Ge => Bool,
+        }
+    }
+
+    fn check_call(&mut self, callee: &str, callee_span: Span, args: &[Expr]) -> Type {
+        let arg_types: Vec<Type> = args.iter().map(|arg| self.check_expr(arg)).collect();
+
+        if callee == "print" {
+            if args.len() != 1 {
+                self.error(
+                    "E0300",
+                    format!("`print` expects 1 argument, found {}", args.len()),
+                    callee_span,
+                );
+            }
+            return Type::Unit;
+        }
+
+        let signature = self.functions.get(callee).cloned();
+        let Some(signature) = signature else {
+            self.error_with_help(
+                "E0301",
+                format!("`{callee}` is not a function"),
+                callee_span,
+                "define it with `fn` before calling it",
+            );
+            return Type::Unknown;
+        };
+
+        if args.len() != signature.params.len() {
+            self.error(
+                "E0300",
+                format!(
+                    "`{callee}` expects {} argument(s), found {}",
+                    signature.params.len(),
+                    args.len()
+                ),
+                callee_span,
+            );
+            return signature.ret;
+        }
+
+        for ((arg, arg_ty), (_, param_ty)) in args.iter().zip(&arg_types).zip(&signature.params) {
+            if !compatible(*param_ty, *arg_ty) {
+                self.error(
+                    "E0404",
+                    format!(
+                        "argument of `{callee}` expects `{}`, found `{}`",
+                        param_ty.name(),
+                        arg_ty.name()
+                    ),
+                    arg.span(),
+                );
+            }
+        }
+
+        signature.ret
+    }
+
+    fn declare(&mut self, name: &str, binding: Binding) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), binding);
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<Binding> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .copied()
+    }
+
+    fn error(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
+        self.diagnostics
+            .push(Diagnostic::error(code, message, span));
+    }
+
+    fn error_with_help(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        span: Span,
+        help: impl Into<String>,
+    ) {
+        self.diagnostics
+            .push(Diagnostic::error(code, message, span).with_help(help));
+    }
+}
+
+fn block_always_returns(block: &Block) -> bool {
+    block.statements.iter().any(statement_always_returns)
+}
+
+fn statement_always_returns(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Return { .. } => true,
+        Stmt::If {
+            then_block,
+            else_branch: Some(branch),
+            ..
+        } => {
+            block_always_returns(then_block)
+                && match branch {
+                    ElseBranch::Block(block) => block_always_returns(block),
+                    ElseBranch::If(nested) => statement_always_returns(nested),
+                }
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check_src(src: &str) -> Vec<Diagnostic> {
+        let lexed = kyro_lexer::lex(src);
+        assert!(
+            lexed.diagnostics.is_empty(),
+            "lexer: {:?}",
+            lexed.diagnostics
+        );
+        let parsed = kyro_parser::parse(&lexed.tokens);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "parser: {:?}",
+            parsed.diagnostics
+        );
+        check(&parsed.program)
+    }
+
+    fn codes(src: &str) -> Vec<&'static str> {
+        check_src(src).iter().map(|d| d.code).collect()
+    }
+
+    fn ok(src: &str) {
+        let diagnostics = check_src(src);
+        assert!(
+            diagnostics.is_empty(),
+            "unexpected diagnostics: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn accepts_the_examples() {
+        ok("fn main() {\nprint(\"Hello from Kyro!\")\n}");
+        ok("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}\nfn main() {\nprint(add(10, 20))\n}");
+        ok("fn main() {\nlet name = \"Kyro\"\nlet age: Int = 25\nvar score: Float = 98.5\nprint(name)\nprint(age)\nprint(score)\nscore = score + 1.0\nprint(score)\n}");
+    }
+
+    #[test]
+    fn accepts_mutual_recursion() {
+        ok("\
+fn even(n: Int) -> Bool {
+    if n == 0 {
+        return true
+    }
+    return odd(n - 1)
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 {
+        return false
+    }
+    return even(n - 1)
+}
+
+fn main() {
+    print(even(10))
+}
+");
+    }
+
+    #[test]
+    fn undefined_variable() {
+        assert_eq!(codes("fn main() {\nprint(username)\n}"), vec!["E0001"]);
+    }
+
+    #[test]
+    fn use_before_declaration() {
+        assert_eq!(
+            codes("fn main() {\nprint(x)\nlet x = 1\n}"),
+            vec!["E0001"]
+        );
+    }
+
+    #[test]
+    fn variable_out_of_scope_after_block() {
+        assert_eq!(
+            codes("fn main() {\nwhile true {\nlet y = 1\n}\nprint(y)\n}"),
+            vec!["E0001"]
+        );
+    }
+
+    #[test]
+    fn shadowing_is_allowed() {
+        ok("\
+fn main() {
+    let x = 1
+    if true {
+        let x = \"inner\"
+        print(x)
+    }
+    print(x)
+}
+");
+    }
+
+    #[test]
+    fn assignment_to_undeclared_variable() {
+        assert_eq!(codes("fn main() {\nn = 1\n}"), vec!["E0001"]);
+    }
+
+    #[test]
+    fn calling_an_undefined_function() {
+        assert_eq!(codes("fn main() {\nnope(1)\n}"), vec!["E0301"]);
+    }
+
+    #[test]
+    fn wrong_argument_count() {
+        assert_eq!(
+            codes("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}\nfn main() {\nprint(add(1))\n}"),
+            vec!["E0300"]
+        );
+    }
+
+    #[test]
+    fn print_takes_one_argument() {
+        assert_eq!(codes("fn main() {\nprint(1, 2)\n}"), vec!["E0300"]);
+    }
+
+    #[test]
+    fn duplicate_function() {
+        assert_eq!(
+            codes("fn f() {\n}\nfn f() {\n}\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+    }
+
+    #[test]
+    fn print_cannot_be_redefined() {
+        assert_eq!(
+            codes("fn print(x: Int) {\n}\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+    }
+
+    #[test]
+    fn duplicate_parameter() {
+        assert_eq!(
+            codes("fn f(a: Int, a: Int) {\n}\nfn main() {\n}"),
+            vec!["E0303"]
+        );
+    }
+
+    #[test]
+    fn annotation_mismatch() {
+        assert_eq!(
+            codes("fn main() {\nlet n: Int = \"one\"\n}"),
+            vec!["E0404"]
+        );
+    }
+
+    #[test]
+    fn unknown_type_is_reported_once_without_cascading() {
+        assert_eq!(codes("fn main() {\nlet n: Number = 1\n}"), vec!["E0406"]);
+        assert_eq!(
+            codes("fn f(a: Number) -> Int {\nreturn 1\n}\nfn main() {\nprint(f(1))\n}"),
+            vec!["E0406"]
+        );
+        assert_eq!(
+            codes("fn f() -> Number {\nreturn 1\n}\nfn main() {\nprint(f())\n}"),
+            vec!["E0406"]
+        );
+    }
+
+    #[test]
+    fn assignment_to_immutable_binding() {
+        assert_eq!(
+            codes("fn main() {\nlet n = 1\nn = 2\n}"),
+            vec!["E0403"]
+        );
+    }
+
+    #[test]
+    fn assigning_a_different_type() {
+        assert_eq!(
+            codes("fn main() {\nvar n = 1\nn = \"two\"\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn reassigning_a_var_of_the_same_type_is_fine() {
+        ok("fn main() {\nvar n = 1\nn = n + 41\nprint(n)\n}");
+    }
+
+    #[test]
+    fn mixed_numeric_types_are_rejected() {
+        assert_eq!(codes("fn main() {\nprint(1 + 2.0)\n}"), vec!["E0400"]);
+        assert_eq!(
+            codes("fn main() {\nprint(1 < 2.0)\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn conditions_must_be_bool() {
+        assert_eq!(codes("fn main() {\nif 1 {\nprint(1)\n}\n}"), vec!["E0400"]);
+        assert_eq!(
+            codes("fn main() {\nwhile \"yes\" {\n}\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn argument_type_mismatch() {
+        assert_eq!(
+            codes("fn takes(n: Int) {\n}\nfn main() {\ntakes(\"s\")\n}"),
+            vec!["E0404"]
+        );
+    }
+
+    #[test]
+    fn return_type_mismatch() {
+        assert_eq!(
+            codes("fn f() -> Int {\nreturn \"no\"\n}\nfn main() {\nprint(f())\n}"),
+            vec!["E0405"]
+        );
+    }
+
+    #[test]
+    fn returning_a_value_from_a_unit_function() {
+        assert_eq!(codes("fn f() {\nreturn 1\n}\nfn main() {\nf()\n}"), vec!["E0405"]);
+    }
+
+    #[test]
+    fn bare_return_is_fine_in_a_unit_function() {
+        ok("fn f() {\nreturn\n}\nfn main() {\nf()\n}");
+    }
+
+    #[test]
+    fn missing_return_on_some_path() {
+        assert_eq!(
+            codes("fn f(c: Bool) -> Int {\nif c {\nreturn 1\n}\n}\nfn main() {\nprint(f(true))\n}"),
+            vec!["E0405"]
+        );
+        assert_eq!(
+            codes("fn f() -> Int {\nwhile true {\nreturn 1\n}\n}\nfn main() {\nprint(f())\n}"),
+            vec!["E0405"]
+        );
+    }
+
+    #[test]
+    fn if_else_where_both_branches_return_is_accepted() {
+        ok("\
+fn classify(age: Int) -> String {
+    if age >= 18 {
+        return \"Adult\"
+    } else if age >= 13 {
+        return \"Teen\"
+    } else {
+        return \"Minor\"
+    }
+}
+
+fn main() {
+    print(classify(20))
+}
+");
+    }
+
+    #[test]
+    fn missing_main() {
+        assert_eq!(codes("fn helper() {\nprint(1)\n}"), vec!["E0500"]);
+    }
+
+    #[test]
+    fn main_signature_rules() {
+        assert_eq!(codes("fn main(x: Int) {\nprint(x)\n}"), vec!["E0500"]);
+        assert_eq!(
+            codes("fn main() -> Int {\nreturn 1\n}"),
+            vec!["E0500"]
+        );
+        ok("fn main() -> Unit {\n}");
+    }
+
+    #[test]
+    fn unit_results_cannot_be_used_as_values() {
+        assert_eq!(
+            codes("fn main() {\nprint(print(1) + 1)\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn call_results_keep_their_type() {
+        ok("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}\nfn main() {\nprint(add(1, 2) + 1)\n}");
+        assert_eq!(
+            codes("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}\nfn main() {\nprint(add(1, 2) + 1.0)\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn short_circuit_still_type_checks_both_sides() {
+        ok("fn main() {\nprint(false && (1 / 0 == 0))\n}");
+        assert_eq!(
+            codes("fn main() {\nprint(false && 1)\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn unary_operators_are_typed() {
+        ok("fn main() {\nprint(-1)\nprint(-1.5)\nprint(!true)\n}");
+        assert_eq!(codes("fn main() {\nprint(-true)\n}"), vec!["E0400"]);
+        assert_eq!(codes("fn main() {\nprint(!1)\n}"), vec!["E0400"]);
+    }
+
+    #[test]
+    fn comparisons_require_matching_ordered_types() {
+        assert_eq!(
+            codes("fn main() {\nprint(true < false)\n}"),
+            vec!["E0400"]
+        );
+        assert_eq!(
+            codes("fn main() {\nprint(1 == 1.0)\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn reports_several_errors_in_one_pass() {
+        let found = codes("fn main() {\nprint(a)\nprint(b)\n}");
+        assert_eq!(found, vec!["E0001", "E0001"]);
+    }
+}

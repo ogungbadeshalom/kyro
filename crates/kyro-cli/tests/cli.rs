@@ -63,14 +63,14 @@ fn check_accepts_a_valid_program_silently() {
 }
 
 #[test]
-fn run_reports_undefined_variable_in_the_documented_format() {
+fn check_reports_undefined_variable_in_the_documented_format() {
     let source = "fn main() {\n    print(username)\n}\n";
     let dir = std::env::temp_dir().join(format!("kyro-cli-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("undefined.kyro");
     std::fs::write(&file, source).unwrap();
 
-    let output = kyro(&["run", file.to_str().unwrap()]);
+    let output = kyro(&["check", file.to_str().unwrap()]);
     let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(output.status.code(), Some(1));
@@ -80,6 +80,35 @@ fn run_reports_undefined_variable_in_the_documented_format() {
     assert!(err.contains("2 |     print(username)"), "stderr: {err}");
     assert!(err.contains("^^^^^^^^"), "stderr: {err}");
     assert!(err.contains("help: declare `username` with `let` before using it"), "stderr: {err}");
+}
+
+#[test]
+fn check_reports_type_errors_before_running() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-type-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("typed.kyro");
+    std::fs::write(&file, "fn main() {\n    print(\"before\")\n    print(1 + 2.0)\n}\n").unwrap();
+
+    let output = kyro(&["check", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("error[E0400]"), "stderr: {}", stderr(&output));
+}
+
+#[test]
+fn run_does_not_execute_a_program_that_fails_type_checking() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-norun-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("typed.kyro");
+    std::fs::write(&file, "fn main() {\n    print(\"before\")\n    print(1 + 2.0)\n}\n").unwrap();
+
+    let output = kyro(&["run", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("error[E0400]"));
 }
 
 #[test]

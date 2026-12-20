@@ -65,7 +65,10 @@ fn frontend(source: &str, file: &str) -> Option<Program> {
         let parsed = kyro_parser::parse(&lexed.tokens);
         diagnostics = parsed.diagnostics;
         if diagnostics.is_empty() {
-            program = Some(parsed.program);
+            diagnostics = kyro_semantics::check(&parsed.program);
+            if diagnostics.is_empty() {
+                program = Some(parsed.program);
+            }
         }
     }
 
