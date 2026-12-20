@@ -132,3 +132,28 @@ fn main() {
     assert_eq!(native_output(src, "kyro-native-fib.exe"), "610\n".replace("\r\n", "\n"));
     assert_eq!(native_output(src, "kyro-native-fib.exe"), interpreter_output(src));
 }
+
+#[test]
+fn builds_builtins_native() {
+    let src = "\
+fn main() {
+    print(abs(-5))
+    print(min(3, -2))
+    print(max(3, -2))
+    print(sqrt(4.0))
+    print(floor(2.7))
+    print(ceil(2.1))
+    print(len(\"Kyro\"))
+}
+";
+    // Floats print via %.17g: sqrt(4.0)=2, floor(2.7)=2, ceil(2.1)=3.
+    let expected = "5\n-2\n3\n2\n2\n3\n4\n";
+    assert_eq!(
+        native_output(src, "kyro-native-builtins.exe"),
+        expected.replace("\r\n", "\n")
+    );
+    assert_eq!(
+        native_output(src, "kyro-native-builtins.exe"),
+        interpreter_output(src)
+    );
+}

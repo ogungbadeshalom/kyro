@@ -158,6 +158,36 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_builtins() {
+    assert_same_output("\
+fn main() {
+    print(abs(-5))
+    print(min(3, -2))
+    print(max(3, -2))
+    print(sqrt(4.0))
+    print(floor(2.7))
+    print(ceil(2.1))
+    print(len(\"Kyro\"))
+    print(abs(min(-9, 4)))
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_builtins_in_user_functions() {
+    assert_same_output("\
+fn distance(a: Float, b: Float) -> Float {
+    return sqrt((a - b) * (a - b))
+}
+
+fn main() {
+    print(distance(3.0, 1.0))
+    print(len(\"\") + max(1, 2))
+}
+");
+}
+
+#[test]
 fn lowers_and_matches_break_in_nested_if() {
     assert_same_output("\
 fn main() {

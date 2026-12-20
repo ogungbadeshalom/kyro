@@ -17,6 +17,28 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut signatures: HashMap<String, (Vec<ValueType>, ValueType)> = HashMap::new();
     signatures.insert("print".to_string(), (vec![], ValueType::Unit));
+    signatures.insert("abs".to_string(), (vec![ValueType::Int], ValueType::Int));
+    signatures.insert(
+        "min".to_string(),
+        (vec![ValueType::Int, ValueType::Int], ValueType::Int),
+    );
+    signatures.insert(
+        "max".to_string(),
+        (vec![ValueType::Int, ValueType::Int], ValueType::Int),
+    );
+    signatures.insert(
+        "sqrt".to_string(),
+        (vec![ValueType::Float], ValueType::Float),
+    );
+    signatures.insert(
+        "floor".to_string(),
+        (vec![ValueType::Float], ValueType::Float),
+    );
+    signatures.insert(
+        "ceil".to_string(),
+        (vec![ValueType::Float], ValueType::Float),
+    );
+    signatures.insert("len".to_string(), (vec![ValueType::Str], ValueType::Int));
     for function in &module.functions {
         let params = function.params.iter().map(|p| p.ty).collect();
         signatures.insert(function.name.clone(), (params, function.ret));

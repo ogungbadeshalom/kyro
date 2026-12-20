@@ -335,6 +335,13 @@ impl FunctionBuilder {
 pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     let mut signatures: HashMap<String, ValueType> = HashMap::new();
     signatures.insert("print".to_string(), ValueType::Unit);
+    signatures.insert("abs".to_string(), ValueType::Int);
+    signatures.insert("min".to_string(), ValueType::Int);
+    signatures.insert("max".to_string(), ValueType::Int);
+    signatures.insert("sqrt".to_string(), ValueType::Float);
+    signatures.insert("floor".to_string(), ValueType::Float);
+    signatures.insert("ceil".to_string(), ValueType::Float);
+    signatures.insert("len".to_string(), ValueType::Int);
     for function in &program.functions {
         let ret = function
             .return_type

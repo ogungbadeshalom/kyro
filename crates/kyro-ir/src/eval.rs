@@ -230,6 +230,11 @@ impl<'a> Machine<'a> {
             return Ok(Value::Unit);
         }
 
+        match kyro_interpreter::eval_builtin(callee, &args, span)? {
+            Some(value) => return Ok(value),
+            None => {}
+        }
+
         let function = self.functions.get(callee).copied().ok_or_else(|| {
             Diagnostic::error("E0301", format!("`{callee}` is not a function"), span)
         })?;

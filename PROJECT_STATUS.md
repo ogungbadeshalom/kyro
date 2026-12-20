@@ -4,7 +4,7 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 5.5 — `loop`: complete.**
+**Milestone 6 — built-in functions: complete.**
 Next: standard library design or further optimizer work.
 
 ## Completed features
@@ -23,15 +23,21 @@ Next: standard library design or further optimizer work.
 - Diagnostics: coded errors with file:line:column, source line, caret span,
   and `help:` lines; rendered by the CLI.
 - Static semantics (`kyro-semantics`): name resolution with block scoping and
-  shadowing, duplicate function/parameter detection, `print` redefinition
-  rejection, type resolution and checking of annotations, operands,
-  conditions, arguments, and return values, return-path analysis for
-  non-`Unit` functions, `main` signature validation, arity checks, and
+  shadowing, duplicate function/parameter detection, `print` and builtin
+  redefinition rejection, type resolution and checking of annotations,
+  operands, conditions, arguments, and return values, return-path analysis
+  for non-`Unit` functions, `main` signature validation, arity checks, and
   immutable-assignment detection (E0001, E0300–E0303, E0400, E0403–E0406,
   E0500). `break`/`continue` outside a loop are rejected with `E0202`; `for`
   range bounds must be `Int` (E0400), and the loop variable is immutable and
   scoped to the body. All three loop forms (`while`, `for`, `loop`) are
   checked.
+- Built-in functions: `abs`, `min`, `max` (`Int`), `sqrt`, `floor`, `ceil`
+  (`Float`), and `len` (`String` -> `Int`), statically typed and checked by
+  `kyro-semantics`, executed by the interpreter and the IR evaluator, and
+  lowered through the IR to native code (inline `select`/`icmp` for `Int`
+  builtins, LLVM intrinsics for `sqrt`/`floor`/`ceil`, a `strlen` runtime
+  helper for `len`).
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -92,7 +98,7 @@ None. Milestone 4 is closed.
 
 ## Test results
 
-`cargo test --workspace` — **177 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **188 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -100,10 +106,10 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 23 |
-| kyro-semantics | 41 |
-| kyro-interpreter | 38 |
-| kyro-ir (faithfulness + validator) | 28 |
-| kyro-codegen-llvm (native execution) | 6 |
+| kyro-semantics | 46 |
+| kyro-interpreter | 41 |
+| kyro-ir (faithfulness + validator) | 30 |
+| kyro-codegen-llvm (native execution) | 7 |
 | kyro-cli (integration) | 18 |
 
 ## Performance measurements
@@ -163,7 +169,8 @@ checked semantics only where the codegen guards provide them.`
 
 ## Next tasks
 
-1. Standard library design and implementation (string helpers, math, I/O
-   beyond `print`).
+1. Grow the standard library beyond the first builtins (string helpers, more
+   math, I/O beyond `print`); decide what deserves builtin status versus
+   user-land code.
 2. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

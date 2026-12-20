@@ -97,17 +97,20 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
         // Link against the dynamic CRT so printf resolves.
         link.arg("-Wl,/MD");
     }
-    let status = link.status().map_err(|error| {
+    let link_output = link.output().map_err(|error| {
         Diagnostic::error(
             "E0800",
             format!("cannot run clang (link): {error}"),
             crate_span(module),
         )
     })?;
-    if !status.success() {
+    if !link_output.status.success() {
         return Err(Diagnostic::error(
             "E0800",
-            "clang failed to link the executable",
+            format!(
+                "clang failed to link the executable: {}",
+                String::from_utf8_lossy(&link_output.stderr)
+            ),
             crate_span(module),
         ));
     }
@@ -184,6 +187,18 @@ f:
 define void @kyro_print_unit() {
   %p = call i32 (ptr, ...) @printf(ptr @fmt_unit)
   ret void
+}
+
+declare i64 @strlen(ptr)
+
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.floor.f64(double)
+declare double @llvm.ceil.f64(double)
+declare double @llvm.fabs.f64(double)
+
+define i64 @kyro_len(ptr %s) {
+  %n = call i64 @strlen(ptr %s)
+  ret i64 %n
 }
 "#;
 
@@ -558,6 +573,71 @@ fn emit_call(
         }
         let _ = writeln!(out, "  {} = xor i1 false, false", target_str);
         return;
+    }
+
+    // Builtins lower to inline LLVM instructions (Int) or LLVM intrinsics
+    // (Float). The checker has validated arity and argument types.
+    let arg0_ty = args
+        .first()
+        .and_then(|arg| function.value_types.get(arg.0).copied())
+        .unwrap_or(kyro_ir::ValueType::Unit);
+    let arg0 = |args: &[ValueId]| args.first().map(|a| value_reg(*a)).unwrap_or_default();
+    let arg1 = |args: &[ValueId]| args.get(1).map(|a| value_reg(*a)).unwrap_or_default();
+    match (callee, args.len()) {
+        ("abs", 1) if arg0_ty == kyro_ir::ValueType::Int => {
+            // abs(x): pick 0-x when x < 0 else x.
+            let neg_reg = format!("%absneg{}", target.0);
+            let _ = writeln!(out, "  {neg_reg} = sub i64 0, {}", arg0(args));
+            let cond = format!("%abscond{}", target.0);
+            let _ = writeln!(
+                out,
+                "  {cond} = icmp slt i64 {}, 0",
+                arg0(args)
+            );
+            let _ = writeln!(
+                out,
+                "  {target_str} = select i1 {cond}, i64 {neg_reg}, i64 {}",
+                arg0(args)
+            );
+            return;
+        }
+        ("min", 2) | ("max", 2) if arg0_ty == kyro_ir::ValueType::Int => {
+            let pick_lower = callee == "min";
+            let cmp = if pick_lower { "slt" } else { "sgt" };
+            let cond = format!("%mm{}", target.0);
+            let _ = writeln!(
+                out,
+                "  {cond} = icmp {cmp} i64 {}, {}",
+                arg0(args),
+                arg1(args)
+            );
+            // cond true -> first argument wins.
+            let _ = writeln!(
+                out,
+                "  {target_str} = select i1 {cond}, i64 {}, i64 {}",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("sqrt", 1) | ("floor", 1) | ("ceil", 1) if arg0_ty == kyro_ir::ValueType::Float => {
+            let intrinsic = match callee {
+                "sqrt" => "llvm.sqrt.f64",
+                "floor" => "llvm.floor.f64",
+                _ => "llvm.ceil.f64",
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call double @{intrinsic}(double {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("len", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(out, "  {target_str} = call i64 @kyro_len(ptr {})", arg0(args));
+            return;
+        }
+        _ => {}
     }
 
     let function_ty = function

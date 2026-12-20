@@ -194,6 +194,17 @@ Precedence from lowest to highest:
 | Function | Semantics |
 |----------|-----------|
 | `print(value)` | Writes `value` followed by a newline to standard output. Returns `Unit`. Exactly one argument (`E0300`). |
+| `abs(n: Int) -> Int` | Absolute value. Overflow negating `i64::MIN` is a runtime error (`E0402`). |
+| `min(a: Int, b: Int) -> Int` | The smaller of the two. |
+| `max(a: Int, b: Int) -> Int` | The larger of the two. |
+| `sqrt(x: Float) -> Float` | Square root (IEEE; negative input yields `NaN`). |
+| `floor(x: Float) -> Float` | Largest integer value not greater than `x`, as a `Float`. |
+| `ceil(x: Float) -> Float` | Smallest integer value not less than `x`, as a `Float`. |
+| `len(s: String) -> Int` | Number of characters in `s`. |
+
+Builtins are checked statically like user functions: arity violations are
+`E0300`, argument type violations are `E0404`, and redefining a builtin with
+`fn` is `E0302`.
 
 Values print as: `Int` in decimal; `Float` in shortest round-trip form without
 a forced `.0` (`1.0` prints as `1`); `Bool` as `true`/`false`; `String`

@@ -11,6 +11,25 @@ use std::collections::HashMap;
 use kyro_ast::{BinaryOp, Block, ElseBranch, Expr, FnDecl, Program, Stmt, TypeExpr, UnaryOp};
 use kyro_diagnostics::{Diagnostic, Span};
 
+/// Built-in functions: name -> (parameter types, return type).
+/// `print` is handled separately because it accepts any argument type.
+pub const BUILTINS: &[(&str, &[Type], Type)] = &[
+    ("abs", &[Type::Int], Type::Int),
+    ("min", &[Type::Int, Type::Int], Type::Int),
+    ("max", &[Type::Int, Type::Int], Type::Int),
+    ("sqrt", &[Type::Float], Type::Float),
+    ("floor", &[Type::Float], Type::Float),
+    ("ceil", &[Type::Float], Type::Float),
+    ("len", &[Type::String], Type::Int),
+];
+
+pub fn builtin_signature(name: &str) -> Option<(&'static [Type], Type)> {
+    BUILTINS
+        .iter()
+        .find(|(builtin, _, _)| *builtin == name)
+        .map(|(_, params, ret)| (*params, *ret))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
     Int,
@@ -112,10 +131,13 @@ impl<'a> Checker<'a> {
     fn run(&mut self, program: &'a Program) {
         // Pass 1: signatures, so calls may appear before declarations.
         for function in &program.functions {
-            if function.name == "print" {
+            if function.name == "print" || builtin_signature(&function.name).is_some() {
                 self.error(
                     "E0302",
-                    "`print` is a built-in function and cannot be redefined",
+                    format!(
+                        "`{}` is a built-in function and cannot be redefined",
+                        function.name
+                    ),
                     function.name_span,
                 );
                 continue;
@@ -599,6 +621,36 @@ impl<'a> Checker<'a> {
             return Type::Unit;
         }
 
+        if let Some((params, ret)) = builtin_signature(callee) {
+            if args.len() != params.len() {
+                self.error(
+                    "E0300",
+                    format!(
+                        "`{callee}` expects {} argument(s), found {}",
+                        params.len(),
+                        args.len()
+                    ),
+                    callee_span,
+                );
+                return ret;
+            }
+            for ((arg, arg_ty), param_ty) in args.iter().zip(&arg_types).zip(params) {
+                if !compatible(*param_ty, *arg_ty) {
+                    self.error(
+                        "E0404",
+                        format!(
+                            "argument `{}` of `{callee}` expects `{}`, found `{}`",
+                            param_ty.name(),
+                            param_ty.name(),
+                            arg_ty.name()
+                        ),
+                        arg.span(),
+                    );
+                }
+            }
+            return ret;
+        }
+
         let signature = self.functions.get(callee).cloned();
         let Some(signature) = signature else {
             self.error_with_help(
@@ -826,6 +878,62 @@ fn main() {
         assert_eq!(
             codes("fn print(x: Int) {\n}\nfn main() {\n}"),
             vec!["E0302"]
+        );
+    }
+
+    #[test]
+    fn accepts_builtin_calls() {
+        ok("\
+fn main() {
+    print(abs(-5))
+    print(min(3, 7))
+    print(max(3, 7))
+    print(sqrt(4.0))
+    print(floor(2.7))
+    print(ceil(2.1))
+    print(len(\"Kyro\"))
+}");
+    }
+
+    #[test]
+    fn builtin_arity_is_checked() {
+        assert_eq!(codes("fn main() {\nmin(1)\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\nabs(1, 2)\n}"), vec!["E0300"]);
+    }
+
+    #[test]
+    fn builtin_argument_types_are_checked() {
+        assert_eq!(codes("fn main() {\nabs(-1.5)\n}"), vec!["E0404"]);
+        assert_eq!(codes("fn main() {\nsqrt(4)\n}"), vec!["E0404"]);
+        assert_eq!(
+            codes("fn main() {\nlen(\"a\" + \"b\") == 2\n}") as Vec<&str>,
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn builtins_cannot_be_redefined() {
+        assert_eq!(
+            codes("fn abs(x: Int) -> Int {\nreturn x\n}\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+        assert_eq!(
+            codes("fn len(s: String) -> Int {\nreturn 0\n}\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+    }
+
+    #[test]
+    fn builtin_return_types_are_usable() {
+        ok("\
+fn main() {
+    let n: Int = abs(-3)
+    let f: Float = sqrt(2.0)
+    print(n + 1)
+}");
+        assert_eq!(
+            codes("fn main() {\nlet s: String = abs(-3)\n}"),
+            vec!["E0404"]
         );
     }
 

@@ -116,5 +116,17 @@ Acceptance evidence:
 - [x] Interpreter, IR lowering (back-edge block), and native codegen all
       handle `loop`; faithfulness test compares AST, IR, and native output.
 
+## Milestone 6 — built-in functions (done)
+
+- [x] `abs`, `min`, `max` for `Int`; `sqrt`, `floor`, `ceil` for `Float`;
+      `len` for `String`.
+- [x] Statically typed in `kyro-semantics` (arity `E0300`, argument types
+      `E0404`, redefinition `E0302`) with tests.
+- [x] Executed by the interpreter and the IR evaluator; faithfulness tests
+      compare both paths.
+- [x] Native codegen: inline `select`/`icmp` for `Int` builtins, LLVM
+      intrinsics for `sqrt`/`floor`/`ceil`, `strlen` runtime helper for
+      `len`; native output test matches the interpreter.
+
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

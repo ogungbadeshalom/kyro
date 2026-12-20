@@ -21,6 +21,30 @@ const INTERPRETER_STACK_SIZE: usize = 32 * 1024 * 1024;
 
 const BUILTINS: &[&str] = &["print"];
 
+/// Shared builtin arithmetic/string helpers. `Ok(None)` means the callee is
+/// not a builtin; `Err` is a runtime diagnostic. The static checker has
+/// already validated arity and argument types; the value checks below are
+/// defensive post-conditions.
+pub fn eval_builtin(
+    callee: &str,
+    values: &[Value],
+    span: Span,
+) -> Result<Option<Value>, Diagnostic> {
+    let value = match (callee, values) {
+        ("abs", [Value::Int(v)]) => v.checked_abs().map(Value::Int).ok_or_else(|| {
+            Diagnostic::error("E0402", "integer overflow in `abs`", span)
+        })?,
+        ("min", [Value::Int(a), Value::Int(b)]) => Value::Int(*a.min(b)),
+        ("max", [Value::Int(a), Value::Int(b)]) => Value::Int(*a.max(b)),
+        ("sqrt", [Value::Float(v)]) => Value::Float(v.sqrt()),
+        ("floor", [Value::Float(v)]) => Value::Float(v.floor()),
+        ("ceil", [Value::Float(v)]) => Value::Float(v.ceil()),
+        ("len", [Value::Str(s)]) => Value::Int(s.chars().count() as i64),
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Unit,
@@ -572,6 +596,10 @@ impl<'a> Interpreter<'a> {
             return Ok(Value::Unit);
         }
 
+        if let Some(value) = eval_builtin(callee, &values, callee_span)? {
+            return Ok(value);
+        }
+
         let function = self.functions.get(callee).copied().ok_or_else(|| {
             Diagnostic::error("E0301", format!("`{callee}` is not a function"), callee_span)
                 .with_help("define it with `fn` before calling it")
@@ -1045,6 +1073,47 @@ fn main() {
 }
 ";
         assert_eq!(output(src), "1\n3\n5\n");
+    }
+
+    #[test]
+    fn builtins_compute_expected_values() {
+        let src = "\
+fn main() {
+    print(abs(-5))
+    print(abs(7))
+    print(min(3, -2))
+    print(max(3, -2))
+    print(sqrt(4.0))
+    print(floor(2.7))
+    print(ceil(2.1))
+    print(len(\"Kyro\"))
+}
+";
+        assert_eq!(
+            output(src),
+            "5\n7\n-2\n3\n2\n2\n3\n4\n"
+        );
+    }
+
+    #[test]
+    fn builtins_work_in_expressions_and_calls() {
+        let src = "\
+fn double(n: Int) -> Int {
+    return n * 2
+}
+
+fn main() {
+    print(double(abs(-4)) + min(10, 20))
+    print(sqrt(floor(10.9)))
+    print(len(\"hi\" + \"!\"))
+}
+";
+        assert_eq!(output(src), "18\n3.1622776601683795\n3\n");
+    }
+
+    #[test]
+    fn len_of_empty_string_is_zero() {
+        assert_eq!(output("fn main() {\nprint(len(\"\"))\n}"), "0\n");
     }
 
     #[test]
