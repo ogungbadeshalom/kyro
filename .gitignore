@@ -1,1 +1,5 @@
+/target
+**/*.rs.bk
+*.pdb
+.DS_Store
 examples/*/main.exe
