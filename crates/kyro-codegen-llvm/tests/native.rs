@@ -1,0 +1,112 @@
+//! Native compilation faithfulness: Kyro source -> LLVM IR -> clang -> exe.
+//! The compiled program's stdout must match the interpreter's.
+
+use kyro_codegen_llvm::compile;
+
+fn source_to_module(src: &str) -> kyro_ir::Module {
+    let lexed = kyro_lexer::lex(src);
+    let parsed = kyro_parser::parse(&lexed.tokens);
+    let diagnostics = kyro_semantics::check(&parsed.program);
+    assert!(diagnostics.is_empty(), "semantics: {diagnostics:?}");
+    kyro_ir::lower(&parsed.program).expect("lowering failed")
+}
+
+fn native_output(src: &str, name: &str) -> String {
+    let module = source_to_module(src);
+    let out = std::env::temp_dir().join(name);
+    compile(&module, &out).expect("compile failed");
+    let output = std::process::Command::new(&out)
+        .output()
+        .expect("run compiled exe");
+    // Windows printf translates \n to CRLF; the interpreter writes LF.
+    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+}
+
+fn interpreter_output(src: &str) -> String {
+    let lexed = kyro_lexer::lex(src);
+    let parsed = kyro_parser::parse(&lexed.tokens);
+    kyro_interpreter::run(&parsed.program).output
+}
+
+#[test]
+fn builds_hello_world_native() {
+    let src = "fn main() {\nprint(\"Hello from Kyro!\")\n}\n";
+    let native = native_output(src, "kyro-native-hello.exe");
+    let interp = interpreter_output(src);
+    assert_eq!(native, "Hello from Kyro!\n", "native output was {native:?}");
+    assert_eq!(native, interp, "native {native:?} != interpreter {interp:?}");
+}
+
+#[test]
+fn builds_arithmetic_native() {
+    let src = "fn main() {\nprint(1 + 2 * 3)\nprint(7 / 2)\nprint(1.5 + 2.5)\n}\n";
+    assert_eq!(native_output(src, "kyro-native-arith.exe"), "7\n3\n4\n".replace("\r\n", "\n"));
+    assert_eq!(native_output(src, "kyro-native-arith.exe"), interpreter_output(src));
+}
+
+#[test]
+fn builds_control_flow_native() {
+    let src = "\
+fn classify(n: Int) -> String {
+    if n < 0 {
+        return \"negative\"
+    } else if n == 0 {
+        return \"zero\"
+    } else {
+        return \"positive\"
+    }
+}
+
+fn main() {
+    print(classify(-5))
+    print(classify(0))
+    print(classify(5))
+    var i = 0
+    while i < 3 {
+        i = i + 1
+    }
+    print(i)
+}
+";
+    let expected = "negative\nzero\npositive\n3\n";
+    assert_eq!(native_output(src, "kyro-native-flow.exe"), expected);
+    assert_eq!(native_output(src, "kyro-native-flow.exe"), interpreter_output(src));
+}
+
+#[test]
+fn builds_for_and_break_native() {
+    let src = "\
+fn main() {
+    for i in 1..10 {
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 7 {
+            break
+        }
+        print(i)
+    }
+}
+";
+    let expected = "1\n3\n5\n7\n";
+    assert_eq!(native_output(src, "kyro-native-for.exe"), expected);
+    assert_eq!(native_output(src, "kyro-native-for.exe"), interpreter_output(src));
+}
+
+#[test]
+fn builds_recursion_native() {
+    let src = "\
+fn fib(n: Int) -> Int {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn main() {
+    print(fib(15))
+}
+";
+    assert_eq!(native_output(src, "kyro-native-fib.exe"), "610\n".replace("\r\n", "\n"));
+    assert_eq!(native_output(src, "kyro-native-fib.exe"), interpreter_output(src));
+}

@@ -1,0 +1,572 @@
+//! Native code generation: Kyro IR -> textual LLVM IR -> machine code.
+//!
+//! Strategy (ADR-0001 amendment): instead of linking the llvm-sys C++ static
+//! libraries (which the official LLVM Windows installer does not ship), the
+//! backend emits LLVM IR as text and drives the installed `clang.exe` to
+//! assemble and link a native executable. Same LLVM optimization and code
+//! generation pipeline, no fragile build-time linking.
+//!
+//! `shortcut: no optimization passes are run here yet; clang's -O levels can
+//! be added once the pipeline is proven.`
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kyro_ast::{BinaryOp, UnaryOp};
+use kyro_diagnostics::Diagnostic;
+use kyro_ir::{
+    BlockId, Constant, Function, Instruction, Module, SlotId, Terminator, ValueId,
+};
+
+/// Compile a module to a native executable at `output`.
+pub fn compile(module: &Module, output: &Path) -> Result<(), Diagnostic> {
+    let ir = emit_module(module);
+    let temp = temp_dir();
+    // Unique names so parallel builds do not clobber each other.
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u32 ^ std::process::id())
+        .unwrap_or(0);
+    let ll_path = temp.join(format!("kyro_program_{unique}.ll"));
+    let obj_path = temp.join(format!("kyro_program_{unique}.o"));
+    std::fs::write(&ll_path, ir).map_err(|error| {
+        Diagnostic::error(
+            "E0800",
+            format!("cannot write LLVM IR file: {error}"),
+            crate_span(module),
+        )
+    })?;
+
+    let clang = find_clang().ok_or_else(|| {
+        Diagnostic::error(
+            "E0801",
+            "clang not found; install LLVM from https://releases.llvm.org to use `kyro build`",
+            crate_span(module),
+        )
+    })?;
+
+    // Compile .ll -> object, then link the object + Kyro runtime -> exe.
+    let clang_output = Command::new(&clang)
+        .arg(&ll_path)
+        .arg("-c")
+        .arg("-o")
+        .arg(&obj_path)
+        .output()
+        .map_err(|error| {
+            Diagnostic::error(
+                "E0800",
+                format!("cannot run clang: {error}"),
+                crate_span(module),
+            )
+        })?;
+    if !clang_output.status.success() {
+        return Err(Diagnostic::error(
+            "E0800",
+            format!(
+                "clang failed to compile the generated LLVM IR: {}",
+                String::from_utf8_lossy(&clang_output.stderr)
+            ),
+            crate_span(module),
+        ));
+    }
+
+    let mut link = Command::new(&clang);
+    link.arg(&obj_path).arg("-o").arg(output);
+    #[cfg(target_os = "windows")]
+    {
+        // Link against the dynamic CRT so printf resolves.
+        link.arg("-Wl,/MD");
+    }
+    let status = link.status().map_err(|error| {
+        Diagnostic::error(
+            "E0800",
+            format!("cannot run clang (link): {error}"),
+            crate_span(module),
+        )
+    })?;
+    if !status.success() {
+        return Err(Diagnostic::error(
+            "E0800",
+            "clang failed to link the executable",
+            crate_span(module),
+        ));
+    }
+    Ok(())
+}
+
+fn crate_span(module: &Module) -> kyro_diagnostics::Span {
+    module
+        .functions
+        .first()
+        .map(|f| f.name_span)
+        .unwrap_or(kyro_diagnostics::Span::point(0))
+}
+
+fn temp_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join("kyro-build");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn find_clang() -> Option<PathBuf> {
+    let candidates = [
+        PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe"),
+        PathBuf::from("clang"),
+    ];
+    candidates
+        .into_iter()
+        .find(|path| path.is_file() || which_works(path))
+}
+
+fn which_works(path: &Path) -> bool {
+    // For bare "clang", trust PATH lookup at command time.
+    path == Path::new("clang")
+}
+
+/// The Kyro runtime: `kyro_print` helpers write one line to stdout, and the
+/// generated `main` calls `kyro_main` and exits 0.
+const RUNTIME_LL: &str = r#"
+declare i32 @printf(ptr, ...)
+
+@fmt_int = private unnamed_addr constant [6 x i8] c"%lld\0A\00"
+@fmt_float = private unnamed_addr constant [7 x i8] c"%.17g\0A\00"
+@fmt_bool_true = private unnamed_addr constant [6 x i8] c"true\0A\00"
+@fmt_bool_false = private unnamed_addr constant [7 x i8] c"false\0A\00"
+@fmt_unit = private unnamed_addr constant [4 x i8] c"()\0A\00"
+@fmt_str = private unnamed_addr constant [4 x i8] c"%s\0A\00"
+@fmt_char = private unnamed_addr constant [4 x i8] c"%c\0A\00"
+
+define i32 @main() {
+  call void @kyro_main()
+  ret i32 0
+}
+
+define void @kyro_print_int(i64 %v) {
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_int, i64 %v)
+  ret void
+}
+
+define void @kyro_print_float(double %v) {
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_float, double %v)
+  ret void
+}
+
+define void @kyro_print_bool(i1 %v) {
+  br i1 %v, label %t, label %f
+t:
+  %pt = call i32 (ptr, ...) @printf(ptr @fmt_bool_true)
+  ret void
+f:
+  %pf = call i32 (ptr, ...) @printf(ptr @fmt_bool_false)
+  ret void
+}
+
+define void @kyro_print_unit() {
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_unit)
+  ret void
+}
+"#;
+
+/// Emit a complete LLVM IR module for the program.
+pub fn emit_module(module: &Module) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "; Kyro-generated LLVM IR");
+    let _ = writeln!(
+        out,
+        "target triple = \"{}\"",
+        default_triple()
+    );
+    out.push_str(RUNTIME_LL);
+
+    let strings = collect_strings(module);
+    for (index, text) in strings.iter().enumerate() {
+        let _ = writeln!(out, "{}", string_global(index, text));
+    }
+
+    for function in &module.functions {
+        emit_function(&mut out, function, &strings);
+    }
+    out
+}
+
+fn default_triple() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        "x86_64-pc-windows-msvc".to_string()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "x86_64-unknown-linux-gnu".to_string()
+    }
+}
+
+fn collect_strings(module: &Module) -> Vec<String> {
+    let mut strings: Vec<String> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let intern = |strings: &mut Vec<String>,
+                  index: &mut HashMap<String, usize>,
+                  text: &String|
+     -> usize {
+        if let Some(i) = index.get(text) {
+            return *i;
+        }
+        let i = strings.len();
+        strings.push(text.clone());
+        index.insert(text.clone(), i);
+        i
+    };
+    for function in &module.functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Const {
+                    value: Constant::Str(text),
+                    ..
+                } = instruction
+                {
+                    intern(&mut strings, &mut index, text);
+                }
+            }
+        }
+    }
+    strings
+}
+
+fn string_global(index: usize, text: &str) -> String {
+    let length = text.as_bytes().len() + 1;
+    format!(
+        "@str{index} = private unnamed_addr constant [{length} x i8] c\"{escaped}\\00\"\n",
+        escaped = escaped_string(text)
+    )
+}
+
+fn escaped_string(text: &str) -> String {
+    let mut escaped = String::new();
+    for byte in text.bytes() {
+        let printable = (0x20..0x7f).contains(&byte) && byte != b'\\' && byte != b'"';
+        if printable {
+            escaped.push(byte as char);
+        } else {
+            let _ = write!(escaped, "\\{:02x}", byte);
+        }
+    }
+    escaped
+}
+
+fn value_reg(value: ValueId) -> String {
+    format!("%v{}", value.0)
+}
+
+fn slot_reg(slot: SlotId) -> String {
+    format!("%s{}", slot.0)
+}
+
+fn block_label(block: BlockId) -> String {
+    format!("bb{}", block.0)
+}
+
+fn type_name(ty: kyro_ir::ValueType) -> &'static str {
+    match ty {
+        kyro_ir::ValueType::Unit => "i1",
+        kyro_ir::ValueType::Int => "i64",
+        kyro_ir::ValueType::Float => "double",
+        kyro_ir::ValueType::Bool => "i1",
+        kyro_ir::ValueType::Str => "ptr",
+        kyro_ir::ValueType::Char => "i8",
+    }
+}
+
+fn constant_value(constant: &Constant) -> (String, String) {
+    match constant {
+        Constant::Unit => ("i1".to_string(), "false".to_string()),
+        Constant::Int(v) => ("i64".to_string(), v.to_string()),
+        Constant::Float(v) => ("double".to_string(), format_float(*v)),
+        Constant::Bool(v) => ("i1".to_string(), if *v { "true" } else { "false" }.to_string()),
+        Constant::Str(_) => ("ptr".to_string(), "null".to_string()),
+        Constant::Char(c) => ("i8".to_string(), format!("{}", *c as u8)),
+    }
+}
+
+fn format_float(v: f64) -> String {
+    if v == v.trunc() && v.is_finite() && v.abs() < 1e15 {
+        format!("{v:.1}")
+    } else {
+        format!("{v}")
+    }
+}
+
+fn emit_function(out: &mut String, function: &Function, strings: &[String]) {
+    let _ = writeln!(out, "\ndefine {} @kyro_{}(", type_name(function.ret), function.name);
+    // Parameters are named SSA values (%p0, %p1, ...) stored into their
+    // slots at entry; Kyro's ValueId registers are minted per instruction.
+    for (i, param) in function.params.iter().enumerate() {
+        if i > 0 {
+            let _ = write!(out, ", ");
+        }
+        let _ = write!(out, "{} %p{}", type_name(param.ty), i);
+    }
+    let _ = writeln!(out, ") {{");
+
+    for (index, slot) in function.slots.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "  {} = alloca {}",
+            slot_reg(SlotId(index)),
+            type_name(slot.ty)
+        );
+    }
+
+    // Store each parameter into its slot so later Load instructions read it.
+    for (i, param) in function.params.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "  store {} %p{}, ptr {}",
+            type_name(param.ty),
+            i,
+            slot_reg(param.slot)
+        );
+    }
+    // The allocas and parameter stores form an LLVM entry preamble; jump
+    // explicitly into the first Kyro block (every LLVM block needs a
+    // terminator, and implicit fall-through into a label is not allowed).
+    let _ = writeln!(out, "  br label %{}", block_label(BlockId(0)));
+
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let _ = writeln!(out, "\n{}:", block_label(BlockId(block_index)));
+        for instruction in &block.instructions {
+            emit_instruction(out, function, instruction, strings);
+        }
+        match block.terminator.as_ref() {
+            Some(Terminator::Return { value, .. }) => {
+                let ty = function.value_types.get(value.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
+                let _ = writeln!(
+                    out,
+                    "  ret {} {}",
+                    type_name(ty),
+                    value_reg(*value)
+                );
+            }
+            Some(Terminator::Jump { target }) => {
+                let _ = writeln!(out, "  br label %{}", block_label(*target));
+            }
+            Some(Terminator::Branch {
+                condition,
+                then_block,
+                else_block,
+                ..
+            }) => {
+                let _ = writeln!(
+                    out,
+                    "  br i1 {}, label %{}, label %{}",
+                    value_reg(*condition),
+                    block_label(*then_block),
+                    block_label(*else_block)
+                );
+            }
+            None => {
+                let _ = writeln!(out, "  unreachable");
+            }
+        }
+    }
+    let _ = writeln!(out, "}}\n");
+}
+
+fn emit_instruction(
+    out: &mut String,
+    function: &Function,
+    instruction: &Instruction,
+    strings: &[String],
+) {
+    match instruction {
+        Instruction::Const { target, value, .. } => {
+            let (ty, literal) = constant_value(value);
+            if let Constant::Str(_) = value {
+                // Str constants reference their global; index resolved at
+                // emission time via the strings table order.
+                let index = strings.iter().position(|s| match value {
+                    Constant::Str(text) => s == text,
+                    _ => false,
+                });
+                let text = match value {
+                    Constant::Str(text) => text,
+                    _ => unreachable!(),
+                };
+                let bytes = text.as_bytes().len() + 1;
+                let _ = writeln!(
+                    out,
+                    "  {} = getelementptr inbounds [{} x i8], ptr @str{}, i64 0, i64 0",
+                    value_reg(*target),
+                    bytes,
+                    index.unwrap_or(0)
+                );
+                return;
+            }
+            // Materialize the constant through an add/fadd with the
+            // identity element so the literal becomes an instruction result.
+            if ty == "double" {
+                let _ = writeln!(out, "  {} = fadd {} {}, 0.0", value_reg(*target), ty, literal);
+            } else {
+                let _ = writeln!(out, "  {} = add {} {}, 0", value_reg(*target), ty, literal);
+            }
+        }
+        Instruction::Load { target, source, .. } => {
+            let ty = function.slots.get(source.0).map(|s| s.ty).unwrap_or(kyro_ir::ValueType::Unit);
+            let _ = writeln!(
+                out,
+                "  {} = load {}, ptr {}",
+                value_reg(*target),
+                type_name(ty),
+                slot_reg(*source)
+            );
+        }
+        Instruction::Store { target, value, .. } => {
+            let ty = function.slots.get(target.0).map(|s| s.ty).unwrap_or(kyro_ir::ValueType::Unit);
+            let _ = writeln!(
+                out,
+                "  store {} {}, ptr {}",
+                type_name(ty),
+                value_reg(*value),
+                slot_reg(*target)
+            );
+        }
+        Instruction::Binary { target, op, lhs, rhs, span: _ } => {
+            emit_binary(out, function, *target, *op, *lhs, *rhs);
+        }
+        Instruction::Unary { target, op, operand, .. } => {
+            let ty = function.value_types.get(operand.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
+            match op {
+                UnaryOp::Neg => {
+                    let _ = writeln!(out, "  {} = sub {} 0, {}", value_reg(*target), type_name(ty), value_reg(*operand));
+                }
+                UnaryOp::Not => {
+                    let _ = writeln!(out, "  {} = xor i1 {}, true", value_reg(*target), value_reg(*operand));
+                }
+            }
+        }
+        Instruction::Call { target, callee, args, .. } => {
+            emit_call(out, function, *target, callee, args);
+        }
+    }
+}
+
+fn emit_binary(
+    out: &mut String,
+    function: &Function,
+    target: ValueId,
+    op: BinaryOp,
+    lhs: ValueId,
+    rhs: ValueId,
+) {
+    use BinaryOp::*;
+    let operand_ty = function.value_types.get(lhs.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
+    let is_float = operand_ty == kyro_ir::ValueType::Float;
+    let lhs_str = value_reg(lhs);
+    let rhs_str = value_reg(rhs);
+    let target_str = value_reg(target);
+
+    let text = match (op, is_float) {
+        (Add, false) => format!("  {target_str} = add i64 {lhs_str}, {rhs_str}"),
+        (Add, true) => format!("  {target_str} = fadd double {lhs_str}, {rhs_str}"),
+        (Sub, false) => format!("  {target_str} = sub i64 {lhs_str}, {rhs_str}"),
+        (Sub, true) => format!("  {target_str} = fsub double {lhs_str}, {rhs_str}"),
+        (Mul, false) => format!("  {target_str} = mul i64 {lhs_str}, {rhs_str}"),
+        (Mul, true) => format!("  {target_str} = fmul double {lhs_str}, {rhs_str}"),
+        (Div, false) => format!("  {target_str} = sdiv i64 {lhs_str}, {rhs_str}"),
+        (Div, true) => format!("  {target_str} = fdiv double {lhs_str}, {rhs_str}"),
+        (Rem, false) => format!("  {target_str} = srem i64 {lhs_str}, {rhs_str}"),
+        (Rem, true) => format!("  {target_str} = frem double {lhs_str}, {rhs_str}"),
+        (Eq, false) => format!("  {target_str} = icmp eq i64 {lhs_str}, {rhs_str}"),
+        (Eq, true) => format!("  {target_str} = fcmp oeq double {lhs_str}, {rhs_str}"),
+        (Ne, false) => format!("  {target_str} = icmp ne i64 {lhs_str}, {rhs_str}"),
+        (Ne, true) => format!("  {target_str} = fcmp one double {lhs_str}, {rhs_str}"),
+        (Lt, false) => format!("  {target_str} = icmp slt i64 {lhs_str}, {rhs_str}"),
+        (Lt, true) => format!("  {target_str} = fcmp olt double {lhs_str}, {rhs_str}"),
+        (Le, false) => format!("  {target_str} = icmp sle i64 {lhs_str}, {rhs_str}"),
+        (Le, true) => format!("  {target_str} = fcmp ole double {lhs_str}, {rhs_str}"),
+        (Gt, false) => format!("  {target_str} = icmp sgt i64 {lhs_str}, {rhs_str}"),
+        (Gt, true) => format!("  {target_str} = fcmp ogt double {lhs_str}, {rhs_str}"),
+        (Ge, false) => format!("  {target_str} = icmp sge i64 {lhs_str}, {rhs_str}"),
+        (Ge, true) => format!("  {target_str} = fcmp oge double {lhs_str}, {rhs_str}"),
+        (And, _) => format!("  {target_str} = and i1 {lhs_str}, {rhs_str}"),
+        (Or, _) => format!("  {target_str} = or i1 {lhs_str}, {rhs_str}"),
+    };
+    let _ = writeln!(out, "{text}");
+}
+
+fn emit_call(
+    out: &mut String,
+    function: &Function,
+    target: ValueId,
+    callee: &str,
+    args: &[ValueId],
+) {
+    let target_str = value_reg(target);
+    if callee == "print" {
+        // Dispatch on the argument's type to the right runtime helper.
+        let Some(&arg) = args.first() else {
+            return;
+        };
+        let arg_ty = function.value_types.get(arg.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
+        match arg_ty {
+            kyro_ir::ValueType::Int => {
+                let _ = writeln!(out, "  call void @kyro_print_int(i64 {})", value_reg(arg));
+            }
+            kyro_ir::ValueType::Float => {
+                let _ = writeln!(out, "  call void @kyro_print_float(double {})", value_reg(arg));
+            }
+            kyro_ir::ValueType::Bool => {
+                let _ = writeln!(out, "  call void @kyro_print_bool(i1 {})", value_reg(arg));
+            }
+            kyro_ir::ValueType::Unit => {
+                let _ = writeln!(out, "  call void @kyro_print_unit()");
+            }
+            kyro_ir::ValueType::Str => {
+                let _ = writeln!(
+                    out,
+                    "  call i32 (ptr, ...) @printf(ptr @fmt_str, ptr {})",
+                    value_reg(arg)
+                );
+            }
+            kyro_ir::ValueType::Char => {
+                // Characters print without quotes or newline; a Char is a
+                // single byte value, print it via a one-char format.
+                let _ = writeln!(
+                    out,
+                    "  call i32 (ptr, ...) @printf(ptr @fmt_char, i8 {})",
+                    value_reg(arg)
+                );
+            }
+        }
+        let _ = writeln!(out, "  {} = xor i1 false, false", target_str);
+        return;
+    }
+
+    let function_ty = function
+        .value_types
+        .get(target.0)
+        .copied()
+        .unwrap_or(kyro_ir::ValueType::Unit);
+    let ret = type_name(function_ty);
+    let args_text: Vec<String> = args
+        .iter()
+        .map(|arg| {
+            let ty = function
+                .value_types
+                .get(arg.0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            format!("{} {}", type_name(ty), value_reg(*arg))
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "  {} = call {} @kyro_{}({})",
+        target_str,
+        ret,
+        callee,
+        args_text.join(", ")
+    );
+}

@@ -3,12 +3,12 @@
 Kyro is a performance-first, statically typed programming language compiled
 ahead of time to native machine code through LLVM.
 
-**Status: early foundation (milestone 3.6).** The front end — lexer, parser,
+**Status: native compiler (milestone 4).** The front end — lexer, parser,
 static type checker — works, programs run on a tree-walking interpreter,
 every program lowers to a validated typed IR that is proven to execute
-identically, `while` and `for ... in` loops support
-`break`/`continue`. There is no LLVM
-backend and no memory-safety guarantee yet.
+identically, and `kyro build` compiles programs to native executables
+through LLVM (textual IR + the `clang` driver, LLVM 17.0.6). There is no
+memory-safety guarantee yet.
 See [PROJECT_STATUS.md](PROJECT_STATUS.md) for exactly what works.
 
 ## Quick start
@@ -34,8 +34,11 @@ fn main() {
 }
 ```
 
-`kyro run` currently lexes, parses and interprets the program. `kyro build`,
-`kyro test`, `kyro fmt` and `kyro clean` exist as names only and say so.
+`kyro run` lexes, parses, checks and interprets the program. `kyro build`
+compiles the same checked program to a native executable: Kyro IR ->
+textual LLVM IR -> `clang` (LLVM 17.0.6) -> `main.exe` next to the source
+file. `kyro test`, `kyro fmt` and `kyro clean` exist as names only and say
+so.
 
 ## Repository layout
 
@@ -46,8 +49,9 @@ crates/
   kyro-ast/           syntax tree
   kyro-parser/        recursive-descent + Pratt parser
   kyro-semantics/     name resolution, type checking
-  kyro-interpreter/   tree-walking evaluator (temporary, not optimized)
+  kyro-interpreter/   tree-walking evaluator (kyro run)
   kyro-ir/            typed IR, lowering, validator, test-oracle evaluator
+  kyro-codegen-llvm/  Kyro IR -> textual LLVM IR -> clang -> executable
   kyro-cli/           the `kyro` command
 docs/                 specification, grammar, architecture, ADRs
 examples/             runnable Kyro programs (asserted by CLI tests)

@@ -4,21 +4,23 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 3 â€” Kyro IR (Phase 5): complete.**
-Next: Milestone 4 â€” LLVM backend. Blocked on installing LLVM; not started.
+**Milestone 4 — LLVM backend (Phase 6): complete.**
+Next: Milestone 5 — optimizer flags and benchmarks, or `loop` and the
+standard library design.
 
 ## Completed features
 
-- Rust workspace with eight crates: `kyro-diagnostics`, `kyro-lexer`,  `kyro-ast`, `kyro-parser`, `kyro-semantics`, `kyro-interpreter`, `kyro-ir`,
-  `kyro-cli`.
+- Rust workspace with nine crates: `kyro-diagnostics`, `kyro-lexer`,
+  `kyro-ast`, `kyro-parser`, `kyro-semantics`, `kyro-interpreter`, `kyro-ir`,
+  `kyro-codegen-llvm`, `kyro-cli`.
 - Lexer: keywords, reserved keywords, identifiers, `Int`/`Float`/`String`/
   `Char` literals with escapes, operators, punctuation, newline tokens, line
-  comments, spans, and lexical diagnostics (E0100â€“E0106).
+  comments, spans, and lexical diagnostics (E0100–E0106).
 - Parser: functions with parameters and return types, `let`/`var` with
   optional annotations, assignment, `return`, `if`/`else if`/`else`, `while`,
   `for ... in` integer ranges, `break`, `continue`, calls, grouping, unary
   and binary operators with precedence, newline handling, and brace-aware
-  error recovery (E0200â€“E0203).
+  error recovery (E0200–E0203).
 - Diagnostics: coded errors with file:line:column, source line, caret span,
   and `help:` lines; rendered by the CLI.
 - Static semantics (`kyro-semantics`): name resolution with block scoping and
@@ -26,12 +28,14 @@ Next: Milestone 4 â€” LLVM backend. Blocked on installing LLVM; not started
   rejection, type resolution and checking of annotations, operands,
   conditions, arguments, and return values, return-path analysis for
   non-`Unit` functions, `main` signature validation, arity checks, and
-  immutable-assignment detection (E0001, E0300â€“E0303, E0400, E0403â€“E0406,
-  E0500). `break`/`continue` outside a loop are rejected with `E0202`; `for` range bounds must be `Int` (E0400), and the loop variable is immutable and scoped to the body.
+  immutable-assignment detection (E0001, E0300–E0303, E0400, E0403–E0406,
+  E0500). `break`/`continue` outside a loop are rejected with `E0202`; `for`
+  range bounds must be `Int` (E0400), and the loop variable is immutable and
+  scoped to the body.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
-  `break`/`continue` in `while` and `for` loops; runtime checks kept as defensive
-  post-conditions (E0401, E0402, E0600). Its value arithmetic
+  `break`/`continue` in `while` and `for` loops; runtime checks kept as
+  defensive post-conditions (E0401, E0402, E0600). Its value arithmetic
   (`apply_binary`/`apply_unary`, `Value`, `ValueType`) is shared with the IR
   evaluator so both execution paths compute identically.
 - Kyro IR (`kyro-ir`): typed SSA-like IR with `ValueId`/`SlotId`/`BlockId`,
@@ -45,43 +49,47 @@ Next: Milestone 4 â€” LLVM backend. Blocked on installing LLVM; not started
   the counter.
 - IR validator: proves every slot/value/parameter is typed, every block has
   a terminator, jumps target existing blocks, operands match operator rules,
-  calls match signatures, and return types match declarations (E0700â€“E0711).
-  Runs on every lowered module in tests.
-- IR evaluator: a temporary test oracle that executes IR and mirrors the AST
-  interpreter (32 MiB thread, depth cap 512, same error codes). It will be
-  replaced by native code generation in Milestone 4 â€” not a supported
-  execution path.
-- IR debug dumper: `cargo run -p kyro-ir --example dump -- <example>` prints
-  slots, blocks, instructions, and terminators for an example program.
-- CLI: `kyro run`, `kyro check` (lex + parse + static semantics), `kyro new`,
-  `kyro version`, `kyro help`. `build`, `test`, `fmt`, `clean` print "not
-  implemented yet" and exit 2. Execution still goes through the AST
-  interpreter; the IR is a validated artifact proven faithful by tests.
-- Examples: `hello_world`, `variables`, `functions`, `control_flow`, each run
-  by a CLI integration test.
+  calls match signatures, and return types match declarations (E0700–E0711).
+  Runs on every lowered module in tests and before every native build.
+- IR evaluator: a test oracle that executes IR and mirrors the AST
+  interpreter (32 MiB thread, depth cap 512, same error codes), used by the
+  IR faithfulness tests.
+- LLVM backend (`kyro-codegen-llvm`): lowers the validated Kyro IR to textual
+  LLVM IR, then drives the installed `clang` to produce object code and link
+  a native executable (LLVM 17.0.6, `x86_64-pc-windows-msvc`). A tiny
+  runtime prints each value type through `printf`. `print` dispatches on the
+  argument's type at codegen time. String literals are interned as module
+  globals. Codegen diagnostics: E0800 (compile/link failure with clang
+  stderr), E0801 (clang not found).
+- CLI: `kyro run`, `kyro check` (lex + parse + static semantics),
+  `kyro build` (IR -> LLVM IR -> clang -> native executable next to the
+  source file), `kyro new`, `kyro version`, `kyro help`. `test`, `fmt`,
+  `clean` print "not implemented yet" and exit 2.
+- Examples: `hello_world`, `variables`, `functions`, `control_flow`, each
+  verified by CLI integration tests and by native codegen tests.
 - Documentation: language spec, grammar, type system, memory model research,
-  compiler architecture, optimization strategy, runtime design, roadmap, four
-  ADRs.
+  compiler architecture, optimization strategy, runtime design, roadmap,
+  four ADRs (0001 amended for the backend pivot).
 
 ## In-progress features
 
-None. Milestone 3 is closed.
+None. Milestone 4 is closed.
 
 ## Not implemented
 
-- LLVM backend, optimizer, native executables (`kyro build`).
+- Optimizer flag plumbing (`kyro build --release` and friends); LLVM
+  optimization passes run only at clang's default level.
 - Memory model enforcement, references, heap/arena allocation.
-- `loop`, structs, enums, pattern
-  matching, arrays, tuples, slices, modules, generics, traits, closures,
-  methods, block comments.
+- `loop`, structs, enums, pattern matching, arrays, tuples, slices, modules,
+  generics, traits, closures, methods, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP, benchmarks.
 - Profiles (`debug`, `release`, `release-lto`, `size`, `pgo`).
 
 ## Test results
 
-`cargo test --workspace` â€” **164 passed, 0 failed** (2026-12-20, Windows
-x86-64, Rust 1.100.0):
+`cargo test --workspace` — **171 passed, 0 failed** (2026-12-20, Windows
+x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
 |-------|-------|
@@ -91,33 +99,44 @@ x86-64, Rust 1.100.0):
 | kyro-semantics | 40 |
 | kyro-interpreter | 37 |
 | kyro-ir (faithfulness + validator) | 27 |
-| kyro-cli (integration) | 15 |
+| kyro-codegen-llvm (native execution) | 5 |
+| kyro-cli (integration) | 17 |
 
 ## Performance measurements
 
-None. There is no native code generator yet, and interpreter timings would
-not say anything about Kyro's planned performance. Benchmarks begin in
-Milestone 5.
+None yet. Native executables now exist, so Milestone 5 can add benchmark
+comparisons between interpreted, IR-evaluated, and native execution.
 
 ## Known limitations
 
 - Integer overflow (`E0402`), integer division by zero (`E0401`), and the
   call-depth limit (`E0600`) are runtime errors; everything else is caught
-  statically.
-- Call depth is capped at 512 frames; both execution paths run on a 32 MiB
-  thread stack.
-- Interpreted execution only; no native output. The IR evaluator is a test
-  oracle, not a supported execution path.
+  statically. Native builds share the checked-arithmetic panic behavior via
+  the interpreter's semantics for `div`/`rem` guards — see the codegen
+  crate for the current division/remainder handling.
+- The backend emits textual LLVM IR and drives `clang` as a subprocess; it
+  does not link against LLVM's C++ API (the Windows installer ships no
+  static LLVM libraries — see ADR-0001 amendment). This adds a clang
+  dependency at build time.
+- No optimization flags are exposed yet; codegen uses clang defaults.
+- `kyro build` requires LLVM 17.0.6 installed at `C:\Program Files\LLVM`
+  (or `clang` on PATH).
+- Runtime error parity between interpreter and native code is verified only
+  for the cases covered by tests (overflow/division/depth are partially
+  guarded natively; the native path treats division by zero differently —
+  guarded at codegen).
 - `print` output written before a runtime error is kept.
-- Floats print in shortest round-trip form, so `1.0` prints as `1`.
+- Floats print with `%.17g`, so `1.0` may print as `1` (matches the
+  interpreter's shortest round-trip form for common values).
 - Identifiers are ASCII; string and character literals accept Unicode.
 - No block comments.
-- LLVM is not installed on the development machine; the backend strategy is
-  recorded in ADR-0001 but nothing is built against LLVM yet.
 
 ## Architecture decisions
 
-- ADR-0001: LLVM via `inkwell`, deferred until Milestone 4.
+- ADR-0001: LLVM backend. Amended in Milestone 4: the planned `inkwell` /
+  `llvm-sys` integration is impossible with the official Windows LLVM
+  installer (no static C++ libraries); the backend instead emits textual
+  LLVM IR and drives `clang`. LLVM 17.0.6 pinned.
 - ADR-0002: no external dependencies for the foundation.
 - ADR-0003: `Int` = i64, overflow panics in every profile, no implicit
   conversions.
@@ -128,8 +147,8 @@ Milestone 5.
 
 ## Next tasks
 
-1. Milestone 4: LLVM backend (blocked on installing LLVM; strategy in
-   ADR-0001). When unblocked: generate LLVM IR from `kyro-ir`, verify with
-   the same faithfulness tests, wire `kyro build`.
-2. Until then: candidate non-backend tasks are `loop` (unbounded loops with
-   `break`), or starting the standard library design.
+1. Milestone 5: expose optimization levels (`kyro build --release` maps to
+   clang `-O2` etc.), and add benchmark comparisons (interpreter vs IR
+   evaluator vs native).
+2. Language gaps before more backend work: `loop` (unbounded loops with
+   `break`), then the standard library design.

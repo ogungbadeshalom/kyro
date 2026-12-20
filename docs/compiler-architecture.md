@@ -8,18 +8,21 @@ source (.kyro)
   -> kyro-parser       AST + syntax diagnostics          (uses kyro-ast)
   -> kyro-semantics    name resolution + type checking   [milestone 2]
   -> kyro-ir           typed, validated Kyro IR          [milestone 3]
-  -> kyro-optimizer    target-independent passes         [milestone 4+]
-  -> kyro-codegen-llvm LLVM IR -> object file            [milestone 4]
-  -> system linker     native executable
+  -> kyro-codegen-llvm Kyro IR -> textual LLVM IR        [milestone 4]
+  -> clang driver      object file + link                [milestone 4]
+  -> native executable
 ```
 
-Milestone 3 implements the pipeline through Kyro IR; execution still goes
-through the AST interpreter (the IR evaluator is a test oracle, not a
-supported path):
+Milestone 4 completes the pipeline through native executables. `kyro run`
+still executes through the AST interpreter (fast startup, no compile step);
+`kyro build` lowers to Kyro IR, validates, emits textual LLVM IR, and drives
+the installed `clang` (LLVM 17.0.6) to produce a native executable. The IR
+evaluator inside `kyro-ir` remains a test oracle, not a supported path:
 
 ```text
-source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (tree-walking)
+source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (kyro run)
                                             \-> kyro-ir (lower + validate)
+                                                \-> kyro-codegen-llvm -> clang (kyro build)
 ```
 
 ## Crates and responsibilities
@@ -31,12 +34,13 @@ source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (tree-walking)
 | `kyro-ast` | untyped syntax tree with spans | diagnostics |
 | `kyro-parser` | recursive-descent statements, Pratt expressions, error recovery | ast, diagnostics, lexer |
 | `kyro-semantics` | name resolution, scopes, type checking, return-path analysis | ast, diagnostics |
-| `kyro-interpreter` | temporary executable semantics; shared `Value`/`ValueType`/`apply_binary`/`apply_unary` | ast, diagnostics |
+| `kyro-interpreter` | executable semantics (`kyro run`); shared `Value`/`ValueType`/`apply_binary`/`apply_unary` | ast, diagnostics |
 | `kyro-ir` | lowering, typed IR, validator (E0700–E0711), temporary IR evaluator | ast, diagnostics, interpreter |
-| `kyro-cli` | `kyro run / check / new / version` | all of the above |
+| `kyro-codegen-llvm` | validated Kyro IR -> textual LLVM IR -> clang -> native executable (E0800/E0801) | diagnostics, ir |
+| `kyro-cli` | `kyro run / build / check / new / version` | all of the above |
 
 Planned crates (not created until they have a defined responsibility):
-`kyro-optimizer`, `kyro-codegen-llvm`, `kyro-runtime`.
+`kyro-optimizer`, `kyro-runtime`.
 
 ## Design rules
 

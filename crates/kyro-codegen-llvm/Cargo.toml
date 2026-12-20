@@ -1,0 +1,16 @@
+[package]
+name = "kyro-codegen-llvm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kyro-ast = { path = "../kyro-ast" }
+kyro-diagnostics = { path = "../kyro-diagnostics" }
+kyro-interpreter = { path = "../kyro-interpreter" }
+kyro-ir = { path = "../kyro-ir" }
+
+[dev-dependencies]
+kyro-lexer = { path = "../kyro-lexer" }
+kyro-parser = { path = "../kyro-parser" }
+kyro-semantics = { path = "../kyro-semantics" }

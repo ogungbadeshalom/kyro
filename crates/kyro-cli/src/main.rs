@@ -25,7 +25,8 @@ fn main() -> ExitCode {
             print_usage();
             ExitCode::SUCCESS
         }
-        Some(verb @ ("build" | "test" | "fmt" | "clean")) => {
+        Some("build") => build_command(&args[1..]),
+        Some(verb @ ("test" | "fmt" | "clean")) => {
             eprintln!("kyro: `{verb}` is not implemented yet");
             ExitCode::from(EXIT_USAGE)
         }
@@ -49,6 +50,7 @@ kyro {VERSION}
 usage:
   kyro run <file.kyro>    compile and run a program
   kyro check <file.kyro>  report diagnostics without running
+  kyro build <file.kyro>  compile to a native executable
   kyro new <directory>    create a starter project
   kyro version            print the version
   kyro help               show this message"
@@ -127,6 +129,49 @@ fn check_command(args: &[String]) -> ExitCode {
         Some(_) => ExitCode::SUCCESS,
         None => ExitCode::from(EXIT_ERROR),
     }
+}
+
+fn build_command(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else {
+        eprintln!("kyro: usage: kyro build <file.kyro>");
+        return ExitCode::from(EXIT_USAGE);
+    };
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(code) => return code,
+    };
+    let Some(program) = frontend(&source, path) else {
+        return ExitCode::from(EXIT_ERROR);
+    };
+
+    let module = match kyro_ir::lower(&program) {
+        Ok(module) => module,
+        Err(diagnostics) => {
+            eprintln!();
+            for diagnostic in &diagnostics {
+                eprint!("{}", render(diagnostic, path, &source));
+            }
+            return ExitCode::from(EXIT_ERROR);
+        }
+    };
+    let validation = kyro_ir::validate(&module);
+    if !validation.is_empty() {
+        eprintln!();
+        for diagnostic in &validation {
+            eprint!("{}", render(diagnostic, path, &source));
+        }
+        return ExitCode::from(EXIT_ERROR);
+    }
+
+    let output = Path::new(path).with_extension("exe");
+    if let Err(diagnostic) = kyro_codegen_llvm::compile(&module, &output) {
+        eprintln!();
+        eprint!("{}", render(&diagnostic, path, &source));
+        return ExitCode::from(EXIT_ERROR);
+    }
+
+    println!("Compiled {}", output.display());
+    ExitCode::SUCCESS
 }
 
 const STARTER_PROGRAM: &str = "fn main() {\n    print(\"Hello from Kyro!\")\n}\n";

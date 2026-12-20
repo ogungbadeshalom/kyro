@@ -166,7 +166,7 @@ fn unknown_command_is_a_usage_error() {
 
 #[test]
 fn unimplemented_commands_say_so_instead_of_pretending() {
-    for verb in ["build", "test", "fmt", "clean"] {
+    for verb in ["test", "fmt", "clean"] {
         let output = kyro(&[verb]);
         assert_eq!(output.status.code(), Some(2), "{verb}");
         assert!(
@@ -175,6 +175,47 @@ fn unimplemented_commands_say_so_instead_of_pretending() {
             stderr(&output)
         );
     }
+}
+
+#[test]
+fn build_produces_a_running_native_executable() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-build-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("adder.kyro");
+    std::fs::write(
+        &file,
+        "fn add(a: Int, b: Int) -> Int {\n    return a + b\n}\n\nfn main() {\n    print(add(20, 22))\n}\n",
+    )
+    .unwrap();
+
+    let built = kyro(&["build", file.to_str().unwrap()]);
+    assert!(built.status.success(), "stderr: {}", stderr(&built));
+    assert!(
+        stdout(&built).contains("Compiled"),
+        "stdout: {}",
+        stdout(&built)
+    );
+
+    let exe = dir.join("adder.exe");
+    assert!(exe.exists(), "executable missing: {}", exe.display());
+    let ran = Command::new(&exe).output().expect("failed to run exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"), "42\n");
+}
+
+#[test]
+fn build_reports_semantic_errors_without_compiling() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-build-err-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bad.kyro");
+    std::fs::write(&file, "fn main() {\n    print(1 + 2.0)\n}\n").unwrap();
+
+    let built = kyro(&["build", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(built.status.code(), Some(1));
+    assert!(stderr(&built).contains("error[E0400]"), "stderr: {}", stderr(&built));
 }
 
 #[test]

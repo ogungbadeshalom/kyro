@@ -14,8 +14,23 @@ name = "kyro-cli"
 version = "0.1.0"
 dependencies = [
  "kyro-ast",
+ "kyro-codegen-llvm",
  "kyro-diagnostics",
  "kyro-interpreter",
+ "kyro-ir",
+ "kyro-lexer",
+ "kyro-parser",
+ "kyro-semantics",
+]
+
+[[package]]
+name = "kyro-codegen-llvm"
+version = "0.1.0"
+dependencies = [
+ "kyro-ast",
+ "kyro-diagnostics",
+ "kyro-interpreter",
+ "kyro-ir",
  "kyro-lexer",
  "kyro-parser",
  "kyro-semantics",
