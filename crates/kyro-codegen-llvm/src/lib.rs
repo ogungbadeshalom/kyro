@@ -37,11 +37,16 @@ pub fn compile(module: &Module, output: &Path) -> Result<(), Diagnostic> {
 pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), Diagnostic> {
     let ir = emit_module(module);
     let temp = temp_dir();
-    // Unique names so parallel builds do not clobber each other.
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u32 ^ std::process::id())
-        .unwrap_or(0);
+    // Unique names so parallel builds do not clobber each other. A global
+    // counter removes the (observed) collision risk of nanosecond timestamps
+    // grabbed in the same tick by racing test threads.
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u64
+        ^ std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+        ^ (std::process::id() as u64) << 16;
     let ll_path = temp.join(format!("kyro_program_{unique}.ll"));
     let obj_path = temp.join(format!("kyro_program_{unique}.o"));
     std::fs::write(&ll_path, ir).map_err(|error| {
