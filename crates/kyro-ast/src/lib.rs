@@ -82,6 +82,12 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    Break {
+        span: Span,
+    },
+    Continue {
+        span: Span,
+    },
 }
 
 impl Stmt {
@@ -91,7 +97,9 @@ impl Stmt {
             | Stmt::Assign { span, .. }
             | Stmt::Return { span, .. }
             | Stmt::If { span, .. }
-            | Stmt::While { span, .. } => *span,
+            | Stmt::While { span, .. }
+            | Stmt::Break { span }
+            | Stmt::Continue { span } => *span,
             Stmt::Expr(expr) => expr.span(),
         }
     }

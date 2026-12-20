@@ -362,6 +362,7 @@ fn lower_function(function: &FnDecl, signatures: &HashMap<String, ValueType>) ->
         scopes: vec![HashMap::new()],
         diagnostics: Vec::new(),
         unreachable_tail: false,
+        loop_stack: Vec::new(),
     };
 
     for param in &function.params {
@@ -395,6 +396,9 @@ struct Lowerer<'a> {
     /// into the current (terminated) block only where unavoidable; blocks
     /// and statements past this point are dropped.
     unreachable_tail: bool,
+    /// Innermost loop targets: `(condition_block, end_block)` for `break`
+    /// and `continue`. Mirrors the checker's loop_depth.
+    loop_stack: Vec<(BlockId, BlockId)>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -515,14 +519,32 @@ impl<'a> Lowerer<'a> {
                 self.builder
                     .branch(condition_id, body_block, end_block, condition.span());
 
+                self.loop_stack.push((condition_block, end_block));
                 self.builder.switch_to(body_block);
                 self.lower_block(body);
+                self.loop_stack.pop();
                 if !self.builder.is_terminated() {
                     self.builder.jump(condition_block);
                 }
 
                 self.builder.switch_to(end_block);
             }
+            Stmt::Break { span } => match self.loop_stack.last() {
+                Some(&(_, end_block)) => self.builder.jump(end_block),
+                None => self.error(
+                    "E0704",
+                    "lowering assumption violated: `break` outside a loop reached the IR",
+                    *span,
+                ),
+            },
+            Stmt::Continue { span } => match self.loop_stack.last() {
+                Some(&(condition_block, _)) => self.builder.jump(condition_block),
+                None => self.error(
+                    "E0704",
+                    "lowering assumption violated: `continue` outside a loop reached the IR",
+                    *span,
+                ),
+            },
         }
     }
 

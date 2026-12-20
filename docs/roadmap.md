@@ -55,8 +55,23 @@ Acceptance evidence:
       (E0700–E0711); a temporary IR evaluator as a test oracle.
 - [x] Faithfulness tests: AST interpreter and IR evaluator produce identical
       output on every example plus arithmetic, loops, recursion, strings,
-      shadowing, short-circuit `&&`/`||`, and error-code parity (21 tests).
+      shadowing, short-circuit `&&`/`||`, `break`/`continue`, and error-code
+      parity (23 tests).
 - [x] No LLVM types in the IR.
+
+## Milestone 3.5 — `break` and `continue` (done)
+
+- [x] Lexer: `break`/`continue` no longer reserved; `for`/`in`/`loop` still
+      are.
+- [x] Parser: `break` and `continue` statements (E0202 remains for the other
+      reserved keywords).
+- [x] Semantics: `break`/`continue` outside a loop rejected (E0202) via a
+      loop-depth counter.
+- [x] Interpreter and IR lowering: `break` jumps to the loop's end block,
+      `continue` to its condition block; both propagate correctly through
+      nested `if` and nested loops.
+- [x] Faithfulness tests cover `break`/`continue` (AST vs IR outputs match);
+      the `control_flow` example now exercises both.
 
 ## Milestone 4 — LLVM backend
 

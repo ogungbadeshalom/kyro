@@ -16,8 +16,8 @@ Next: Milestone 4 — LLVM backend. Blocked on installing LLVM; not started.
   comments, spans, and lexical diagnostics (E0100–E0106).
 - Parser: functions with parameters and return types, `let`/`var` with
   optional annotations, assignment, `return`, `if`/`else if`/`else`, `while`,
-  calls, grouping, unary and binary operators with precedence, newline
-  handling, and brace-aware error recovery (E0200–E0203).
+  `break`, `continue`, calls, grouping, unary and binary operators with
+  precedence, newline handling, and brace-aware error recovery (E0200–E0203).
 - Diagnostics: coded errors with file:line:column, source line, caret span,
   and `help:` lines; rendered by the CLI.
 - Static semantics (`kyro-semantics`): name resolution with block scoping and
@@ -26,18 +26,20 @@ Next: Milestone 4 — LLVM backend. Blocked on installing LLVM; not started.
   conditions, arguments, and return values, return-path analysis for
   non-`Unit` functions, `main` signature validation, arity checks, and
   immutable-assignment detection (E0001, E0300–E0303, E0400, E0403–E0406,
-  E0500).
+  E0500). `break`/`continue` outside a loop are rejected with `E0202`.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
-  `Unit`; scopes and shadowing; immutability; recursion; `print`; runtime
-  checks kept as defensive post-conditions (E0401, E0402, E0600). Its value
-  arithmetic (`apply_binary`/`apply_unary`, `Value`, `ValueType`) is shared
-  with the IR evaluator so both execution paths compute identically.
+  `Unit`; scopes and shadowing; immutability; recursion; `print`;
+  `break`/`continue` in `while` loops; runtime checks kept as defensive
+  post-conditions (E0401, E0402, E0600). Its value arithmetic
+  (`apply_binary`/`apply_unary`, `Value`, `ValueType`) is shared with the IR
+  evaluator so both execution paths compute identically.
 - Kyro IR (`kyro-ir`): typed SSA-like IR with `ValueId`/`SlotId`/`BlockId`,
   constants, named typed slots, instructions (Const, Load, Store, Binary,
   Unary, Call), terminators (Return, Jump, Branch), and a
   `FunctionBuilder`/`lower()` front door. Short-circuit `&&`/`||` lower to
   branches so the right operand is only evaluated when needed; blocks whose
-  `if` arms all return get no unreachable merge.
+  `if` arms all return get no unreachable merge. `break`/`continue` lower to
+  jumps to the loop's end/condition blocks via a loop stack.
 - IR validator: proves every slot/value/parameter is typed, every block has
   a terminator, jumps target existing blocks, operands match operator rules,
   calls match signatures, and return types match declarations (E0700–E0711).
@@ -66,7 +68,7 @@ None. Milestone 3 is closed.
 
 - LLVM backend, optimizer, native executables (`kyro build`).
 - Memory model enforcement, references, heap/arena allocation.
-- `for ... in`, `break`, `continue`, `loop`, structs, enums, pattern
+- `for ... in`, `loop`, structs, enums, pattern
   matching, arrays, tuples, slices, modules, generics, traits, closures,
   methods, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
@@ -75,17 +77,17 @@ None. Milestone 3 is closed.
 
 ## Test results
 
-`cargo test --workspace` — **143 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **151 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0):
 
 | Crate | Tests |
 |-------|-------|
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
-| kyro-parser | 19 |
-| kyro-semantics | 34 |
-| kyro-interpreter | 31 |
-| kyro-ir (faithfulness + validator) | 21 |
+| kyro-parser | 21 |
+| kyro-semantics | 36 |
+| kyro-interpreter | 33 |
+| kyro-ir (faithfulness + validator) | 23 |
 | kyro-cli (integration) | 15 |
 
 ## Performance measurements
@@ -126,5 +128,5 @@ Milestone 5.
 1. Milestone 4: LLVM backend (blocked on installing LLVM; strategy in
    ADR-0001). When unblocked: generate LLVM IR from `kyro-ir`, verify with
    the same faithfulness tests, wire `kyro build`.
-2. Until then: no unblocked compiler work. Candidate non-backend tasks are
-   `for ... in`/`break`/`continue`, or starting the standard library design.
+2. Until then: candidate non-backend tasks are `for ... in`/`loop` (needs a
+   range/iterator design), or starting the standard library design.

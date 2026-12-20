@@ -32,9 +32,10 @@ fn main() {
 - **Comments**: `//` to end of line. Block comments are not implemented.
 - **Identifiers**: ASCII letter or `_`, followed by ASCII letters, digits, or
   `_`.
-- **Keywords (implemented)**: `fn let var return if else while true false`.
+- **Keywords (implemented)**: `fn let var return if else while break continue
+  true false`.
 - **Keywords (reserved, rejected with `E0202`)**: `for in struct enum match
-  loop break continue import pub const`.
+  loop import pub const`.
 - **Integer literals**: decimal digits with optional `_` separators, must fit
   in `Int` (signed 64-bit).
 - **Float literals**: `1.5`, `1e10`, `1.5e-3` — a `.` is part of the number
@@ -108,10 +109,30 @@ while running {
 }
 ```
 
-The condition must be `Bool`. `break`, `continue`, and `loop` are reserved and
-not implemented.
+The condition must be `Bool`. `break` exits the loop immediately; `continue`
+skips the rest of the body and re-tests the condition. Both are only valid
+inside a `while` loop; using them elsewhere is a compile-time error. `loop`
+is reserved and not implemented.
 
-### 4.6 Expression statements
+### 4.6 `break` and `continue`
+
+```kyro
+while true {
+    if done {
+        break
+    }
+    if skip {
+        continue
+    }
+    step()
+}
+```
+
+`break` and `continue` are statements, not expressions; they produce no value
+and take no operands. The checker rejects them outside any `while` loop
+(`E0202`), including inside an `if` that is itself not in a loop.
+
+### 4.7 Expression statements
 
 A call such as `print(x)` is an expression statement. Any other expression is
 evaluated and discarded.
@@ -195,10 +216,11 @@ Notes:
 
 ## 8. Not implemented (planned)
 
-`for ... in`, `break`, `continue`, `loop`, structs, enums, pattern matching,
+`for ... in`, `loop`, structs, enums, pattern matching,
 arrays, slices, tuples, modules/imports, generics, traits, closures,
 methods, first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
-FFI, compile-time type checking, native code generation.
+FFI, native code generation. (Static type checking is implemented as of
+Milestone 2; `break`/`continue` as of Milestone 3.5.)
 
 See [roadmap.md](roadmap.md).

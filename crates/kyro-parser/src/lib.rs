@@ -280,7 +280,7 @@ impl<'a> Parser<'a> {
             self.error("E0202", message, token.span);
             self.diagnostics.last_mut().map(|d| {
                 d.help = Some(
-                    "use `let`, `var`, `if`, `while`, `return`, or `fn` in this version of Kyro"
+                    "use `let`, `var`, `if`, `while`, `break`, `continue`, `return`, or `fn` in this version of Kyro"
                         .to_string(),
                 );
             });
@@ -293,6 +293,8 @@ impl<'a> Parser<'a> {
             TokenKind::Return => self.return_stmt(),
             TokenKind::If => self.if_stmt(),
             TokenKind::While => self.while_stmt(),
+            TokenKind::Break => self.simple_stmt(|span| Stmt::Break { span }),
+            TokenKind::Continue => self.simple_stmt(|span| Stmt::Continue { span }),
             TokenKind::Ident if self.peek_at(1) == TokenKind::Eq => self.assign_stmt(),
             _ => self.expression().map(Stmt::Expr),
         };
@@ -301,6 +303,12 @@ impl<'a> Parser<'a> {
             self.end_statement();
         }
         statement
+    }
+
+    /// Parse a keyword statement that carries no payload: keyword, span, done.
+    fn simple_stmt(&mut self, build: impl FnOnce(Span) -> Stmt) -> Option<Stmt> {
+        let keyword = self.bump();
+        Some(build(keyword.span))
     }
 
     fn end_statement(&mut self) {
@@ -759,6 +767,29 @@ mod tests {
     fn parses_while_loops() {
         let stmt = only_statement("fn f() {\nwhile running {\nupdate()\n}\n}");
         assert!(matches!(stmt, Stmt::While { .. }));
+    }
+
+    #[test]
+    fn parses_break_and_continue() {
+        let program = clean("fn f() {\nwhile true {\nbreak\n}\nwhile false {\ncontinue\n}\n}");
+        let body = &program.functions[0].body;
+        let Stmt::While { body: loop_body, .. } = &body.statements[0] else {
+            panic!("expected while");
+        };
+        assert!(matches!(loop_body.statements[0], Stmt::Break { .. }));
+        let Stmt::While { body: loop_body, .. } = &body.statements[1] else {
+            panic!("expected while");
+        };
+        assert!(matches!(loop_body.statements[0], Stmt::Continue { .. }));
+    }
+
+    #[test]
+    fn reserved_keywords_still_report_e0202() {
+        let out = parse_src("fn f() {\nfor x in y {\n}\n}");
+        assert!(out
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E0202" && d.message.contains("`for`")));
     }
 
     #[test]

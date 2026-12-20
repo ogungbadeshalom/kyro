@@ -1,19 +1,13 @@
-fn classify(age: Int) -> String {
-    if age >= 18 {
-        return "Adult"
-    } else {
-        return "Minor"
-    }
-}
-
 fn main() {
-    print(classify(20))
-    print(classify(12))
-
-    var countdown = 3
-    while countdown > 0 {
-        print(countdown)
-        countdown = countdown - 1
+    var i = 0
+    while true {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 7 {
+            break
+        }
+        print(i)
     }
-    print("Liftoff!")
 }

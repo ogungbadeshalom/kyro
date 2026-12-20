@@ -117,6 +117,44 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_break_and_continue() {
+    assert_same_output("\
+fn main() {
+    var i = 0
+    var seen = 0
+    while true {
+        i = i + 1
+        if i == 3 {
+            continue
+        }
+        if i > 6 {
+            break
+        }
+        seen = seen + i
+    }
+    print(i)
+    print(seen)
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_break_in_nested_if() {
+    assert_same_output("\
+fn main() {
+    var i = 0
+    while i < 100 {
+        i = i + 1
+        if i % 7 == 0 {
+            break
+        }
+    }
+    print(i)
+}
+");
+}
+
+#[test]
 fn lowers_and_matches_recursion() {
     assert_same_output("\
 fn fib(n: Int) -> Int {

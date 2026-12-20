@@ -75,6 +75,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         scopes: Vec::new(),
         current_function: "",
         current_return: Type::Unit,
+        loop_depth: 0,
         diagnostics: Vec::new(),
     };
     checker.run(program);
@@ -101,6 +102,9 @@ struct Checker<'a> {
     scopes: Vec<HashMap<String, Binding>>,
     current_function: &'a str,
     current_return: Type,
+    /// How many `while` bodies the checker is inside; `break`/`continue`
+    /// are only legal when this is positive.
+    loop_depth: usize,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -397,6 +401,21 @@ impl<'a> Checker<'a> {
                     None => {}
                 }
             }
+            Stmt::Break { span } | Stmt::Continue { span } => {
+                if self.loop_depth == 0 {
+                    let keyword = if matches!(statement, Stmt::Break { .. }) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.error_with_help(
+                        "E0202",
+                        format!("`{keyword}` outside of a loop"),
+                        *span,
+                        format!("`{keyword}` is only valid inside a `while` loop"),
+                    );
+                }
+            }
             Stmt::While {
                 condition, body, ..
             } => {
@@ -411,7 +430,9 @@ impl<'a> Checker<'a> {
                         condition.span(),
                     );
                 }
+                self.loop_depth += 1;
                 self.check_block(body);
+                self.loop_depth -= 1;
             }
         }
     }
@@ -959,5 +980,40 @@ fn main() {
     fn reports_several_errors_in_one_pass() {
         let found = codes("fn main() {\nprint(a)\nprint(b)\n}");
         assert_eq!(found, vec!["E0001", "E0001"]);
+    }
+
+    #[test]
+    fn accepts_break_and_continue_inside_loops() {
+        ok("\
+fn main() {
+    var i = 0
+    while true {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 5 {
+            break
+        }
+    }
+    print(i)
+}");
+    }
+
+    #[test]
+    fn rejects_break_and_continue_outside_loops() {
+        assert_eq!(
+            codes("fn main() {\nbreak\n}"),
+            vec!["E0202"]
+        );
+        assert_eq!(
+            codes("fn main() {\ncontinue\n}"),
+            vec!["E0202"]
+        );
+        // Inside an `if` but not inside a loop is still an error.
+        assert_eq!(
+            codes("fn main() {\nif true {\nbreak\n}\n}"),
+            vec!["E0202"]
+        );
     }
 }

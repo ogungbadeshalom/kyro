@@ -1,6 +1,6 @@
 # Kyro Grammar (implemented)
 
-EBNF for the subset accepted by `kyro-parser` in milestone 1. Terminal tokens
+EBNF for the subset accepted by `kyro-parser`. Terminal tokens
 come from `kyro-lexer`.
 
 ```ebnf
@@ -13,12 +13,14 @@ type        = IDENT ;
 
 block       = "{" NEWLINE* { statement NEWLINE* } "}" ;
 
-statement   = let | assign | return | if | while | expr ;
+statement   = let | assign | return | if | while | break | continue | expr ;
 let         = ( "let" | "var" ) IDENT [ ":" type ] "=" expr ;
 assign      = IDENT "=" expr ;
 return      = "return" [ expr ] ;
 if          = "if" expr block [ "else" ( if | block ) ] ;
 while       = "while" expr block ;
+break       = "break" ;
+continue    = "continue" ;
 
 expr        = or ;
 or          = and { "||" NEWLINE* and } ;
@@ -46,9 +48,10 @@ args        = expr { "," NEWLINE* expr } [ "," ] NEWLINE* ;
 
 ## Reserved words
 
-`for in struct enum match loop break continue import pub const` are lexed as
+`for in struct enum match loop import pub const` are lexed as
 keywords and rejected by the parser with `E0202` ("reserved and not
-implemented yet"). They cannot be used as identifiers.
+implemented yet"). They cannot be used as identifiers. `break` and
+`continue` were reserved until Milestone 3.5 and are now statements.
 
 ## Notes on the implemented parser
 
@@ -60,6 +63,6 @@ implemented yet"). They cannot be used as identifiers.
 - Call targets are plain identifiers (`IDENT "(" ... ")"`), not general
   expressions.
 
-Not in the grammar yet: `for`, `struct`, `enum`, `match`, `loop`, `break`,
-`continue`, `import`, `pub`, `const`, module paths, method calls, array and
+Not in the grammar yet: `for`, `struct`, `enum`, `match`, `loop`,
+`import`, `pub`, `const`, module paths, method calls, array and
 tuple types, generic parameters.

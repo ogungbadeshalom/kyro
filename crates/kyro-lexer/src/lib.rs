@@ -127,7 +127,7 @@ impl TokenKind {
         use TokenKind::*;
         matches!(
             self,
-            For | In | Struct | Enum | Match | Loop | Break | Continue | Import | Pub | Const
+            For | In | Struct | Enum | Match | Loop | Import | Pub | Const
         )
     }
 }

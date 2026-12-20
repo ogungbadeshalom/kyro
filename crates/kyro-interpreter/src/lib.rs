@@ -158,6 +158,8 @@ struct Binding {
 
 enum Flow {
     Normal,
+    Break,
+    Continue,
     Return(Value),
 }
 
@@ -264,7 +266,9 @@ impl<'a> Interpreter<'a> {
 
         let value = match flow {
             Flow::Return(value) => value,
-            Flow::Normal => Value::Unit,
+            // `break`/`continue` cannot escape a function: the checker
+            // rejects them outside loops, and a loop consumes them.
+            Flow::Normal | Flow::Break | Flow::Continue => Value::Unit,
         };
 
         match &function.return_type {
@@ -307,8 +311,8 @@ impl<'a> Interpreter<'a> {
         for statement in &block.statements {
             match self.statement(statement)? {
                 Flow::Normal => {}
-                Flow::Return(value) => {
-                    flow = Flow::Return(value);
+                non_normal => {
+                    flow = non_normal;
                     break;
                 }
             }
@@ -403,6 +407,8 @@ impl<'a> Interpreter<'a> {
                     }
                 }
             }
+            Stmt::Break { .. } => Ok(Flow::Break),
+            Stmt::Continue { .. } => Ok(Flow::Continue),
             Stmt::While {
                 condition, body, ..
             } => {
@@ -412,7 +418,8 @@ impl<'a> Interpreter<'a> {
                         break;
                     }
                     match self.block(body)? {
-                        Flow::Normal => {}
+                        Flow::Normal | Flow::Continue => {}
+                        Flow::Break => break,
                         Flow::Return(value) => return Ok(Flow::Return(value)),
                     }
                 }
@@ -936,6 +943,50 @@ fn main() {
 }
 ";
         assert_eq!(output(src), "55\n");
+    }
+
+    #[test]
+    fn break_and_continue_control_loops() {
+        let src = "\
+fn main() {
+    var i = 0
+    var evens = 0
+    while true {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 9 {
+            break
+        }
+        evens = evens + i
+    }
+    print(i)
+    print(evens)
+}
+";
+        // i runs 1..10; break fires at i == 10 (even, so `continue` fires
+        // first at 10? No: 10 % 2 == 0 continues, then i = 11 breaks).
+        assert_eq!(output(src), "11\n25\n");
+    }
+
+    #[test]
+    fn continue_skips_the_rest_of_the_body() {
+        let src = "\
+fn main() {
+    var i = 0
+    var seen = 0
+    while i < 5 {
+        i = i + 1
+        if i == 3 {
+            continue
+        }
+        seen = seen + i
+    }
+    print(seen)
+}
+";
+        assert_eq!(output(src), "12\n");
     }
 
     #[test]
