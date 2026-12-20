@@ -1,5 +1,1 @@
-/target
-**/*.rs.bk
-*.pdb
-.DS_Store
-examples/structs/main.exe
+examples/*/main.exe
