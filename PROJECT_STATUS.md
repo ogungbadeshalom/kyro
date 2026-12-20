@@ -4,13 +4,12 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 2 — Static type checking (Phases 1–4): complete.**
-Next: Milestone 3 — Kyro IR (`kyro-ir`).
+**Milestone 3 — Kyro IR (Phase 5): complete.**
+Next: Milestone 4 — LLVM backend. Blocked on installing LLVM; not started.
 
 ## Completed features
 
-- Rust workspace with seven crates: `kyro-diagnostics`, `kyro-lexer`,
-  `kyro-ast`, `kyro-parser`, `kyro-semantics`, `kyro-interpreter`,
+- Rust workspace with eight crates: `kyro-diagnostics`, `kyro-lexer`,  `kyro-ast`, `kyro-parser`, `kyro-semantics`, `kyro-interpreter`, `kyro-ir`,
   `kyro-cli`.
 - Lexer: keywords, reserved keywords, identifiers, `Int`/`Float`/`String`/
   `Char` literals with escapes, operators, punctuation, newline tokens, line
@@ -30,10 +29,29 @@ Next: Milestone 3 — Kyro IR (`kyro-ir`).
   E0500).
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`; runtime
-  checks kept as defensive post-conditions (E0401, E0402, E0600).
+  checks kept as defensive post-conditions (E0401, E0402, E0600). Its value
+  arithmetic (`apply_binary`/`apply_unary`, `Value`, `ValueType`) is shared
+  with the IR evaluator so both execution paths compute identically.
+- Kyro IR (`kyro-ir`): typed SSA-like IR with `ValueId`/`SlotId`/`BlockId`,
+  constants, named typed slots, instructions (Const, Load, Store, Binary,
+  Unary, Call), terminators (Return, Jump, Branch), and a
+  `FunctionBuilder`/`lower()` front door. Short-circuit `&&`/`||` lower to
+  branches so the right operand is only evaluated when needed; blocks whose
+  `if` arms all return get no unreachable merge.
+- IR validator: proves every slot/value/parameter is typed, every block has
+  a terminator, jumps target existing blocks, operands match operator rules,
+  calls match signatures, and return types match declarations (E0700–E0711).
+  Runs on every lowered module in tests.
+- IR evaluator: a temporary test oracle that executes IR and mirrors the AST
+  interpreter (32 MiB thread, depth cap 512, same error codes). It will be
+  replaced by native code generation in Milestone 4 — not a supported
+  execution path.
+- IR debug dumper: `cargo run -p kyro-ir --example dump -- <example>` prints
+  slots, blocks, instructions, and terminators for an example program.
 - CLI: `kyro run`, `kyro check` (lex + parse + static semantics), `kyro new`,
   `kyro version`, `kyro help`. `build`, `test`, `fmt`, `clean` print "not
-  implemented yet" and exit 2.
+  implemented yet" and exit 2. Execution still goes through the AST
+  interpreter; the IR is a validated artifact proven faithful by tests.
 - Examples: `hello_world`, `variables`, `functions`, `control_flow`, each run
   by a CLI integration test.
 - Documentation: language spec, grammar, type system, memory model research,
@@ -42,11 +60,11 @@ Next: Milestone 3 — Kyro IR (`kyro-ir`).
 
 ## In-progress features
 
-None. Milestone 2 is closed.
+None. Milestone 3 is closed.
 
 ## Not implemented
 
-- Kyro IR, optimizer, LLVM backend, native executables (`kyro build`).
+- LLVM backend, optimizer, native executables (`kyro build`).
 - Memory model enforcement, references, heap/arena allocation.
 - `for ... in`, `break`, `continue`, `loop`, structs, enums, pattern
   matching, arrays, tuples, slices, modules, generics, traits, closures,
@@ -57,7 +75,7 @@ None. Milestone 2 is closed.
 
 ## Test results
 
-`cargo test --workspace` — **122 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **143 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0):
 
 | Crate | Tests |
@@ -67,6 +85,7 @@ x86-64, Rust 1.100.0):
 | kyro-parser | 19 |
 | kyro-semantics | 34 |
 | kyro-interpreter | 31 |
+| kyro-ir (faithfulness + validator) | 21 |
 | kyro-cli (integration) | 15 |
 
 ## Performance measurements
@@ -80,9 +99,10 @@ Milestone 5.
 - Integer overflow (`E0402`), integer division by zero (`E0401`), and the
   call-depth limit (`E0600`) are runtime errors; everything else is caught
   statically.
-- Interpreter call depth is capped at 512 frames and runs on a 32 MiB
+- Call depth is capped at 512 frames; both execution paths run on a 32 MiB
   thread stack.
-- Interpreted execution only; no native output.
+- Interpreted execution only; no native output. The IR evaluator is a test
+  oracle, not a supported execution path.
 - `print` output written before a runtime error is kept.
 - Floats print in shortest round-trip form, so `1.0` prints as `1`.
 - Identifiers are ASCII; string and character literals accept Unicode.
@@ -97,15 +117,14 @@ Milestone 5.
 - ADR-0003: `Int` = i64, overflow panics in every profile, no implicit
   conversions.
 - ADR-0004: interpreter validates the front end before static checking and
-  LLVM. The static checker (Milestone 2) now supersedes its runtime checks
-  as the primary enforcement point; the interpreter keeps them as defensive
+  LLVM. The static checker (Milestone 2) supersedes its runtime checks as
+  the primary enforcement point; the interpreter keeps them as defensive
   post-conditions.
 
 ## Next tasks
 
-1. Create `kyro-ir`: functions, basic blocks, typed instructions,
-   terminators, and an IR validator with its own tests.
-2. Lower the checked AST into Kyro IR; run the validator on every lowering.
-3. Add an interpreter or evaluator over Kyro IR to prove the lowering is
-   faithful (compare outputs against the AST interpreter on the examples).
-4. Then Milestone 4: LLVM backend (blocked on installing LLVM).
+1. Milestone 4: LLVM backend (blocked on installing LLVM; strategy in
+   ADR-0001). When unblocked: generate LLVM IR from `kyro-ir`, verify with
+   the same faithfulness tests, wire `kyro build`.
+2. Until then: no unblocked compiler work. Candidate non-backend tasks are
+   `for ... in`/`break`/`continue`, or starting the standard library design.

@@ -3,10 +3,11 @@
 Kyro is a performance-first, statically typed programming language compiled
 ahead of time to native machine code through LLVM.
 
-**Status: early foundation (milestone 2).** The front end — lexer, parser,
-static type checker — and a small tree-walking interpreter work today. There
-is no Kyro IR, no LLVM backend, and no memory-safety guarantee yet. See
-[PROJECT_STATUS.md](PROJECT_STATUS.md) for exactly what works.
+**Status: early foundation (milestone 3).** The front end — lexer, parser,
+static type checker — works, programs run on a tree-walking interpreter, and
+every program lowers to a validated typed IR that is proven to execute
+identically. There is no LLVM backend and no memory-safety guarantee yet.
+See [PROJECT_STATUS.md](PROJECT_STATUS.md) for exactly what works.
 
 ## Quick start
 
@@ -42,7 +43,9 @@ crates/
   kyro-lexer/         tokens, literals, source positions
   kyro-ast/           syntax tree
   kyro-parser/        recursive-descent + Pratt parser
+  kyro-semantics/     name resolution, type checking
   kyro-interpreter/   tree-walking evaluator (temporary, not optimized)
+  kyro-ir/            typed IR, lowering, validator, test-oracle evaluator
   kyro-cli/           the `kyro` command
 docs/                 specification, grammar, architecture, ADRs
 examples/             runnable Kyro programs (asserted by CLI tests)

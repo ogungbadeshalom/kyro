@@ -7,6 +7,7 @@ members = [
     "crates/kyro-parser",
     "crates/kyro-semantics",
     "crates/kyro-interpreter",
+    "crates/kyro-ir",
     "crates/kyro-cli",
 ]
 

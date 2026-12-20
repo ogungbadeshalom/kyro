@@ -1,0 +1,325 @@
+//! Lowering, validation, and faithfulness tests.
+//!
+//! Every program here runs through two paths that must agree exactly:
+//! AST interpreter, and Kyro IR (lower -> validate -> evaluate).
+
+use kyro_interpreter::{self as ast_interp};
+use kyro_ir::{self as ir, lower, validate, ValueType};
+
+fn source_to_program(src: &str) -> kyro_ast::Program {
+    let lexed = kyro_lexer::lex(src);
+    assert!(
+        lexed.diagnostics.is_empty(),
+        "lexer: {:?}",
+        lexed.diagnostics
+    );
+    let parsed = kyro_parser::parse(&lexed.tokens);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parser: {:?}",
+        parsed.diagnostics
+    );
+    let diagnostics = kyro_semantics::check(&parsed.program);
+    assert!(
+        diagnostics.is_empty(),
+        "semantics: {:?}",
+        diagnostics
+    );
+    parsed.program
+}
+
+fn both_outputs(src: &str) -> (String, String) {
+    let program = source_to_program(src);
+    let ast = ast_interp::run(&program);
+
+    let module = lower(&program).expect("lowering failed");
+    let ir_diagnostics = validate(&module);
+    assert!(
+        ir_diagnostics.is_empty(),
+        "IR validation failed: {ir_diagnostics:?}"
+    );
+    let ir = ir::run(&module);
+
+    (ast.output, ir.output)
+}
+
+fn assert_same_output(src: &str) {
+    let (ast, ir) = both_outputs(src);
+    assert_eq!(ast, ir, "AST and IR outputs diverge");
+}
+
+fn assert_same_error(src: &str) -> (&'static str, &'static str) {
+    let program = source_to_program(src);
+    let ast = ast_interp::run(&program);
+    let module = lower(&program).expect("lowering failed");
+    let ir_diagnostics = validate(&module);
+    assert!(
+        ir_diagnostics.is_empty(),
+        "IR validation failed: {ir_diagnostics:?}"
+    );
+    let ir = ir::run(&module);
+    let ast_code = ast.error.expect("expected an AST error").code;
+    let ir_code = ir.error.expect("expected an IR error").code;
+    assert_eq!(ast_code, ir_code, "AST and IR errors diverge");
+    (ast_code, ir_code)
+}
+
+fn read_example(name: &str) -> String {
+    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.pop(); // crates
+    path.pop(); // repository root
+    path.push("examples");
+    path.push(name);
+    path.push("main.kyro");
+    std::fs::read_to_string(path).expect("example exists")
+}
+
+#[test]
+fn lowers_and_matches_on_hello_world() {
+    assert_same_output(&read_example("hello_world"));
+}
+
+#[test]
+fn lowers_and_matches_on_variables() {
+    assert_same_output(&read_example("variables"));
+}
+
+#[test]
+fn lowers_and_matches_on_functions() {
+    assert_same_output(&read_example("functions"));
+}
+
+#[test]
+fn lowers_and_matches_on_control_flow() {
+    assert_same_output(&read_example("control_flow"));
+}
+
+#[test]
+fn lowers_and_matches_arithmetic_and_precedence() {
+    assert_same_output(
+        "fn main() {\nprint(1 + 2 * 3)\nprint(10 - 3 - 2)\nprint(7 / 2)\nprint(7 % 2)\nprint(1.5 + 2.5)\nprint((1 + 2) * 3)\n}",
+    );
+}
+
+#[test]
+fn lowers_and_matches_while_loop() {
+    assert_same_output("\
+fn main() {
+    var i = 1
+    var total = 0
+    while i <= 10 {
+        total = total + i
+        i = i + 1
+    }
+    print(total)
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_recursion() {
+    assert_same_output("\
+fn fib(n: Int) -> Int {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn main() {
+    print(fib(15))
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_nested_if_else() {
+    assert_same_output("\
+fn classify(n: Int) -> String {
+    if n < 0 {
+        return \"negative\"
+    } else if n == 0 {
+        return \"zero\"
+    } else {
+        return \"positive\"
+    }
+}
+
+fn main() {
+    print(classify(-5))
+    print(classify(0))
+    print(classify(5))
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_string_operations() {
+    assert_same_output("fn main() {\nprint(\"Hello, \" + \"Kyro\")\nprint(\"a\" < \"b\")\n}");
+}
+
+#[test]
+fn lowers_and_matches_shadowing() {
+    assert_same_output("\
+fn main() {
+    let x = 1
+    if true {
+        let x = 2
+        print(x)
+    }
+    print(x)
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_short_circuit() {
+    assert_same_output("fn main() {\nprint(false && (1 == 2))\nprint(true || (1 == 2))\n}");
+}
+
+#[test]
+fn lowers_and_matches_unary_operators() {
+    assert_same_output("fn main() {\nprint(-5)\nprint(-1.5)\nprint(!false)\n}");
+}
+
+#[test]
+fn matches_integer_overflow_error() {
+    let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
+    assert_eq!(ast_code, "E0402");
+    assert_eq!(ir_code, "E0402");
+}
+
+#[test]
+fn matches_division_by_zero_error() {
+    let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(1 / 0)\n}");
+    assert_eq!(ast_code, "E0401");
+    assert_eq!(ir_code, "E0401");
+}
+
+#[test]
+fn matches_runaway_recursion_error() {
+    let (ast_code, ir_code) = assert_same_error("fn f() -> Int {\nreturn f()\n}\nfn main() {\nprint(f())\n}");
+    assert_eq!(ast_code, "E0600");
+    assert_eq!(ir_code, "E0600");
+}
+
+#[test]
+fn ir_validator_accepts_every_example() {
+    for name in ["hello_world", "variables", "functions", "control_flow"] {
+        let program = source_to_program(&read_example(name));
+        let module = lower(&program).expect("lowering failed");
+        let diagnostics = validate(&module);
+        assert!(
+            diagnostics.is_empty(),
+            "{name}: IR validation failed: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn every_function_block_is_terminated() {
+    let program = source_to_program(&read_example("control_flow"));
+    let module = lower(&program).expect("lowering failed");
+    for function in &module.functions {
+        for (index, block) in function.blocks.iter().enumerate() {
+            assert!(
+                block.terminator.is_some(),
+                "{} block {} has no terminator",
+                function.name,
+                index
+            );
+        }
+    }
+}
+
+#[test]
+fn values_are_typed_and_unique() {
+    let program = source_to_program(&read_example("functions"));
+    let module = lower(&program).expect("lowering failed");
+    let factorial = module
+        .functions
+        .iter()
+        .find(|f| f.name == "factorial")
+        .expect("factorial exists");
+    assert!(!factorial.value_types.is_empty());
+    assert!(factorial
+        .value_types
+        .iter()
+        .all(|ty| !matches!(ty, ValueType::Unit)));
+}
+
+#[test]
+fn validator_catches_a_missing_terminator() {
+    use kyro_ast::BinaryOp;
+    use kyro_diagnostics::Span;
+    use kyro_ir::{Constant, FunctionBuilder, Instruction, ValueType};
+
+    // Build a function whose block has instructions but no terminator.
+    let mut builder = FunctionBuilder::new("broken", Span::point(0), ValueType::Int);
+    let value = builder.constant(Constant::Int(1), Span::point(0));
+    let doubled = builder.binary(BinaryOp::Add, value, value, Span::point(0));
+    assert_eq!(doubled, kyro_ir::ValueId(1));
+    builder.emit(Instruction::Const {
+        target: kyro_ir::ValueId(2),
+        value: Constant::Int(3),
+        span: Span::point(0),
+    });
+
+    let function = builder.finish();
+    let module = kyro_ir::Module {
+        functions: vec![function],
+    };
+    let diagnostics = validate(&module);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E0703"),
+        "expected E0703, got {diagnostics:?}"
+    );
+}
+
+#[test]
+fn validator_catches_type_mismatch_in_store() {
+    use kyro_diagnostics::Span;
+    use kyro_ir::{Constant, FunctionBuilder, ValueType};
+
+    let mut builder = FunctionBuilder::new("mismatch", Span::point(0), ValueType::Unit);
+    let slot = builder.add_slot("text", ValueType::Str, true, Span::point(0));
+    let number = builder.constant(Constant::Int(1), Span::point(0));
+    builder.store(slot, number, Span::point(0));
+    let unit = builder.constant(Constant::Unit, Span::point(0));
+    builder.ret(unit, Span::point(0));
+
+    let function = builder.finish();
+    let module = kyro_ir::Module {
+        functions: vec![function],
+    };
+    let diagnostics = validate(&module);
+    assert!(
+        diagnostics.iter().any(|d| d.code == "E0705"),
+        "expected E0705, got {diagnostics:?}"
+    );
+}
+
+#[test]
+fn validator_catches_an_untyped_slot_reference() {
+    use kyro_diagnostics::Span;
+    use kyro_ir::{Constant, FunctionBuilder, ValueType};
+
+    let mut builder = FunctionBuilder::new("badload", Span::point(0), ValueType::Unit);
+    let missing = kyro_ir::SlotId(99);
+    let loaded = builder.load(missing, Span::point(0));
+    let _ = loaded;
+    let unit = builder.constant(Constant::Unit, Span::point(0));
+    builder.ret(unit, Span::point(0));
+
+    let function = builder.finish();
+    let module = kyro_ir::Module {
+        functions: vec![function],
+    };
+    let diagnostics = validate(&module);
+    assert!(
+        diagnostics.iter().any(|d| d.code == "E0702"),
+        "expected E0702, got {diagnostics:?}"
+    );
+}

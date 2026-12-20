@@ -60,6 +60,53 @@ pub struct RunOutput {
     pub error: Option<Diagnostic>,
 }
 
+/// Type of a Kyro value, used by IR lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueType {
+    Unit,
+    Int,
+    Float,
+    Bool,
+    Str,
+    Char,
+}
+
+impl ValueType {
+    pub fn of(value: &Value) -> ValueType {
+        match value {
+            Value::Unit => ValueType::Unit,
+            Value::Int(_) => ValueType::Int,
+            Value::Float(_) => ValueType::Float,
+            Value::Bool(_) => ValueType::Bool,
+            Value::Str(_) => ValueType::Str,
+            Value::Char(_) => ValueType::Char,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ValueType::Unit => "Unit",
+            ValueType::Int => "Int",
+            ValueType::Float => "Float",
+            ValueType::Bool => "Bool",
+            ValueType::Str => "String",
+            ValueType::Char => "Char",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<ValueType> {
+        Some(match name {
+            "Int" => ValueType::Int,
+            "Float" => ValueType::Float,
+            "Bool" => ValueType::Bool,
+            "String" => ValueType::Str,
+            "Char" => ValueType::Char,
+            "Unit" => ValueType::Unit,
+            _ => return None,
+        })
+    }
+}
+
 /// Execute a program. Program output is captured rather than printed.
 pub fn run(program: &Program) -> RunOutput {
     std::thread::scope(|scope| {
@@ -406,22 +453,7 @@ impl<'a> Interpreter<'a> {
     }
 
     fn unary(&self, op: UnaryOp, value: Value, span: Span) -> Result<Value, Diagnostic> {
-        match (op, value) {
-            (UnaryOp::Neg, Value::Int(v)) => v.checked_neg().map(Value::Int).ok_or_else(|| {
-                Diagnostic::error("E0402", "integer overflow while negating", span)
-            }),
-            (UnaryOp::Neg, Value::Float(v)) => Ok(Value::Float(-v)),
-            (UnaryOp::Not, Value::Bool(v)) => Ok(Value::Bool(!v)),
-            (op, value) => Err(Diagnostic::error(
-                "E0400",
-                format!(
-                    "cannot apply `{}` to `{}`",
-                    op.symbol(),
-                    value.type_name()
-                ),
-                span,
-            )),
-        }
+        apply_unary(op, value, span)
     }
 
     fn binary(
@@ -537,7 +569,26 @@ impl<'a> Interpreter<'a> {
     }
 }
 
-fn apply_binary(
+/// Apply a unary operator to a value. Shared by the AST interpreter and the
+/// IR evaluator so both stages compute identically.
+pub fn apply_unary(op: UnaryOp, value: Value, span: Span) -> Result<Value, Diagnostic> {
+    match (op, value) {
+        (UnaryOp::Neg, Value::Int(v)) => v.checked_neg().map(Value::Int).ok_or_else(|| {
+            Diagnostic::error("E0402", "integer overflow while negating", span)
+        }),
+        (UnaryOp::Neg, Value::Float(v)) => Ok(Value::Float(-v)),
+        (UnaryOp::Not, Value::Bool(v)) => Ok(Value::Bool(!v)),
+        (op, value) => Err(Diagnostic::error(
+            "E0400",
+            format!("cannot apply `{}` to `{}`", op.symbol(), value.type_name()),
+            span,
+        )),
+    }
+}
+
+/// Apply a binary operator to two values. Shared by the AST interpreter and
+/// the IR evaluator so both stages compute identically.
+pub fn apply_binary(
     op: BinaryOp,
     left: Value,
     right: Value,
@@ -580,6 +631,9 @@ fn apply_binary(
         (Div, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
         (Rem, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
         (Add, Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
+        (Add, Value::Char(a), Value::Char(b)) => Ok(Value::Str(format!("{a}{b}"))),
+        (And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(*a && *b)),
+        (Or, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(*a || *b)),
 
         (Eq, a, b) if a.type_name() == b.type_name() => Ok(Value::Bool(a == b)),
         (Ne, a, b) if a.type_name() == b.type_name() => Ok(Value::Bool(a != b)),

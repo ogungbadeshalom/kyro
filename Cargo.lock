@@ -36,6 +36,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kyro-ir"
+version = "0.1.0"
+dependencies = [
+ "kyro-ast",
+ "kyro-diagnostics",
+ "kyro-interpreter",
+ "kyro-lexer",
+ "kyro-parser",
+ "kyro-semantics",
+]
+
+[[package]]
 name = "kyro-lexer"
 version = "0.1.0"
 dependencies = [

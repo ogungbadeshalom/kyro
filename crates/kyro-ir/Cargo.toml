@@ -1,0 +1,15 @@
+[package]
+name = "kyro-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kyro-ast = { path = "../kyro-ast" }
+kyro-diagnostics = { path = "../kyro-diagnostics" }
+kyro-interpreter = { path = "../kyro-interpreter" }
+
+[dev-dependencies]
+kyro-lexer = { path = "../kyro-lexer" }
+kyro-parser = { path = "../kyro-parser" }
+kyro-semantics = { path = "../kyro-semantics" }

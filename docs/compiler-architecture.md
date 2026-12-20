@@ -13,10 +13,13 @@ source (.kyro)
   -> system linker     native executable
 ```
 
-Milestone 2 implements the first three stages plus a temporary interpreter:
+Milestone 3 implements the pipeline through Kyro IR; execution still goes
+through the AST interpreter (the IR evaluator is a test oracle, not a
+supported path):
 
 ```text
 source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (tree-walking)
+                                            \-> kyro-ir (lower + validate)
 ```
 
 ## Crates and responsibilities
@@ -28,11 +31,12 @@ source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (tree-walking)
 | `kyro-ast` | untyped syntax tree with spans | diagnostics |
 | `kyro-parser` | recursive-descent statements, Pratt expressions, error recovery | ast, diagnostics, lexer |
 | `kyro-semantics` | name resolution, scopes, type checking, return-path analysis | ast, diagnostics |
-| `kyro-interpreter` | temporary executable semantics | ast, diagnostics |
+| `kyro-interpreter` | temporary executable semantics; shared `Value`/`ValueType`/`apply_binary`/`apply_unary` | ast, diagnostics |
+| `kyro-ir` | lowering, typed IR, validator (E0700–E0711), temporary IR evaluator | ast, diagnostics, interpreter |
 | `kyro-cli` | `kyro run / check / new / version` | all of the above |
 
 Planned crates (not created until they have a defined responsibility):
-`kyro-ir`, `kyro-optimizer`, `kyro-codegen-llvm`, `kyro-runtime`.
+`kyro-optimizer`, `kyro-codegen-llvm`, `kyro-runtime`.
 
 ## Design rules
 

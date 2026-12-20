@@ -11,7 +11,7 @@ records the evidence.
 | 2 | AST and parser with diagnostics | M1 | **done** |
 | 3 | Minimal tree-walking interpreter | M1 | **done** |
 | 4 | Static type system and name resolution (`kyro-semantics`) | M2 | **done** |
-| 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | next |
+| 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | planned |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
@@ -48,11 +48,15 @@ Acceptance evidence:
       post-conditions).
 - [x] `main` signature validated statically.
 
-## Milestone 3 — Kyro IR (next)
+## Milestone 3 — Kyro IR (done)
 
-- `kyro-ir` with functions, blocks, typed instructions, terminators.
-- Lowering from the checked AST; an IR validator with its own tests.
-- No LLVM types in the IR.
+- [x] `kyro-ir` with functions, blocks, typed instructions, terminators.
+- [x] Lowering from the checked AST; an IR validator with its own tests
+      (E0700–E0711); a temporary IR evaluator as a test oracle.
+- [x] Faithfulness tests: AST interpreter and IR evaluator produce identical
+      output on every example plus arithmetic, loops, recursion, strings,
+      shadowing, short-circuit `&&`/`||`, and error-code parity (21 tests).
+- [x] No LLVM types in the IR.
 
 ## Milestone 4 — LLVM backend
 
