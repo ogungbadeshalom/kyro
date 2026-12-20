@@ -82,6 +82,16 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    For {
+        /// The loop variable; immutable and scoped to `body`.
+        name: String,
+        name_span: Span,
+        start: Expr,
+        end: Expr,
+        /// Exclusive: `for i in 0..3` yields 0, 1, 2.
+        body: Block,
+        span: Span,
+    },
     Break {
         span: Span,
     },
@@ -98,6 +108,7 @@ impl Stmt {
             | Stmt::Return { span, .. }
             | Stmt::If { span, .. }
             | Stmt::While { span, .. }
+            | Stmt::For { span, .. }
             | Stmt::Break { span }
             | Stmt::Continue { span } => *span,
             Stmt::Expr(expr) => expr.span(),

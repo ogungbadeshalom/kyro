@@ -155,6 +155,68 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_for_loop() {
+    assert_same_output("\
+fn main() {
+    var total = 0
+    for i in 0..5 {
+        total = total + i
+    }
+    print(total)
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_for_loop_with_break_and_continue() {
+    assert_same_output("\
+fn main() {
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 5 {
+            break
+        }
+        print(i)
+    }
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_nested_for_loops() {
+    assert_same_output("\
+fn main() {
+    for i in 0..3 {
+        for j in 0..3 {
+            if j > i {
+                continue
+            }
+            print(i * 10 + j)
+        }
+    }
+}
+");
+}
+
+#[test]
+fn for_loop_with_expression_bounds() {
+    assert_same_output("\
+fn limit() -> Int {
+    return 4
+}
+
+fn main() {
+    var n = 1
+    for i in n..limit() {
+        print(i)
+    }
+}
+");
+}
+
+#[test]
 fn lowers_and_matches_recursion() {
     assert_same_output("\
 fn fib(n: Int) -> Int {

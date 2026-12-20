@@ -545,6 +545,60 @@ impl<'a> Lowerer<'a> {
                     *span,
                 ),
             },
+            Stmt::For {
+                name,
+                name_span,
+                start,
+                end,
+                body,
+                span,
+            } => {
+                // Desugar into a counter slot plus a step block so `continue`
+                // still advances the counter:
+                //   slot i = start; goto cond; cond: if i < end -> body else end;
+                //   body: ...; step: i = i + 1; goto cond
+                let start_id = self.lower_expr(start);
+                let end_id = self.lower_expr(end);
+                let counter = self.builder.add_slot(name, ValueType::Int, false, *name_span);
+                self.builder.store(counter, start_id, *name_span);
+
+                let condition_block = self.builder.new_block();
+                let body_block = self.builder.new_block();
+                let step_block = self.builder.new_block();
+                let end_block = self.builder.new_block();
+
+                self.builder.jump(condition_block);
+                self.builder.switch_to(condition_block);
+                let current = self.builder.load(counter, *name_span);
+                let keep_going = self.builder.binary(
+                    BinaryOp::Lt,
+                    current,
+                    end_id,
+                    start.span().merge(end.span()),
+                );
+                self.builder
+                    .branch(keep_going, body_block, end_block, *span);
+
+                self.loop_stack.push((step_block, end_block));
+                self.builder.switch_to(body_block);
+                self.scopes.push(HashMap::new());
+                self.declare(name, counter);
+                self.lower_block(body);
+                self.scopes.pop();
+                self.loop_stack.pop();
+                if !self.builder.is_terminated() {
+                    self.builder.jump(step_block);
+                }
+
+                self.builder.switch_to(step_block);
+                let current = self.builder.load(counter, *name_span);
+                let one = self.builder.constant(Constant::Int(1), *span);
+                let next = self.builder.binary(BinaryOp::Add, current, one, *span);
+                self.builder.store(counter, next, *span);
+                self.builder.jump(condition_block);
+
+                self.builder.switch_to(end_block);
+            }
         }
     }
 

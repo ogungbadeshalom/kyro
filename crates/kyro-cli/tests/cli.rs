@@ -51,7 +51,11 @@ fn runs_functions_example() {
 fn runs_control_flow_example() {
     let output = kyro(&["run", &example("control_flow")]);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
-    assert_eq!(stdout(&output), "1\n3\n5\n7\n");
+    assert_eq!(
+        stdout(&output),
+        "Adult\nMinor\n1\n3\n5\n7\n",
+        "classify results and odd numbers 1..8"
+    );
 }
 
 #[test]

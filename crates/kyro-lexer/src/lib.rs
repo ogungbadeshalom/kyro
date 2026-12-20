@@ -17,11 +17,11 @@ pub enum TokenKind {
     If,
     Else,
     While,
+    For,
+    In,
     True,
     False,
     // Reserved for planned features. The parser rejects these with a clear message.
-    For,
-    In,
     Struct,
     Enum,
     Match,
@@ -60,6 +60,7 @@ pub enum TokenKind {
     RBrace,
     Comma,
     Colon,
+    DotDot,
     Arrow,
     // Layout.
     Newline,
@@ -77,10 +78,10 @@ impl TokenKind {
             If => "`if`",
             Else => "`else`",
             While => "`while`",
-            True => "`true`",
-            False => "`false`",
             For => "`for`",
             In => "`in`",
+            True => "`true`",
+            False => "`false`",
             Struct => "`struct`",
             Enum => "`enum`",
             Match => "`match`",
@@ -116,6 +117,7 @@ impl TokenKind {
             RBrace => "`}`",
             Comma => "`,`",
             Colon => "`:`",
+            DotDot => "`..`",
             Arrow => "`->`",
             Newline => "newline",
             Eof => "end of file",
@@ -127,7 +129,7 @@ impl TokenKind {
         use TokenKind::*;
         matches!(
             self,
-            For | In | Struct | Enum | Match | Loop | Import | Pub | Const
+            Struct | Enum | Match | Loop | Import | Pub | Const
         )
     }
 }
@@ -461,6 +463,7 @@ impl<'a> Lexer<'a> {
             ">=" => (TokenKind::Ge, 2),
             "&&" => (TokenKind::AndAnd, 2),
             "||" => (TokenKind::OrOr, 2),
+            ".." => (TokenKind::DotDot, 2),
             _ => {
                 let kind = match self.peek() {
                     Some('+') => TokenKind::Plus,

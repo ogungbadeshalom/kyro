@@ -412,7 +412,7 @@ impl<'a> Checker<'a> {
                         "E0202",
                         format!("`{keyword}` outside of a loop"),
                         *span,
-                        format!("`{keyword}` is only valid inside a `while` loop"),
+                        format!("`{keyword}` is only valid inside a `while` or `for` loop"),
                     );
                 }
             }
@@ -432,6 +432,39 @@ impl<'a> Checker<'a> {
                 }
                 self.loop_depth += 1;
                 self.check_block(body);
+                self.loop_depth -= 1;
+            }
+            Stmt::For {
+                name,
+                start,
+                end,
+                body,
+                ..
+            } => {
+                for bound in [start, end] {
+                    let bound_ty = self.check_expr(bound);
+                    if !compatible(Type::Int, bound_ty) {
+                        self.error(
+                            "E0400",
+                            format!(
+                                "`for` range bounds must be `Int`, found `{}`",
+                                bound_ty.name()
+                            ),
+                            bound.span(),
+                        );
+                    }
+                }
+                self.loop_depth += 1;
+                self.scopes.push(HashMap::new());
+                self.declare(
+                    name,
+                    Binding {
+                        ty: Type::Int,
+                        mutable: false,
+                    },
+                );
+                self.check_block(body);
+                self.scopes.pop();
                 self.loop_depth -= 1;
             }
         }
@@ -997,6 +1030,58 @@ fn main() {
         }
     }
     print(i)
+}");
+    }
+
+    #[test]
+    fn accepts_for_loops() {
+        ok("\
+fn main() {
+    var total = 0
+    for i in 0..5 {
+        total = total + i
+    }
+    print(total)
+}");
+    }
+
+    #[test]
+    fn for_loop_bounds_must_be_int() {
+        assert_eq!(
+            codes("fn main() {\nfor i in 0..2.5 {\nprint(i)\n}\n}"),
+            vec!["E0400"]
+        );
+        assert_eq!(
+            codes("fn main() {\nfor i in \"a\"..3 {\nprint(i)\n}\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn for_loop_variable_is_immutable_and_scoped() {
+        assert_eq!(
+            codes("fn main() {\nfor i in 0..3 {\ni = 1\n}\n}"),
+            vec!["E0403"]
+        );
+        assert_eq!(
+            codes("fn main() {\nfor i in 0..3 {\n}\nprint(i)\n}"),
+            vec!["E0001"]
+        );
+    }
+
+    #[test]
+    fn break_and_continue_work_in_for_loops() {
+        ok("\
+fn main() {
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 5 {
+            break
+        }
+        print(i)
+    }
 }");
     }
 

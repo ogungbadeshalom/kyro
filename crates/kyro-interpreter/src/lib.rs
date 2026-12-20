@@ -425,6 +425,53 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            Stmt::For {
+                name,
+                start,
+                end,
+                body,
+                ..
+            } => {
+                let start_value = self.expression(start)?;
+                let end_value = self.expression(end)?;
+                let (start_int, end_int) = match (start_value, end_value) {
+                    (Value::Int(s), Value::Int(e)) => (s, e),
+                    _ => {
+                        return Err(Diagnostic::error(
+                            "E0400",
+                            "`for` range bounds must be `Int`",
+                            start.span().merge(end.span()),
+                        ))
+                    }
+                };
+                // Counter steps by 1 each iteration, including on `continue`,
+                // so the loop always terminates.
+                let mut i = start_int;
+                while i < end_int {
+                    self.scopes.push(HashMap::new());
+                    if let Some(scope) = self.scopes.last_mut() {
+                        scope.insert(
+                            name.to_string(),
+                            Binding {
+                                value: Value::Int(i),
+                                mutable: false,
+                            },
+                        );
+                    }
+                    let flow = self.block(body)?;
+                    self.scopes.pop();
+                    match flow {
+                        Flow::Normal | Flow::Continue => {}
+                        Flow::Break => break,
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                    }
+                    i = match i.checked_add(1) {
+                        Some(next) => next,
+                        None => break,
+                    };
+                }
+                Ok(Flow::Normal)
+            }
         }
     }
 
@@ -987,6 +1034,63 @@ fn main() {
 }
 ";
         assert_eq!(output(src), "12\n");
+    }
+
+    #[test]
+    fn for_loop_iterates_an_exclusive_range() {
+        let src = "\
+fn main() {
+    var total = 0
+    for i in 0..5 {
+        total = total + i
+    }
+    print(total)
+}
+";
+        assert_eq!(output(src), "10\n");
+    }
+
+    #[test]
+    fn for_loop_supports_break_and_continue() {
+        let src = "\
+fn main() {
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 5 {
+            break
+        }
+        print(i)
+    }
+}
+";
+        assert_eq!(output(src), "1\n3\n5\n");
+    }
+
+    #[test]
+    fn for_loop_variable_is_immutable_at_runtime() {
+        let src = "\
+fn main() {
+    for i in 0..2 {
+        i = 5
+    }
+}
+";
+        assert_eq!(error_code(src), "E0403");
+    }
+
+    #[test]
+    fn for_loop_with_equal_bounds_runs_zero_times() {
+        let src = "\
+fn main() {
+    for i in 3..3 {
+        print(i)
+    }
+    print(\"done\")
+}
+";
+        assert_eq!(output(src), "done\n");
     }
 
     #[test]

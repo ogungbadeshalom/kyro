@@ -280,7 +280,7 @@ impl<'a> Parser<'a> {
             self.error("E0202", message, token.span);
             self.diagnostics.last_mut().map(|d| {
                 d.help = Some(
-                    "use `let`, `var`, `if`, `while`, `break`, `continue`, `return`, or `fn` in this version of Kyro"
+                    "use `let`, `var`, `if`, `while`, `for`, `break`, `continue`, `return`, or `fn` in this version of Kyro"
                         .to_string(),
                 );
             });
@@ -293,6 +293,7 @@ impl<'a> Parser<'a> {
             TokenKind::Return => self.return_stmt(),
             TokenKind::If => self.if_stmt(),
             TokenKind::While => self.while_stmt(),
+            TokenKind::For => self.for_stmt(),
             TokenKind::Break => self.simple_stmt(|span| Stmt::Break { span }),
             TokenKind::Continue => self.simple_stmt(|span| Stmt::Continue { span }),
             TokenKind::Ident if self.peek_at(1) == TokenKind::Eq => self.assign_stmt(),
@@ -417,6 +418,25 @@ impl<'a> Parser<'a> {
         let span = keyword.span.merge(body.span);
         Some(Stmt::While {
             condition,
+            body,
+            span,
+        })
+    }
+
+    fn for_stmt(&mut self) -> Option<Stmt> {
+        let keyword = self.bump();
+        let name = self.expect(TokenKind::Ident, "a loop variable name")?;
+        self.expect(TokenKind::In, "`in` after the loop variable")?;
+        let start = self.expression_or_dummy();
+        self.expect(TokenKind::DotDot, "`..` between the range bounds")?;
+        let end = self.expression_or_dummy();
+        let body = self.block();
+        let span = keyword.span.merge(body.span);
+        Some(Stmt::For {
+            name: name.text,
+            name_span: name.span,
+            start,
+            end,
             body,
             span,
         })
@@ -785,11 +805,11 @@ mod tests {
 
     #[test]
     fn reserved_keywords_still_report_e0202() {
-        let out = parse_src("fn f() {\nfor x in y {\n}\n}");
+        let out = parse_src("fn f() {\nstruct S {\n}\n}");
         assert!(out
             .diagnostics
             .iter()
-            .any(|d| d.code == "E0202" && d.message.contains("`for`")));
+            .any(|d| d.code == "E0202" && d.message.contains("`struct`")));
     }
 
     #[test]
@@ -829,11 +849,31 @@ mod tests {
 
     #[test]
     fn reserved_keyword_is_reported() {
-        let out = parse_src("fn f() {\nfor x in y {\n}\n}");
+        let out = parse_src("fn f() {\nmatch x {\n}\n}");
         assert_eq!(
             out.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
             vec!["E0202"]
         );
+    }
+
+    #[test]
+    fn parses_for_in_ranges() {
+        let program = clean("fn f() {\nfor i in 0..3 {\nprint(i)\n}\n}");
+        let body = &program.functions[0].body;
+        let Stmt::For {
+            name,
+            start,
+            end,
+            body: loop_body,
+            ..
+        } = &body.statements[0]
+        else {
+            panic!("expected for");
+        };
+        assert_eq!(name, "i");
+        assert!(matches!(start, Expr::Int { value: 0, .. }));
+        assert!(matches!(end, Expr::Int { value: 3, .. }));
+        assert_eq!(loop_body.statements.len(), 1);
     }
 
     #[test]

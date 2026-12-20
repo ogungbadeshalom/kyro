@@ -73,6 +73,19 @@ Acceptance evidence:
 - [x] Faithfulness tests cover `break`/`continue` (AST vs IR outputs match);
       the `control_flow` example now exercises both.
 
+## Milestone 3.6 — `for ... in` integer ranges (done)
+
+- [x] Lexer: `for`/`in` are keywords; `..` is a token.
+- [x] Parser: `for name in start..end { }` with expression bounds.
+- [x] Semantics: both bounds must be `Int` (E0400); the loop variable is
+      immutable and scoped to the body (E0403/E0001 otherwise); `break`/
+      `continue` work inside `for`.
+- [x] Interpreter: exclusive range stepping by 1; `continue` advances,
+      `break` exits, `return` propagates; equal bounds run zero times.
+- [x] IR lowering: counter slot plus a separate step block so `continue`
+      still advances the counter; faithful to the interpreter on nested
+      loops, break/continue, and expression bounds.
+
 ## Milestone 4 — LLVM backend
 
 Prerequisite: install LLVM and pin a version (see ADR-0001).

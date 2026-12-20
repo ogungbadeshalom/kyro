@@ -13,12 +13,13 @@ type        = IDENT ;
 
 block       = "{" NEWLINE* { statement NEWLINE* } "}" ;
 
-statement   = let | assign | return | if | while | break | continue | expr ;
+statement   = let | assign | return | if | while | for | break | continue | expr ;
 let         = ( "let" | "var" ) IDENT [ ":" type ] "=" expr ;
 assign      = IDENT "=" expr ;
 return      = "return" [ expr ] ;
 if          = "if" expr block [ "else" ( if | block ) ] ;
 while       = "while" expr block ;
+for         = "for" IDENT "in" expr ".." expr block ;
 break       = "break" ;
 continue    = "continue" ;
 
@@ -48,10 +49,11 @@ args        = expr { "," NEWLINE* expr } [ "," ] NEWLINE* ;
 
 ## Reserved words
 
-`for in struct enum match loop import pub const` are lexed as
+`struct enum match loop import pub const` are lexed as
 keywords and rejected by the parser with `E0202` ("reserved and not
-implemented yet"). They cannot be used as identifiers. `break` and
-`continue` were reserved until Milestone 3.5 and are now statements.
+implemented yet"). They cannot be used as identifiers. `break`/`continue`
+(Milestone 3.5) and `for`/`in`/`..` (Milestone 3.6) are now part of the
+language.
 
 ## Notes on the implemented parser
 
