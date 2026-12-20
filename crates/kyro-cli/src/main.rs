@@ -51,7 +51,9 @@ usage:
   kyro run <file.kyro>    compile and run a program
   kyro check <file.kyro>  report diagnostics without running
   kyro build <file.kyro>  compile to a native executable
-                          (--release optimizes with clang -O2)
+                          (--release optimizes with clang -O2;
+                           --profile=P picks debug, release,
+                           release-lto, or size)
   kyro new <directory>    create a starter project
   kyro version            print the version
   kyro help               show this message"
@@ -134,15 +136,30 @@ fn check_command(args: &[String]) -> ExitCode {
 
 fn build_command(args: &[String]) -> ExitCode {
     let mut release = false;
+    let mut profile: Option<kyro_codegen_llvm::Opt> = None;
     let mut positional: Vec<&str> = Vec::new();
     for arg in args {
         match arg.as_str() {
             "--release" => release = true,
-            other => positional.push(other),
+            other => {
+                if let Some(rest) = other.strip_prefix("--profile=") {
+                    profile = kyro_codegen_llvm::Opt::from_name(rest);
+                    if profile.is_none() {
+                        eprintln!(
+                            "kyro: unknown profile `{rest}` (debug, release, release-lto, size)"
+                        );
+                        return ExitCode::from(EXIT_USAGE);
+                    }
+                } else {
+                    positional.push(other);
+                }
+            }
         }
     }
     let Some(path) = positional.first() else {
-        eprintln!("kyro: usage: kyro build [--release] <file.kyro>");
+        eprintln!(
+            "kyro: usage: kyro build [--release] [--profile=debug|release|release-lto|size] <file.kyro>"
+        );
         return ExitCode::from(EXIT_USAGE);
     };
     let source = match read_source(path) {
@@ -176,7 +193,7 @@ fn build_command(args: &[String]) -> ExitCode {
     let opt = if release {
         kyro_codegen_llvm::Opt::Release
     } else {
-        kyro_codegen_llvm::Opt::Debug
+        profile.unwrap_or(kyro_codegen_llvm::Opt::Debug)
     };
     if let Err(diagnostic) = kyro_codegen_llvm::compile_with_opt(&module, &output, opt) {
         eprintln!();

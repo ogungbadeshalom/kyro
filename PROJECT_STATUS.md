@@ -1,10 +1,10 @@
 # Project Status
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 9 — move rule (memory-model enforcement): complete.**
+**Milestone 5 — profile matrix and reproducible benchmarks: complete.**
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or enums; further work needs design input.
 
@@ -89,15 +89,24 @@ standard library growth, or enums; further work needs design input.
   globals. Codegen diagnostics: E0800 (compile/link failure with clang
   stderr), E0801 (clang not found).
 - CLI: `kyro run`, `kyro check` (lex + parse + static semantics),
-  `kyro build [--release]` (IR -> LLVM IR -> clang -> native executable next
-  to the source file; `--release` compiles with clang `-O2` instead of
-  `-O0`), `kyro new`, `kyro version`, `kyro help`. `test`, `fmt`,
-  `clean` print "not implemented yet" and exit 2.
+  `kyro build [--release] [--profile=P]` (IR -> LLVM IR -> clang -> native
+  executable next to the source file), `kyro new`, `kyro version`,
+  `kyro help`. `test`, `fmt`, `clean` print "not implemented yet" and exit 2.
+- Build profiles (Milestone 5): `--profile=debug` (`-O0`, the default),
+  `--profile=release` / `--release` (`-O2`), `--profile=release-lto`
+  (`-O2 -flto`, linked with `lld-link` because the MSVC linker cannot
+  consume LTO bitcode; the explicit `/MD` CRT flag is omitted under LTO —
+  lld-link links the dynamic CRT by default), and `--profile=size` (`-Oz`).
+  PGO is deferred (a two-phase instrumentation driver needs real programs
+  to profile).
 - Benchmark harness (`cargo run -p kyro-codegen-llvm --example bench
-  --release`): times the AST interpreter against native `-O0` and `-O2`
-  builds on a hot loop (`work(3_000_000)`). Indicative result on this
-  machine: interpreter ~2.5 s, native `-O0` ~190 ms, native `-O2` ~100 ms
-  (~25x over the interpreter, ~2x from `-O2`).
+  --release`): four fixed suites — `arith-loop` (hot while loop),
+  `fib-recursion`, `branching` (classify + string ops), and `structs`
+  (make/sum/field updates) — each timed as the median of 5 runs for the
+  AST interpreter and native builds under every profile, printing the
+  platform and clang version. Indicative result on this machine: the
+  interpreter needs 0.4–4.1 s per suite; native `-O2` finishes in 18–25 ms
+  (~25–200x by suite; output identical across all profiles).
 - Examples: `hello_world`, `variables`, `functions`, `control_flow`, each
   verified by CLI integration tests and by native codegen tests.
 - Documentation: language spec, grammar, type system, memory model research,
@@ -106,7 +115,7 @@ standard library growth, or enums; further work needs design input.
 
 ## In-progress features
 
-None. Milestone 9 is closed.
+None. Milestone 5 (profiles + benchmarks) is closed.
 
 ## Not implemented
 
@@ -116,11 +125,11 @@ None. Milestone 9 is closed.
   generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP.
-- Profiles (`debug`, `release`, `release-lto`, `size`, `pgo`).
+- PGO profile (deferred — needs a two-phase driver and real programs).
 
 ## Test results
 
-`cargo test --workspace` — **207 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **209 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -133,23 +142,25 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-ir (faithfulness + validator) | 35 |
 | kyro-codegen-llvm (native execution) | 9 |
 | kyro-codegen-llvm (unit) | 5 |
-| kyro-cli (integration) | 18 |
+| kyro-cli (integration) | 20 |
 
 ## Performance measurements
 
 Benchmark harness in `crates/kyro-codegen-llvm/examples/bench.rs`
-(`cargo run -p kyro-codegen-llvm --example bench --release`), single runs of
-`work(3_000_000)` — a hot while loop accumulating `i * 2 - 1`:
+(`cargo run -p kyro-codegen-llvm --example bench --release`). Four fixed
+suites, each run 5 times with the median reported (methodology in
+`docs/optimization-strategy.md`):
 
-| Execution path | Time |
-|----------------|------|
-| AST interpreter | ~2.5 s |
-| Native (`clang -O0`) | ~190 ms |
-| Native (`clang -O2`, `kyro build --release`) | ~100 ms |
+| Suite | AST interpreter | Native (`-O2`) |
+|-------|-----------------|----------------|
+| arith-loop (hot while loop) | ~3.7–4.1 s | ~17–18 ms |
+| fib-recursion (fib 25) | ~680 ms | ~19–21 ms |
+| branching (classify + strings) | ~372 ms | ~18–25 ms |
+| structs (make/sum/field updates) | ~2.5 s | ~19–21 ms |
 
-`shortcut: single-run wall-clock timings with std Instant, no statistics;
-indicative numbers only. Native builds include interpreter-equivalent
-checked semantics only where the codegen guards provide them.`
+`shortcut: single-machine wall-clock medians with std Instant, no
+distributions; indicative numbers only. Broader suites deferred until the
+standard library exists.`
 
 ## Known limitations
 
@@ -162,8 +173,9 @@ checked semantics only where the codegen guards provide them.`
   does not link against LLVM's C++ API (the Windows installer ships no
   static LLVM libraries — see ADR-0001 amendment). This adds a clang
   dependency at build time.
-- `kyro build` defaults to `-O0`; `--release` maps to clang `-O2`. There is
-  no pass-level control beyond that.
+- `kyro build` defaults to `--profile=debug` (`-O0`); `release` maps to
+  clang `-O2`, `release-lto` to `-O2 -flto` (linked with `lld-link`), and
+  `size` to `-Oz`. There is no pass-level control beyond that.
 - `kyro build` requires LLVM 17.0.6 installed at `C:\Program Files\LLVM`
   (or `clang` on PATH).
 - Runtime error parity between interpreter and native code is verified only

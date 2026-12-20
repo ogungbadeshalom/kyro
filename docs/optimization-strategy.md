@@ -1,7 +1,9 @@
 # Kyro Optimization Strategy
 
-Status: planning only. No optimization passes exist yet and there are **no
-performance measurements**. Nothing in this document is a performance claim.
+Status: profiles are implemented (milestone 5); no Kyro-side optimization
+passes exist yet — LLVM does the optimizing. Performance numbers come from
+the benchmark harness (below); nothing else in this document is a
+performance claim.
 
 ## Division of labour: Kyro IR vs LLVM
 
@@ -37,25 +39,28 @@ ISAs), register allocation, scheduling, LTO, and PGO instrumentation.
 
 ## Compilation profiles
 
-Defined now, implemented with the LLVM backend (milestone 4/5).
+Implemented (milestone 5), mapped onto the clang driver:
 
-| Profile | Intent | Planned settings |
-|---------|--------|------------------|
-| `debug` | Fast compilation, debuggable | opt-level 0, debug info on, overflow traps on (always) |
-| `release` | Production speed | opt-level 3, debug info off, inlining on |
-| `release-lto` | Cross-module speed | opt-level 3 + LTO, single codegen unit |
-| `size` | Small binaries | opt-level "s"/"z", `panic=abort`, dead-code stripping |
-| `pgo` | Profile-guided | `release` + LLVM PGO profile from representative runs |
+| Profile | Intent | Settings |
+|---------|--------|----------|
+| `debug` | Fast compilation, debuggable | `-O0` (the default `kyro build`) |
+| `release` | Production speed | `-O2` (`--release` is an alias) |
+| `release-lto` | Cross-module speed | `-O2 -flto`, linked with `lld-link` (the MSVC linker cannot consume LTO bitcode objects; lld-link links the dynamic CRT by default) |
+| `size` | Small binaries | `-Oz` |
+| `pgo` | Profile-guided | deferred: needs a two-phase instrument/run/recompile driver; worth adding when real programs exist to profile |
 
 Profiles change code generation only. Language semantics (including `Int`
-overflow trapping in milestone 1's model) do not change between profiles.
+overflow trapping) do not change between profiles.
 
-## Benchmarking (milestone 5)
+## Benchmarking (implemented, milestone 5)
 
-Benchmarks will be added only when native executables exist, because an
-interpreter number says nothing about compiled performance. Planned suites:
-arithmetic, memory, strings, collections, concurrency, startup. Methodology,
-compiler versions, flags, hardware, and competitor versions (Rust, C++, Zig,
-Go where relevant) will be published alongside results. Benchmarks must use
-equivalent algorithms and optimization settings; we do not tune competitor
-flags down or our own flags up to flatter Kyro.
+`cargo run -p kyro-codegen-llvm --example bench --release` runs four fixed
+suites (arith-loop, fib-recursion, branching, structs) through the AST
+interpreter and all four native profiles. Methodology: sources are fixed in
+the harness so results are comparable across commits; each configuration
+runs 5 times and the median is reported; the interpreter and native paths
+run identical algorithms; OS, architecture, and clang version are printed
+with the results. `shortcut: wall-clock Instant timings, median of 5 runs,
+no warm-up or variance statistics; indicative numbers only.` Broader suites
+(strings, collections, concurrency, startup) and competitor comparisons are
+deferred until the standard library exists.

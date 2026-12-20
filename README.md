@@ -10,7 +10,8 @@ lexer, parser, static type checker — works, programs run on a tree-walking
 interpreter, every program lowers to a validated typed IR that is proven to
 execute identically, and `kyro build` compiles programs to native
 executables through LLVM (textual IR + the `clang` driver, LLVM 17.0.6;
-`--release` maps to `-O2`). The language has `while`, `for ... in` ranges,
+`--release` maps to `-O2`; `--profile=` also offers `release-lto`, `size`,
+and `debug`). The language has `while`, `for ... in` ranges,
 and `loop` with `break`/`continue`, built-in functions (`abs`, `min`, `max`,
 `sqrt`, `floor`, `ceil`, `len`), and structs (declarations, literals, field
 access and assignment, struct parameters and struct-returning functions,

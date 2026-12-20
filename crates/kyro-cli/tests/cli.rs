@@ -228,6 +228,47 @@ fn build_release_produces_an_optimized_executable() {
 }
 
 #[test]
+fn build_profiles_produce_running_executables() {
+    for profile in ["debug", "release", "release-lto", "size"] {
+        let dir = std::env::temp_dir().join(format!(
+            "kyro-cli-build-prof-{profile}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("adder.kyro");
+        std::fs::write(&file, "fn main() {\n    print(6 * 7)\n}\n").unwrap();
+
+        let flag = format!("--profile={profile}");
+        let built = kyro(&["build", &flag, file.to_str().unwrap()]);
+        assert!(built.status.success(), "{profile}: stderr: {}", stderr(&built));
+
+        let exe = dir.join("adder.exe");
+        assert!(exe.exists(), "{profile}: executable missing");
+        let ran = Command::new(&exe).output().expect("failed to run exe");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+            "42\n",
+            "{profile} output"
+        );
+    }
+}
+
+#[test]
+fn build_rejects_unknown_profile() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-build-badprof-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("adder.kyro");
+    std::fs::write(&file, "fn main() {\n    print(1)\n}\n").unwrap();
+
+    let built = kyro(&["build", "--profile=turbo", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!built.status.success());
+    assert!(stderr(&built).contains("unknown profile"));
+}
+
+#[test]
 fn build_reports_semantic_errors_without_compiling() {
     let dir = std::env::temp_dir().join(format!("kyro-cli-build-err-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

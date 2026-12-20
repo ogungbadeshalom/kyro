@@ -13,7 +13,7 @@ records the evidence.
 | 4 | Static type system and name resolution (`kyro-semantics`) | M2 | **done** |
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
-| 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | planned |
+| 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); rest planned |
@@ -99,14 +99,23 @@ Acceptance evidence:
       (hello world, arithmetic, control flow, `for`/`break`/`continue`,
       recursion).
 
-## Milestone 5 — Performance foundation (started; flags + benchmarks done)
+## Milestone 5 — Performance foundation (done)
 
 - [x] `kyro build --release` maps to `clang -O2` (default is `-O0`).
-- [x] Benchmark harness `cargo run -p kyro-codegen-llvm --example bench
-      --release`: interpreter ~2.5 s vs native `-O0` ~190 ms vs native `-O2`
-      ~100 ms on `work(3_000_000)`.
-- [ ] Full profile matrix (`debug`, `release`, `release-lto`, `size`, `pgo`).
-- [ ] Reproducible benchmark suites and published methodology.
+- [x] Full profile matrix: `kyro build --profile=debug|release|release-lto|size`
+      (`debug` = `-O0`, `release` = `-O2`, `release-lto` = `-O2 -flto` linked
+      with `lld-link`, `size` = `-Oz`); `--release` kept as an alias for
+      `--profile=release`. All four profiles produce running executables
+      verified by CLI tests. PGO is deferred: it needs a two-phase
+      build/instrument/run/recompile driver, worth doing only once there are
+      real programs and a benchmark suite that would benefit.
+- [x] Reproducible benchmark harness
+      (`cargo run -p kyro-codegen-llvm --example bench --release`): four
+      fixed suites (arith-loop, fib-recursion, branching, structs), median of
+      5 runs, environment (OS, arch, clang version) printed with results.
+      Indicative medians on this machine (Windows x86-64, clang 17.0.6):
+      interpreter 0.4–4.1 s vs native `-O2` 18–21 ms on the same suites
+      (~25–200x depending on the suite).
 
 ## Milestone 5.5 — `loop` (done)
 

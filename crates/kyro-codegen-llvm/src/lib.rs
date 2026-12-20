@@ -19,13 +19,48 @@ use kyro_ir::{
     BlockId, Constant, Function, Instruction, Module, SlotId, Terminator, ValueId,
 };
 
-/// Optimization level for native builds.
+/// Optimization profile for native builds (optimization-strategy.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opt {
     /// Fast compile, no optimization: `clang -O0`.
     Debug,
     /// Optimized: `clang -O2`.
     Release,
+    /// Optimized plus link-time optimization: `clang -O2 -flto`.
+    ReleaseLto,
+    /// Small binaries: `clang -Oz`.
+    Size,
+}
+
+impl Opt {
+    /// Parse a `--profile` name. `None` for unknown names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "debug" => Some(Opt::Debug),
+            "release" => Some(Opt::Release),
+            "release-lto" => Some(Opt::ReleaseLto),
+            "size" => Some(Opt::Size),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Opt::Debug => "debug",
+            Opt::Release => "release",
+            Opt::ReleaseLto => "release-lto",
+            Opt::Size => "size",
+        }
+    }
+
+    fn flags(self) -> &'static [&'static str] {
+        match self {
+            Opt::Debug => &["-O0"],
+            Opt::Release => &["-O2"],
+            Opt::ReleaseLto => &["-O2", "-flto"],
+            Opt::Size => &["-Oz"],
+        }
+    }
 }
 
 /// Compile a module to a native executable at `output`.
@@ -66,13 +101,9 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
     })?;
 
     // Compile .ll -> object, then link the object + Kyro runtime -> exe.
-    let opt_flag = match opt {
-        Opt::Debug => "-O0",
-        Opt::Release => "-O2",
-    };
     let clang_output = Command::new(&clang)
         .arg(&ll_path)
-        .arg(opt_flag)
+        .args(opt.flags())
         .arg("-c")
         .arg("-o")
         .arg(&obj_path)
@@ -97,8 +128,14 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
 
     let mut link = Command::new(&clang);
     link.arg(&obj_path).arg("-o").arg(output);
+    // LTO objects (LLVM bitcode) need the flag and the LLD linker at link
+    // time; the default MSVC linker cannot consume bitcode objects.
+    // lld-link links the dynamic CRT by default, so no /MD is needed there.
+    if opt == Opt::ReleaseLto {
+        link.arg("-flto").arg("-fuse-ld=lld-link");
+    }
     #[cfg(target_os = "windows")]
-    {
+    if opt != Opt::ReleaseLto {
         // Link against the dynamic CRT so printf resolves.
         link.arg("-Wl,/MD");
     }
