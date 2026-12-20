@@ -1,0 +1,831 @@
+//! Recursive-descent parser with a Pratt expression parser.
+//!
+//! Statements are newline-terminated. Newlines are ignored inside parentheses
+//! and directly after a binary operator, so an expression may wrap onto the next
+//! line without a continuation marker.
+
+#![forbid(unsafe_code)]
+
+use kyro_ast::{
+    BinaryOp, Block, ElseBranch, Expr, FnDecl, Param, Program, Stmt, TypeExpr, UnaryOp,
+};
+use kyro_diagnostics::{Diagnostic, Span};
+use kyro_lexer::{Token, TokenKind};
+
+pub struct ParseOutput {
+    pub program: Program,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn parse(tokens: &[Token]) -> ParseOutput {
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        diagnostics: Vec::new(),
+    };
+    let program = parser.program();
+    ParseOutput {
+        program,
+        diagnostics: parser.diagnostics,
+    }
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> &'a Token {
+        let last = self.tokens.len().saturating_sub(1);
+        &self.tokens[self.pos.min(last)]
+    }
+
+    fn peek_kind(&self) -> TokenKind {
+        self.peek().kind
+    }
+
+    fn peek_at(&self, n: usize) -> TokenKind {
+        self.tokens
+            .get(self.pos + n)
+            .map(|t| t.kind)
+            .unwrap_or(TokenKind::Eof)
+    }
+
+    fn at(&self, kind: TokenKind) -> bool {
+        self.peek_kind() == kind
+    }
+
+    fn bump(&mut self) -> Token {
+        let token = self.peek().clone();
+        let last = self.tokens.len().saturating_sub(1);
+        if self.pos < last {
+            self.pos += 1;
+        }
+        token
+    }
+
+    fn eat(&mut self, kind: TokenKind) -> Option<Token> {
+        if self.at(kind) {
+            Some(self.bump())
+        } else {
+            None
+        }
+    }
+
+    fn expect(&mut self, kind: TokenKind, what: &str) -> Option<Token> {
+        if self.at(kind) {
+            Some(self.bump())
+        } else {
+            self.unexpected(what);
+            None
+        }
+    }
+
+    fn unexpected(&mut self, expected: &str) {
+        let token = self.peek();
+        let message = format!("expected {}, found {}", expected, describe(token));
+        self.error("E0200", message, token.span);
+    }
+
+    fn error(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
+        self.diagnostics
+            .push(Diagnostic::error(code, message, span));
+    }
+
+    fn skip_newlines(&mut self) {
+        while self.at(TokenKind::Newline) {
+            self.bump();
+        }
+    }
+
+    /// Consume newlines if the next non-newline token is `kind`.
+    fn newlines_before(&mut self, kind: TokenKind) -> bool {
+        if self.at(kind) {
+            return true;
+        }
+        let mut skipped = 0;
+        while self.peek_at(skipped) == TokenKind::Newline {
+            skipped += 1;
+        }
+        if skipped > 0 && self.peek_at(skipped) == kind {
+            for _ in 0..skipped {
+                self.bump();
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn synchronize(&mut self) {
+        let mut depth = 0usize;
+        while !self.at(TokenKind::Eof) {
+            match self.peek_kind() {
+                TokenKind::LBrace => {
+                    depth += 1;
+                    self.bump();
+                }
+                TokenKind::RBrace => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                    self.bump();
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                TokenKind::Newline if depth == 0 => {
+                    self.bump();
+                    break;
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+    }
+
+    /// At the top level only `fn` starts a declaration, so skip to the next one.
+    fn synchronize_top(&mut self) {
+        while !self.at(TokenKind::Fn) && !self.at(TokenKind::Eof) {
+            self.bump();
+        }
+    }
+
+    fn program(&mut self) -> Program {
+        let start = self.peek().span;
+        let mut functions = Vec::new();
+        self.skip_newlines();
+        while !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if self.at(TokenKind::Fn) {
+                if let Some(function) = self.fn_decl() {
+                    functions.push(function);
+                } else {
+                    self.synchronize_top();
+                }
+            } else {
+                self.unexpected("`fn`");
+                self.synchronize_top();
+            }
+            if self.pos == before {
+                self.bump();
+            }
+            self.skip_newlines();
+        }
+        Program {
+            functions,
+            span: start.merge(self.peek().span),
+        }
+    }
+
+    fn fn_decl(&mut self) -> Option<FnDecl> {
+        let keyword = self.bump();
+        let name = self.expect(TokenKind::Ident, "a function name")?;
+        self.expect(TokenKind::LParen, "`(`")?;
+        self.skip_newlines();
+
+        let mut params = Vec::new();
+        while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if let Some(param) = self.param() {
+                params.push(param);
+            }
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+            if self.pos == before {
+                break;
+            }
+        }
+
+        self.expect(TokenKind::RParen, "`)`");
+        let return_type = if self.eat(TokenKind::Arrow).is_some() {
+            self.type_expr()
+        } else {
+            None
+        };
+        let body = self.block();
+        let span = keyword.span.merge(body.span);
+        Some(FnDecl {
+            name: name.text,
+            name_span: name.span,
+            params,
+            return_type,
+            body,
+            span,
+        })
+    }
+
+    fn param(&mut self) -> Option<Param> {
+        let name = self.expect(TokenKind::Ident, "a parameter name")?;
+        self.expect(TokenKind::Colon, "`:` after the parameter name")?;
+        let ty = self.type_expr()?;
+        Some(Param {
+            name: name.text,
+            name_span: name.span,
+            span: name.span.merge(ty.span),
+            ty,
+        })
+    }
+
+    fn type_expr(&mut self) -> Option<TypeExpr> {
+        let token = self.expect(TokenKind::Ident, "a type name")?;
+        Some(TypeExpr {
+            name: token.text,
+            span: token.span,
+        })
+    }
+
+    fn block(&mut self) -> Block {
+        let open = match self.expect(TokenKind::LBrace, "`{`") {
+            Some(token) => token,
+            None => {
+                return Block {
+                    statements: Vec::new(),
+                    span: self.peek().span,
+                }
+            }
+        };
+        let mut statements = Vec::new();
+        self.skip_newlines();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if let Some(statement) = self.statement() {
+                statements.push(statement);
+            }
+            if self.pos == before {
+                self.bump();
+            }
+            self.skip_newlines();
+        }
+        let close = self.expect(TokenKind::RBrace, "`}`");
+        let span = open.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+        Block { statements, span }
+    }
+
+    fn statement(&mut self) -> Option<Stmt> {
+        if self.peek_kind().is_reserved() {
+            let token = self.peek();
+            let message = format!(
+                "`{}` is reserved and not implemented yet",
+                token.text
+            );
+            self.error("E0202", message, token.span);
+            self.diagnostics.last_mut().map(|d| {
+                d.help = Some(
+                    "use `let`, `var`, `if`, `while`, `return`, or `fn` in this version of Kyro"
+                        .to_string(),
+                );
+            });
+            self.synchronize();
+            return None;
+        }
+
+        let statement = match self.peek_kind() {
+            TokenKind::Let | TokenKind::Var => self.let_stmt(),
+            TokenKind::Return => self.return_stmt(),
+            TokenKind::If => self.if_stmt(),
+            TokenKind::While => self.while_stmt(),
+            TokenKind::Ident if self.peek_at(1) == TokenKind::Eq => self.assign_stmt(),
+            _ => self.expression().map(Stmt::Expr),
+        };
+
+        if statement.is_some() {
+            self.end_statement();
+        }
+        statement
+    }
+
+    fn end_statement(&mut self) {
+        if self.at(TokenKind::Newline) {
+            self.bump();
+        } else if self.at(TokenKind::RBrace) || self.at(TokenKind::Eof) {
+            // The block or file ends here, which terminates the statement too.
+        } else {
+            let token = self.peek();
+            let message = format!(
+                "expected a newline after the statement, found {}",
+                describe(token)
+            );
+            self.error("E0203", message, token.span);
+            self.synchronize();
+        }
+    }
+
+    fn let_stmt(&mut self) -> Option<Stmt> {
+        let keyword = self.bump();
+        let mutable = keyword.kind == TokenKind::Var;
+        let name = self.expect(TokenKind::Ident, "a variable name")?;
+        let ty = if self.eat(TokenKind::Colon).is_some() {
+            self.type_expr()
+        } else {
+            None
+        };
+        self.expect(TokenKind::Eq, "`=` (variables must be initialized)")?;
+        let value = self.expression()?;
+        let span = keyword.span.merge(value.span());
+        Some(Stmt::Let {
+            mutable,
+            name: name.text,
+            name_span: name.span,
+            ty,
+            value,
+            span,
+        })
+    }
+
+    fn assign_stmt(&mut self) -> Option<Stmt> {
+        let name = self.bump();
+        self.bump(); // `=`
+        let value = self.expression()?;
+        let span = name.span.merge(value.span());
+        Some(Stmt::Assign {
+            name: name.text,
+            name_span: name.span,
+            value,
+            span,
+        })
+    }
+
+    fn return_stmt(&mut self) -> Option<Stmt> {
+        let keyword = self.bump();
+        let value = if self.at(TokenKind::Newline)
+            || self.at(TokenKind::RBrace)
+            || self.at(TokenKind::Eof)
+        {
+            None
+        } else {
+            self.expression()
+        };
+        let span = value
+            .as_ref()
+            .map(|expr| keyword.span.merge(expr.span()))
+            .unwrap_or(keyword.span);
+        Some(Stmt::Return { value, span })
+    }
+
+    fn if_stmt(&mut self) -> Option<Stmt> {
+        let keyword = self.bump();
+        let condition = self.expression_or_dummy();
+        let then_block = self.block();
+        let mut span = keyword.span.merge(then_block.span);
+
+        let else_branch = if self.newlines_before(TokenKind::Else) {
+            self.bump(); // `else`
+            if self.at(TokenKind::If) {
+                let nested = self.if_stmt();
+                nested.map(|statement| {
+                    span = span.merge(statement.span());
+                    ElseBranch::If(Box::new(statement))
+                })
+            } else {
+                let block = self.block();
+                span = span.merge(block.span);
+                Some(ElseBranch::Block(block))
+            }
+        } else {
+            None
+        };
+
+        Some(Stmt::If {
+            condition,
+            then_block,
+            else_branch,
+            span,
+        })
+    }
+
+    fn while_stmt(&mut self) -> Option<Stmt> {
+        let keyword = self.bump();
+        let condition = self.expression_or_dummy();
+        let body = self.block();
+        let span = keyword.span.merge(body.span);
+        Some(Stmt::While {
+            condition,
+            body,
+            span,
+        })
+    }
+
+    fn expression_or_dummy(&mut self) -> Expr {
+        match self.expression() {
+            Some(expr) => expr,
+            None => Expr::Bool {
+                value: false,
+                span: self.peek().span,
+            },
+        }
+    }
+
+    fn expression(&mut self) -> Option<Expr> {
+        self.binary(0)
+    }
+
+    fn binary(&mut self, min_precedence: u8) -> Option<Expr> {
+        let mut lhs = self.unary()?;
+        while let Some((op, precedence)) = binary_op(self.peek_kind()) {
+            if precedence < min_precedence {
+                break;
+            }
+            self.bump();
+            self.skip_newlines();
+            let rhs = match self.binary(precedence + 1) {
+                Some(rhs) => rhs,
+                None => return Some(lhs),
+            };
+            let span = lhs.span().merge(rhs.span());
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Some(lhs)
+    }
+
+    fn unary(&mut self) -> Option<Expr> {
+        let op = match self.peek_kind() {
+            TokenKind::Minus => UnaryOp::Neg,
+            TokenKind::Bang => UnaryOp::Not,
+            _ => return self.primary(),
+        };
+        let token = self.bump();
+        let operand = self.unary()?;
+        let span = token.span.merge(operand.span());
+        Some(Expr::Unary {
+            op,
+            operand: Box::new(operand),
+            span,
+        })
+    }
+
+    fn primary(&mut self) -> Option<Expr> {
+        let kind = self.peek_kind();
+        let span = self.peek().span;
+        match kind {
+            TokenKind::Int => {
+                let token = self.bump();
+                Some(Expr::Int {
+                    value: token.text.parse().unwrap_or(0),
+                    span: token.span,
+                })
+            }
+            TokenKind::Float => {
+                let token = self.bump();
+                Some(Expr::Float {
+                    value: token.text.parse().unwrap_or(0.0),
+                    span: token.span,
+                })
+            }
+            TokenKind::Str => {
+                let token = self.bump();
+                Some(Expr::Str {
+                    value: token.text,
+                    span: token.span,
+                })
+            }
+            TokenKind::Char => {
+                let token = self.bump();
+                Some(Expr::Char {
+                    value: token.text.chars().next().unwrap_or('\0'),
+                    span: token.span,
+                })
+            }
+            TokenKind::True => {
+                let token = self.bump();
+                Some(Expr::Bool {
+                    value: true,
+                    span: token.span,
+                })
+            }
+            TokenKind::False => {
+                let token = self.bump();
+                Some(Expr::Bool {
+                    value: false,
+                    span: token.span,
+                })
+            }
+            TokenKind::Ident => self.ident_or_call(),
+            TokenKind::LParen => {
+                let open = self.bump();
+                self.skip_newlines();
+                let inner = self.expression()?;
+                self.skip_newlines();
+                let close = self.expect(TokenKind::RParen, "`)`");
+                let span = open.span.merge(close.map(|t| t.span).unwrap_or(inner.span()));
+                Some(Expr::Group {
+                    inner: Box::new(inner),
+                    span,
+                })
+            }
+            _ => {
+                let message = format!("expected an expression, found {}", describe(self.peek()));
+                self.error("E0201", message, span);
+                None
+            }
+        }
+    }
+
+    fn ident_or_call(&mut self) -> Option<Expr> {
+        let name = self.bump();
+        if !self.at(TokenKind::LParen) {
+            return Some(Expr::Ident {
+                name: name.text,
+                span: name.span,
+            });
+        }
+
+        self.bump(); // `(`
+        self.skip_newlines();
+        let mut args = Vec::new();
+        while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            match self.expression() {
+                Some(arg) => args.push(arg),
+                None => {
+                    if self.pos == before {
+                        self.bump();
+                    }
+                    break;
+                }
+            }
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RParen, "`)`");
+        let span = name.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+        Some(Expr::Call {
+            callee: name.text,
+            callee_span: name.span,
+            args,
+            span,
+        })
+    }
+}
+
+fn binary_op(kind: TokenKind) -> Option<(BinaryOp, u8)> {
+    use TokenKind as T;
+    Some(match kind {
+        T::OrOr => (BinaryOp::Or, 1),
+        T::AndAnd => (BinaryOp::And, 2),
+        T::EqEq => (BinaryOp::Eq, 3),
+        T::NotEq => (BinaryOp::Ne, 3),
+        T::Lt => (BinaryOp::Lt, 4),
+        T::Le => (BinaryOp::Le, 4),
+        T::Gt => (BinaryOp::Gt, 4),
+        T::Ge => (BinaryOp::Ge, 4),
+        T::Plus => (BinaryOp::Add, 5),
+        T::Minus => (BinaryOp::Sub, 5),
+        T::Star => (BinaryOp::Mul, 6),
+        T::Slash => (BinaryOp::Div, 6),
+        T::Percent => (BinaryOp::Rem, 6),
+        _ => return None,
+    })
+}
+
+fn describe(token: &Token) -> String {
+    match token.kind {
+        TokenKind::Ident => format!("identifier `{}`", token.text),
+        other => other.description().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_src(src: &str) -> ParseOutput {
+        let lexed = kyro_lexer::lex(src);
+        assert!(
+            lexed.diagnostics.is_empty(),
+            "lexer errors: {:?}",
+            lexed.diagnostics
+        );
+        parse(&lexed.tokens)
+    }
+
+    fn clean(src: &str) -> Program {
+        let out = parse_src(src);
+        assert!(
+            out.diagnostics.is_empty(),
+            "parser errors: {:?}",
+            out.diagnostics
+        );
+        out.program
+    }
+
+    fn only_statement(src: &str) -> Stmt {
+        let program = clean(src);
+        let body = &program.functions[0].body;
+        assert_eq!(body.statements.len(), 1, "expected exactly one statement");
+        body.statements[0].clone()
+    }
+
+    fn codes(src: &str) -> Vec<&'static str> {
+        parse_src(src)
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    #[test]
+    fn parses_hello_world() {
+        let program = clean("fn main() {\n    print(\"Hello from Kyro!\")\n}\n");
+        assert_eq!(program.functions.len(), 1);
+        let main = &program.functions[0];
+        assert_eq!(main.name, "main");
+        assert!(main.params.is_empty());
+        assert!(main.return_type.is_none());
+        match &main.body.statements[0] {
+            Stmt::Expr(Expr::Call { callee, args, .. }) => {
+                assert_eq!(callee, "print");
+                assert_eq!(args.len(), 1);
+            }
+            other => panic!("unexpected statement: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn multiplication_binds_tighter_than_addition() {
+        let stmt = only_statement("fn f() { 1 + 2 * 3 }");
+        let Stmt::Expr(Expr::Binary { op, rhs, .. }) = &stmt else {
+            panic!("expected binary expression, got {stmt:?}");
+        };
+        assert_eq!(*op, BinaryOp::Add);
+        assert!(matches!(
+            **rhs,
+            Expr::Binary {
+                op: BinaryOp::Mul,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn subtraction_is_left_associative() {
+        let stmt = only_statement("fn f() { 1 - 2 - 3 }");
+        let Stmt::Expr(Expr::Binary { lhs, .. }) = &stmt else {
+            panic!("expected binary expression");
+        };
+        assert!(matches!(
+            **lhs,
+            Expr::Binary {
+                op: BinaryOp::Sub,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_declarations_and_annotations() {
+        let program = clean("fn main() {\nlet a = 1\nvar b: Float = 2.5\n}");
+        let statements = &program.functions[0].body.statements;
+        match &statements[0] {
+            Stmt::Let { mutable, ty, .. } => {
+                assert!(!mutable);
+                assert!(ty.is_none());
+            }
+            other => panic!("unexpected statement: {other:?}"),
+        }
+        match &statements[1] {
+            Stmt::Let { mutable, ty, .. } => {
+                assert!(mutable);
+                assert_eq!(ty.as_ref().map(|t| t.name.as_str()), Some("Float"));
+            }
+            other => panic!("unexpected statement: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_calls_with_several_arguments() {
+        let stmt = only_statement("fn f() { add(1, 2 + 3) }");
+        let Stmt::Expr(Expr::Call { args, .. }) = &stmt else {
+            panic!("expected call");
+        };
+        assert_eq!(args.len(), 2);
+    }
+
+    #[test]
+    fn parses_functions_with_return_types() {
+        let program = clean("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}");
+        let add = &program.functions[0];
+        assert_eq!(add.params.len(), 2);
+        assert_eq!(add.return_type.as_ref().map(|t| t.name.as_str()), Some("Int"));
+    }
+
+    #[test]
+    fn parses_if_else_chains() {
+        let stmt = only_statement(
+            "fn f() {\nif a {\nprint(1)\n} else if b {\nprint(2)\n} else {\nprint(3)\n}\n}",
+        );
+        let Stmt::If { else_branch, .. } = &stmt else {
+            panic!("expected if");
+        };
+        let Some(ElseBranch::If(nested)) = else_branch else {
+            panic!("expected else-if");
+        };
+        let Stmt::If { else_branch, .. } = &**nested else {
+            panic!("expected nested if");
+        };
+        assert!(matches!(else_branch, Some(ElseBranch::Block(_))));
+    }
+
+    #[test]
+    fn else_may_start_on_the_next_line() {
+        let program = clean("fn f() {\nif a {\nprint(1)\n}\nelse {\nprint(2)\n}\n}");
+        assert!(matches!(
+            program.functions[0].body.statements[0],
+            Stmt::If {
+                else_branch: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_while_loops() {
+        let stmt = only_statement("fn f() {\nwhile running {\nupdate()\n}\n}");
+        assert!(matches!(stmt, Stmt::While { .. }));
+    }
+
+    #[test]
+    fn parses_bare_and_valued_returns() {
+        let program = clean("fn f() {\nreturn\n}\nfn g() {\nreturn 1\n}");
+        assert!(matches!(
+            program.functions[0].body.statements[0],
+            Stmt::Return { value: None, .. }
+        ));
+        assert!(matches!(
+            program.functions[1].body.statements[0],
+            Stmt::Return { value: Some(_), .. }
+        ));
+    }
+
+    #[test]
+    fn parses_assignments() {
+        let stmt = only_statement("fn f() {\nscore = score + 1\n}");
+        assert!(matches!(stmt, Stmt::Assign { .. }));
+    }
+
+    #[test]
+    fn expressions_may_wrap_after_an_operator() {
+        let stmt = only_statement("fn f() {\nlet total = 1 +\n2\n}");
+        assert!(matches!(stmt, Stmt::Let { .. }));
+    }
+
+    #[test]
+    fn missing_paren_is_reported() {
+        assert_eq!(codes("fn main { }"), vec!["E0200"]);
+    }
+
+    #[test]
+    fn missing_initializer_is_reported() {
+        assert_eq!(codes("fn f() {\nlet a: Int\n}"), vec!["E0200"]);
+    }
+
+    #[test]
+    fn reserved_keyword_is_reported() {
+        let out = parse_src("fn f() {\nfor x in y {\n}\n}");
+        assert_eq!(
+            out.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["E0202"]
+        );
+    }
+
+    #[test]
+    fn missing_newline_between_statements_is_reported() {
+        assert_eq!(codes("fn f() {\nlet a = 1 let b = 2\n}"), vec!["E0203"]);
+    }
+
+    #[test]
+    fn missing_expression_is_reported() {
+        assert_eq!(codes("fn f() {\nlet a =\n}"), vec!["E0201"]);
+    }
+
+    #[test]
+    fn recovery_reports_one_error_per_bad_statement() {
+        let out = parse_src("fn f() {\nlet a =\nlet b =\n}");
+        assert_eq!(
+            out.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["E0201", "E0201"]
+        );
+    }
+
+    #[test]
+    fn top_level_junk_is_reported() {
+        assert_eq!(codes("let a = 1"), vec!["E0200"]);
+    }
+}

@@ -1,0 +1,12 @@
+fn main() {
+    let name = "Kyro"
+    let age: Int = 25
+    var score: Float = 98.5
+
+    print(name)
+    print(age)
+    print(score)
+
+    score = score + 1.0
+    print(score)
+}

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kyro-diagnostics",
+    "crates/kyro-lexer",
+    "crates/kyro-ast",
+    "crates/kyro-parser",
+    "crates/kyro-interpreter",
+    "crates/kyro-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"

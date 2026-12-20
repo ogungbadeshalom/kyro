@@ -1,0 +1,16 @@
+[package]
+name = "kyro-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kyro"
+path = "src/main.rs"
+
+[dependencies]
+kyro-ast = { path = "../kyro-ast" }
+kyro-diagnostics = { path = "../kyro-diagnostics" }
+kyro-interpreter = { path = "../kyro-interpreter" }
+kyro-lexer = { path = "../kyro-lexer" }
+kyro-parser = { path = "../kyro-parser" }

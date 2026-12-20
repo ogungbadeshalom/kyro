@@ -1,0 +1,66 @@
+# Kyro
+
+Kyro is a performance-first, statically typed programming language compiled
+ahead of time to native machine code through LLVM.
+
+**Status: early foundation (milestone 1).** The front end and a small
+tree-walking interpreter work today. There is no static type checker, no Kyro
+IR, no LLVM backend, and no memory-safety guarantee yet. See
+[PROJECT_STATUS.md](PROJECT_STATUS.md) for exactly what works.
+
+## Quick start
+
+```sh
+cargo build --workspace
+cargo test --workspace
+
+cargo run -p kyro-cli -- run examples/hello_world/main.kyro
+cargo run -p kyro-cli -- check examples/control_flow/main.kyro
+cargo run -p kyro-cli -- new my_project
+cargo run -p kyro-cli -- version
+```
+
+```kyro
+fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+fn main() {
+    let result = add(10, 20)
+    print(result)
+}
+```
+
+`kyro run` currently lexes, parses and interprets the program. `kyro build`,
+`kyro test`, `kyro fmt` and `kyro clean` exist as names only and say so.
+
+## Repository layout
+
+```text
+crates/
+  kyro-diagnostics/   spans, error codes, diagnostic rendering
+  kyro-lexer/         tokens, literals, source positions
+  kyro-ast/           syntax tree
+  kyro-parser/        recursive-descent + Pratt parser
+  kyro-interpreter/   tree-walking evaluator (temporary, not optimized)
+  kyro-cli/           the `kyro` command
+docs/                 specification, grammar, architecture, ADRs
+examples/             runnable Kyro programs (asserted by CLI tests)
+```
+
+## Documentation
+
+- [docs/language-spec.md](docs/language-spec.md) — what the language is today
+- [docs/grammar.md](docs/grammar.md) — the implemented grammar
+- [docs/type-system.md](docs/type-system.md) — types and conversion rules
+- [docs/memory-model.md](docs/memory-model.md) — research questions, no claims
+- [docs/compiler-architecture.md](docs/compiler-architecture.md) — pipeline and crates
+- [docs/optimization-strategy.md](docs/optimization-strategy.md) — Kyro IR vs LLVM, profiles
+- [docs/runtime-design.md](docs/runtime-design.md) — minimal runtime plan
+- [docs/roadmap.md](docs/roadmap.md) — phases and acceptance
+- [docs/decisions/](docs/decisions/) — architecture decision records
+
+## License
+
+Dual-licensed under MIT or Apache-2.0, at your option. See [LICENSE](LICENSE)
+and [LICENSE-APACHE](LICENSE-APACHE).

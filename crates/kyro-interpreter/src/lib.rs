@@ -1,0 +1,933 @@
+//! A deliberately small tree-walking interpreter.
+//!
+//! Its job is to execute correct programs and to reject invalid ones with
+//! diagnostics, so the front end can be validated before native code
+//! generation exists. It is not optimized and will be replaced by Kyro IR.
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+
+use kyro_ast::{BinaryOp, Block, ElseBranch, Expr, FnDecl, Program, Stmt, TypeExpr, UnaryOp};
+use kyro_diagnostics::{Diagnostic, Span};
+
+/// Guard against runaway recursion: the interpreter uses the host stack.
+/// `shortcut: interpreter-only depth cap; native code generation will use the real stack.`
+pub const MAX_CALL_DEPTH: usize = 512;
+
+/// The interpreter recurses on the host stack, so it runs on a thread with a
+/// stack large enough for `MAX_CALL_DEPTH` frames regardless of the caller.
+const INTERPRETER_STACK_SIZE: usize = 32 * 1024 * 1024;
+
+const BUILTINS: &[&str] = &["print"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Unit,
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    Char(char),
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Unit => "Unit",
+            Value::Int(_) => "Int",
+            Value::Float(_) => "Float",
+            Value::Bool(_) => "Bool",
+            Value::Str(_) => "String",
+            Value::Char(_) => "Char",
+        }
+    }
+
+    pub fn display(&self) -> String {
+        match self {
+            Value::Unit => "()".to_string(),
+            Value::Int(v) => v.to_string(),
+            Value::Float(v) => format!("{v}"),
+            Value::Bool(v) => v.to_string(),
+            Value::Str(v) => v.clone(),
+            Value::Char(v) => v.to_string(),
+        }
+    }
+}
+
+pub struct RunOutput {
+    pub output: String,
+    pub error: Option<Diagnostic>,
+}
+
+/// Execute a program. Program output is captured rather than printed.
+pub fn run(program: &Program) -> RunOutput {
+    std::thread::scope(|scope| {
+        let builder = std::thread::Builder::new()
+            .name("kyro-interpreter".to_string())
+            .stack_size(INTERPRETER_STACK_SIZE);
+        match builder.spawn_scoped(scope, || run_on_current_thread(program)) {
+            Ok(handle) => handle.join().unwrap_or_else(|_| RunOutput {
+                output: String::new(),
+                error: Some(Diagnostic::global(
+                    "E0600",
+                    "the interpreter stopped unexpectedly",
+                )),
+            }),
+            Err(error) => RunOutput {
+                output: String::new(),
+                error: Some(Diagnostic::global(
+                    "E0600",
+                    format!("cannot start interpreter thread: {error}"),
+                )),
+            },
+        }
+    })
+}
+
+fn run_on_current_thread(program: &Program) -> RunOutput {
+    let mut interpreter = Interpreter {
+        functions: HashMap::new(),
+        scopes: Vec::new(),
+        output: String::new(),
+        depth: 0,
+    };
+    match interpreter.execute(program) {
+        Ok(()) => RunOutput {
+            output: interpreter.output,
+            error: None,
+        },
+        Err(error) => RunOutput {
+            output: interpreter.output,
+            error: Some(error),
+        },
+    }
+}
+
+struct Binding {
+    value: Value,
+    mutable: bool,
+}
+
+enum Flow {
+    Normal,
+    Return(Value),
+}
+
+struct Interpreter<'a> {
+    functions: HashMap<&'a str, &'a FnDecl>,
+    scopes: Vec<HashMap<String, Binding>>,
+    output: String,
+    depth: usize,
+}
+
+impl<'a> Interpreter<'a> {
+    fn execute(&mut self, program: &'a Program) -> Result<(), Diagnostic> {
+        for function in &program.functions {
+            if self.functions.insert(&function.name, function).is_some() {
+                return Err(Diagnostic::error(
+                    "E0302",
+                    format!("function `{}` is defined more than once", function.name),
+                    function.name_span,
+                )
+                .with_help("rename one of the definitions"));
+            }
+        }
+
+        let main = self.functions.get("main").copied().ok_or_else(|| {
+            Diagnostic::global("E0500", "no `main` function")
+                .with_help("add `fn main() { ... }` as the program entry point")
+        })?;
+
+        if !main.params.is_empty() {
+            return Err(Diagnostic::error(
+                "E0500",
+                format!("`main` must take no parameters, found {}", main.params.len()),
+                main.name_span,
+            ));
+        }
+        if let Some(ty) = &main.return_type {
+            if ty.name != "Unit" {
+                return Err(Diagnostic::error(
+                    "E0500",
+                    format!("`main` must not return `{}`", ty.name),
+                    ty.span,
+                )
+                .with_help("`main` has no return value"));
+            }
+        }
+
+        self.call(main, Vec::new())?;
+        Ok(())
+    }
+
+    fn call(&mut self, function: &'a FnDecl, args: Vec<Value>) -> Result<Value, Diagnostic> {
+        if args.len() != function.params.len() {
+            return Err(Diagnostic::error(
+                "E0300",
+                format!(
+                    "`{}` expects {} argument(s), found {}",
+                    function.name,
+                    function.params.len(),
+                    args.len()
+                ),
+                function.name_span,
+            ));
+        }
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(Diagnostic::error(
+                "E0600",
+                format!(
+                    "maximum call depth of {} exceeded while calling `{}`",
+                    MAX_CALL_DEPTH, function.name
+                ),
+                function.name_span,
+            )
+            .with_help("check for infinite recursion"));
+        }
+
+        self.depth += 1;
+        self.scopes.push(HashMap::new());
+
+        for (param, arg) in function.params.iter().zip(args) {
+            self.check_type(&arg, &param.ty, param.name_span)?;
+            let scope = self.scopes.last_mut().expect("parameter scope");
+            if scope
+                .insert(
+                    param.name.clone(),
+                    Binding {
+                        value: arg,
+                        mutable: false,
+                    },
+                )
+                .is_some()
+            {
+                return Err(Diagnostic::error(
+                    "E0303",
+                    format!("parameter `{}` is declared more than once", param.name),
+                    param.name_span,
+                ));
+            }
+        }
+
+        let flow = self.block(&function.body)?;
+
+        self.scopes.pop();
+        self.depth -= 1;
+
+        let value = match flow {
+            Flow::Return(value) => value,
+            Flow::Normal => Value::Unit,
+        };
+
+        match &function.return_type {
+            None => {
+                if !matches!(value, Value::Unit) {
+                    return Err(Diagnostic::error(
+                        "E0405",
+                        format!(
+                            "function `{}` returns `{}` but declares no return type",
+                            function.name,
+                            value.type_name()
+                        ),
+                        function.name_span,
+                    )
+                    .with_help("add a return type or drop the `return` value"));
+                }
+            }
+            Some(ty) => {
+                self.check_type(&value, ty, function.name_span).map_err(|diag| {
+                    Diagnostic::error(
+                        "E0405",
+                        format!(
+                            "function `{}` must return `{}`, found `{}`",
+                            function.name,
+                            ty.name,
+                            value.type_name()
+                        ),
+                        diag.span.unwrap_or(function.name_span),
+                    )
+                })?;
+            }
+        }
+
+        Ok(value)
+    }
+
+    fn block(&mut self, block: &Block) -> Result<Flow, Diagnostic> {
+        self.scopes.push(HashMap::new());
+        let mut flow = Flow::Normal;
+        for statement in &block.statements {
+            match self.statement(statement)? {
+                Flow::Normal => {}
+                Flow::Return(value) => {
+                    flow = Flow::Return(value);
+                    break;
+                }
+            }
+        }
+        self.scopes.pop();
+        Ok(flow)
+    }
+
+    fn statement(&mut self, statement: &Stmt) -> Result<Flow, Diagnostic> {
+        match statement {
+            Stmt::Let {
+                mutable,
+                name,
+                ty,
+                value,
+                ..
+            } => {
+                let value = self.expression(value)?;
+                if let Some(ty) = ty {
+                    self.check_type(&value, ty, value_span(statement))?;
+                }
+                self.scopes
+                    .last_mut()
+                    .expect("declaration scope")
+                    .insert(
+                        name.clone(),
+                        Binding {
+                            value,
+                            mutable: *mutable,
+                        },
+                    );
+                Ok(Flow::Normal)
+            }
+            Stmt::Assign {
+                name,
+                name_span,
+                value,
+                ..
+            } => {
+                let new_value = self.expression(value)?;
+                let binding = self.lookup_mut(name).ok_or_else(|| {
+                    Diagnostic::error("E0001", format!("undefined variable `{name}`"), *name_span)
+                        .with_help(format!("declare `{name}` with `let` before assigning to it"))
+                })?;
+                if !binding.mutable {
+                    return Err(Diagnostic::error(
+                        "E0403",
+                        format!("cannot assign to immutable binding `{name}`"),
+                        *name_span,
+                    )
+                    .with_help(format!("declare it with `var {name}` if it must change")));
+                }
+                if binding.value.type_name() != new_value.type_name() {
+                    return Err(Diagnostic::error(
+                        "E0400",
+                        format!(
+                            "cannot assign `{}` to `{name}`, which holds `{}`",
+                            new_value.type_name(),
+                            binding.value.type_name()
+                        ),
+                        *name_span,
+                    ));
+                }
+                binding.value = new_value;
+                Ok(Flow::Normal)
+            }
+            Stmt::Expr(expr) => {
+                self.expression(expr)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::Return { value, .. } => {
+                let value = match value {
+                    Some(expr) => self.expression(expr)?,
+                    None => Value::Unit,
+                };
+                Ok(Flow::Return(value))
+            }
+            Stmt::If {
+                condition,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                let condition_value = self.expression(condition)?;
+                if self.as_bool(&condition_value, condition.span(), "`if`")? {
+                    self.block(then_block)
+                } else {
+                    match else_branch {
+                        Some(ElseBranch::Block(block)) => self.block(block),
+                        Some(ElseBranch::If(nested)) => self.statement(nested),
+                        None => Ok(Flow::Normal),
+                    }
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                loop {
+                    let condition_value = self.expression(condition)?;
+                    if !self.as_bool(&condition_value, condition.span(), "`while`")? {
+                        break;
+                    }
+                    match self.block(body)? {
+                        Flow::Normal => {}
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+        }
+    }
+
+    fn expression(&mut self, expr: &Expr) -> Result<Value, Diagnostic> {
+        match expr {
+            Expr::Int { value, .. } => Ok(Value::Int(*value)),
+            Expr::Float { value, .. } => Ok(Value::Float(*value)),
+            Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
+            Expr::Str { value, .. } => Ok(Value::Str(value.clone())),
+            Expr::Char { value, .. } => Ok(Value::Char(*value)),
+            Expr::Ident { name, span } => self
+                .lookup(name)
+                .map(|binding| binding.value.clone())
+                .ok_or_else(|| {
+                    Diagnostic::error("E0001", format!("undefined variable `{name}`"), *span)
+                        .with_help(format!("declare `{name}` with `let` before using it"))
+                }),
+            Expr::Unary { op, operand, span } => {
+                let value = self.expression(operand)?;
+                self.unary(*op, value, *span)
+            }
+            Expr::Binary {
+                op, lhs, rhs, span, ..
+            } => self.binary(*op, lhs, rhs, *span),
+            Expr::Call {
+                callee,
+                callee_span,
+                args,
+                ..
+            } => self.call_expr(callee, *callee_span, args),
+            Expr::Group { inner, .. } => self.expression(inner),
+        }
+    }
+
+    fn unary(&self, op: UnaryOp, value: Value, span: Span) -> Result<Value, Diagnostic> {
+        match (op, value) {
+            (UnaryOp::Neg, Value::Int(v)) => v.checked_neg().map(Value::Int).ok_or_else(|| {
+                Diagnostic::error("E0402", "integer overflow while negating", span)
+            }),
+            (UnaryOp::Neg, Value::Float(v)) => Ok(Value::Float(-v)),
+            (UnaryOp::Not, Value::Bool(v)) => Ok(Value::Bool(!v)),
+            (op, value) => Err(Diagnostic::error(
+                "E0400",
+                format!(
+                    "cannot apply `{}` to `{}`",
+                    op.symbol(),
+                    value.type_name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    fn binary(
+        &mut self,
+        op: BinaryOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let left = self.expression(lhs)?;
+
+        if matches!(op, BinaryOp::And | BinaryOp::Or) {
+            let left_bool = self.as_bool(&left, lhs.span(), op.symbol())?;
+            let short_circuits = match op {
+                BinaryOp::And => !left_bool,
+                BinaryOp::Or => left_bool,
+                _ => unreachable!(),
+            };
+            if short_circuits {
+                return Ok(Value::Bool(left_bool));
+            }
+            let right = self.expression(rhs)?;
+            let right_bool = self.as_bool(&right, rhs.span(), op.symbol())?;
+            return Ok(Value::Bool(right_bool));
+        }
+
+        let right = self.expression(rhs)?;
+        apply_binary(op, left, right, span)
+    }
+
+    fn call_expr(
+        &mut self,
+        callee: &str,
+        callee_span: Span,
+        args: &[Expr],
+    ) -> Result<Value, Diagnostic> {
+        let values = args
+            .iter()
+            .map(|arg| self.expression(arg))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        if BUILTINS.contains(&callee) {
+            if values.len() != 1 {
+                return Err(Diagnostic::error(
+                    "E0300",
+                    format!("`print` expects 1 argument, found {}", values.len()),
+                    callee_span,
+                ));
+            }
+            self.output.push_str(&values[0].display());
+            self.output.push('\n');
+            return Ok(Value::Unit);
+        }
+
+        let function = self.functions.get(callee).copied().ok_or_else(|| {
+            Diagnostic::error("E0301", format!("`{callee}` is not a function"), callee_span)
+                .with_help("define it with `fn` before calling it")
+        })?;
+
+        self.call(function, values)
+    }
+
+    fn as_bool(&self, value: &Value, span: Span, context: &str) -> Result<bool, Diagnostic> {
+        match value {
+            Value::Bool(value) => Ok(*value),
+            other => Err(Diagnostic::error(
+                "E0400",
+                format!(
+                    "{context} requires `Bool`, found `{}`",
+                    other.type_name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    fn check_type(
+        &self,
+        value: &Value,
+        ty: &TypeExpr,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        if !is_known_type(&ty.name) {
+            return Err(Diagnostic::error(
+                "E0406",
+                format!("unknown type `{}`", ty.name),
+                ty.span,
+            )
+            .with_help("Kyro types are `Int`, `Float`, `Bool`, `String`, `Char` and `Unit`"));
+        }
+        if value.type_name() != ty.name {
+            return Err(Diagnostic::error(
+                "E0404",
+                format!("expected `{}`, found `{}`", ty.name, value.type_name()),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Binding> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+    }
+
+    fn lookup_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        self.scopes
+            .iter_mut()
+            .rev()
+            .find_map(|scope| scope.get_mut(name))
+    }
+}
+
+fn apply_binary(
+    op: BinaryOp,
+    left: Value,
+    right: Value,
+    span: Span,
+) -> Result<Value, Diagnostic> {
+    use BinaryOp::*;
+
+    match (op, &left, &right) {
+        (Add, Value::Int(a), Value::Int(b)) => a
+            .checked_add(*b)
+            .map(Value::Int)
+            .ok_or_else(|| overflow(op, span)),
+        (Sub, Value::Int(a), Value::Int(b)) => a
+            .checked_sub(*b)
+            .map(Value::Int)
+            .ok_or_else(|| overflow(op, span)),
+        (Mul, Value::Int(a), Value::Int(b)) => a
+            .checked_mul(*b)
+            .map(Value::Int)
+            .ok_or_else(|| overflow(op, span)),
+        (Div, Value::Int(a), Value::Int(b)) => {
+            if *b == 0 {
+                return Err(division_by_zero(span));
+            }
+            a.checked_div(*b)
+                .map(Value::Int)
+                .ok_or_else(|| overflow(op, span))
+        }
+        (Rem, Value::Int(a), Value::Int(b)) => {
+            if *b == 0 {
+                return Err(division_by_zero(span));
+            }
+            a.checked_rem(*b)
+                .map(Value::Int)
+                .ok_or_else(|| overflow(op, span))
+        }
+        (Add, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
+        (Sub, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
+        (Mul, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
+        (Div, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
+        (Rem, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
+        (Add, Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
+
+        (Eq, a, b) if a.type_name() == b.type_name() => Ok(Value::Bool(a == b)),
+        (Ne, a, b) if a.type_name() == b.type_name() => Ok(Value::Bool(a != b)),
+
+        (Lt, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a < b)),
+        (Le, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a <= b)),
+        (Gt, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a > b)),
+        (Ge, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a >= b)),
+
+        (Lt, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a < b)),
+        (Le, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a <= b)),
+        (Gt, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a > b)),
+        (Ge, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a >= b)),
+
+        (Lt, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a < b)),
+        (Le, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a <= b)),
+        (Gt, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a > b)),
+        (Ge, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a >= b)),
+
+        (Lt, Value::Char(a), Value::Char(b)) => Ok(Value::Bool(a < b)),
+        (Le, Value::Char(a), Value::Char(b)) => Ok(Value::Bool(a <= b)),
+        (Gt, Value::Char(a), Value::Char(b)) => Ok(Value::Bool(a > b)),
+        (Ge, Value::Char(a), Value::Char(b)) => Ok(Value::Bool(a >= b)),
+
+        _ => Err(Diagnostic::error(
+            "E0400",
+            format!(
+                "cannot apply `{}` to `{}` and `{}`",
+                op.symbol(),
+                left.type_name(),
+                right.type_name()
+            ),
+            span,
+        )
+        .with_help(if is_numeric(&left) && is_numeric(&right) {
+            "Kyro does not convert numbers implicitly; write `1.0` or `2` explicitly"
+        } else {
+            "both operands must have the same type"
+        })),
+    }
+}
+
+fn is_numeric(value: &Value) -> bool {
+    matches!(value, Value::Int(_) | Value::Float(_))
+}
+
+fn overflow(op: BinaryOp, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "E0402",
+        format!("integer overflow in `{}`", op.symbol()),
+        span,
+    )
+    .with_help("`Int` is a 64-bit signed integer and panics instead of wrapping")
+}
+
+fn division_by_zero(span: Span) -> Diagnostic {
+    Diagnostic::error("E0401", "division by zero", span)
+        .with_help("check the divisor before dividing")
+}
+
+fn is_known_type(name: &str) -> bool {
+    matches!(name, "Int" | "Float" | "Bool" | "String" | "Char" | "Unit")
+}
+
+fn value_span(statement: &Stmt) -> Span {
+    match statement {
+        Stmt::Let { value, .. } => value.span(),
+        other => other.span(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_src(src: &str) -> RunOutput {
+        let lexed = kyro_lexer::lex(src);
+        assert!(
+            lexed.diagnostics.is_empty(),
+            "lexer: {:?}",
+            lexed.diagnostics
+        );
+        let parsed = kyro_parser::parse(&lexed.tokens);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "parser: {:?}",
+            parsed.diagnostics
+        );
+        run(&parsed.program)
+    }
+
+    fn output(src: &str) -> String {
+        let out = run_src(src);
+        assert!(out.error.is_none(), "unexpected error: {:?}", out.error);
+        out.output
+    }
+
+    fn error_code(src: &str) -> &'static str {
+        match run_src(src).error {
+            Some(diag) => diag.code,
+            None => panic!("expected an error, but the program ran"),
+        }
+    }
+
+    #[test]
+    fn hello_world() {
+        assert_eq!(
+            output("fn main() {\nprint(\"Hello from Kyro!\")\n}"),
+            "Hello from Kyro!\n"
+        );
+    }
+
+    #[test]
+    fn arithmetic_respects_precedence() {
+        assert_eq!(
+            output("fn main() {\nprint(1 + 2 * 3)\nprint(10 - 3 - 2)\nprint(7 / 2)\nprint(7 % 2)\n}"),
+            "7\n5\n3\n1\n"
+        );
+    }
+
+    #[test]
+    fn variables_and_annotations() {
+        assert_eq!(
+            output("fn main() {\nlet name = \"Kyro\"\nlet age: Int = 25\nvar score: Float = 98.5\nprint(name)\nprint(age)\nprint(score)\n}"),
+            "Kyro\n25\n98.5\n"
+        );
+    }
+
+    #[test]
+    fn var_can_be_reassigned() {
+        assert_eq!(
+            output("fn main() {\nvar n = 1\nn = n + 41\nprint(n)\n}"),
+            "42\n"
+        );
+    }
+
+    #[test]
+    fn let_cannot_be_reassigned() {
+        assert_eq!(error_code("fn main() {\nlet n = 1\nn = 2\n}"), "E0403");
+    }
+
+    #[test]
+    fn assigning_a_different_type_is_rejected() {
+        assert_eq!(error_code("fn main() {\nvar n = 1\nn = \"two\"\n}"), "E0400");
+    }
+
+    #[test]
+    fn undefined_variable() {
+        assert_eq!(error_code("fn main() {\nprint(username)\n}"), "E0001");
+    }
+
+    #[test]
+    fn annotation_mismatch() {
+        assert_eq!(error_code("fn main() {\nlet n: Int = \"one\"\n}"), "E0404");
+    }
+
+    #[test]
+    fn unknown_type_name() {
+        assert_eq!(error_code("fn main() {\nlet n: Number = 1\n}"), "E0406");
+    }
+
+    #[test]
+    fn functions_and_recursion() {
+        let src = "\
+fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+fn factorial(n: Int) -> Int {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+fn main() {
+    print(add(10, 20))
+    print(factorial(10))
+}
+";
+        assert_eq!(output(src), "30\n3628800\n");
+    }
+
+    #[test]
+    fn wrong_argument_count() {
+        assert_eq!(
+            error_code("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}\nfn main() {\nprint(add(1))\n}"),
+            "E0300"
+        );
+    }
+
+    #[test]
+    fn calling_something_that_is_not_a_function() {
+        assert_eq!(error_code("fn main() {\nnope(1)\n}"), "E0301");
+    }
+
+    #[test]
+    fn print_takes_exactly_one_argument() {
+        assert_eq!(error_code("fn main() {\nprint(1, 2)\n}"), "E0300");
+    }
+
+    #[test]
+    fn mixed_numeric_types_are_rejected() {
+        assert_eq!(error_code("fn main() {\nprint(1 + 2.0)\n}"), "E0400");
+    }
+
+    #[test]
+    fn division_by_zero() {
+        assert_eq!(error_code("fn main() {\nprint(1 / 0)\n}"), "E0401");
+    }
+
+    #[test]
+    fn integer_overflow() {
+        assert_eq!(
+            error_code("fn main() {\nprint(9223372036854775807 + 1)\n}"),
+            "E0402"
+        );
+    }
+
+    #[test]
+    fn return_type_mismatch() {
+        assert_eq!(
+            error_code("fn f() -> Int {\nreturn \"no\"\n}\nfn main() {\nprint(f())\n}"),
+            "E0405"
+        );
+    }
+
+    #[test]
+    fn missing_return_value() {
+        assert_eq!(
+            error_code("fn f() -> Int {\nreturn\n}\nfn main() {\nprint(f())\n}"),
+            "E0405"
+        );
+    }
+
+    #[test]
+    fn missing_main() {
+        assert_eq!(error_code("fn helper() {\nprint(1)\n}"), "E0500");
+    }
+
+    #[test]
+    fn main_must_take_no_parameters() {
+        assert_eq!(error_code("fn main(x: Int) {\nprint(x)\n}"), "E0500");
+    }
+
+    #[test]
+    fn duplicate_function() {
+        assert_eq!(
+            error_code("fn f() {\n}\nfn f() {\n}\nfn main() {\n}"),
+            "E0302"
+        );
+    }
+
+    #[test]
+    fn duplicate_parameter() {
+        assert_eq!(
+            error_code("fn f(a: Int, a: Int) {\n}\nfn main() {\nf(1, 2)\n}"),
+            "E0303"
+        );
+    }
+
+    #[test]
+    fn string_concatenation() {
+        assert_eq!(
+            output("fn main() {\nprint(\"Hello, \" + \"Kyro\")\n}"),
+            "Hello, Kyro\n"
+        );
+    }
+
+    #[test]
+    fn if_else_chooses_one_branch() {
+        let src = "\
+fn classify(age: Int) -> String {
+    if age >= 18 {
+        return \"Adult\"
+    } else {
+        return \"Minor\"
+    }
+}
+
+fn main() {
+    print(classify(20))
+    print(classify(12))
+}
+";
+        assert_eq!(output(src), "Adult\nMinor\n");
+    }
+
+    #[test]
+    fn while_loop_accumulates() {
+        let src = "\
+fn main() {
+    var i = 1
+    var total = 0
+    while i <= 10 {
+        total = total + i
+        i = i + 1
+    }
+    print(total)
+}
+";
+        assert_eq!(output(src), "55\n");
+    }
+
+    #[test]
+    fn blocks_shadow_outer_bindings() {
+        let src = "\
+fn main() {
+    let x = 1
+    var y = 0
+    while y < 1 {
+        let x = 2
+        print(x)
+        y = y + 1
+    }
+    print(x)
+}
+";
+        assert_eq!(output(src), "2\n1\n");
+    }
+
+    #[test]
+    fn logic_short_circuits() {
+        let src = "fn main() {\nprint(false && (1 / 0 == 0))\nprint(true || (1 / 0 == 0))\n}";
+        assert_eq!(output(src), "false\ntrue\n");
+    }
+
+    #[test]
+    fn conditions_must_be_bool() {
+        assert_eq!(error_code("fn main() {\nif 1 {\nprint(1)\n}\n}"), "E0400");
+    }
+
+    #[test]
+    fn chars_and_comparisons() {
+        assert_eq!(
+            output("fn main() {\nlet c = 'k'\nprint(c == 'k')\nprint(\"a\" < \"b\")\n}"),
+            "true\ntrue\n"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_is_stopped() {
+        let src = "fn f() -> Int {\nreturn f()\n}\nfn main() {\nprint(f())\n}";
+        assert_eq!(error_code(src), "E0600");
+    }
+
+    #[test]
+    fn print_result_cannot_be_used_as_a_value_in_arithmetic() {
+        assert_eq!(error_code("fn main() {\nprint(print(1) + 1)\n}"), "E0400");
+    }
+}

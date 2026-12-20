@@ -1,0 +1,10 @@
+[package]
+name = "kyro-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kyro-ast = { path = "../kyro-ast" }
+kyro-diagnostics = { path = "../kyro-diagnostics" }
+kyro-lexer = { path = "../kyro-lexer" }

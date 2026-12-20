@@ -1,0 +1,166 @@
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn kyro(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kyro"))
+        .args(args)
+        .output()
+        .expect("failed to run kyro")
+}
+
+fn example(name: &str) -> String {
+    let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.pop(); // crates
+    path.pop(); // repository root
+    path.push("examples");
+    path.push(name);
+    path.push("main.kyro");
+    path.to_string_lossy().into_owned()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn runs_hello_world() {
+    let output = kyro(&["run", &example("hello_world")]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello from Kyro!\n");
+}
+
+#[test]
+fn runs_variables_example() {
+    let output = kyro(&["run", &example("variables")]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "Kyro\n25\n98.5\n99.5\n");
+}
+
+#[test]
+fn runs_functions_example() {
+    let output = kyro(&["run", &example("functions")]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "30\n3628800\n");
+}
+
+#[test]
+fn runs_control_flow_example() {
+    let output = kyro(&["run", &example("control_flow")]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "Adult\nMinor\n3\n2\n1\nLiftoff!\n");
+}
+
+#[test]
+fn check_accepts_a_valid_program_silently() {
+    let output = kyro(&["check", &example("control_flow")]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(stderr(&output), "");
+}
+
+#[test]
+fn run_reports_undefined_variable_in_the_documented_format() {
+    let source = "fn main() {\n    print(username)\n}\n";
+    let dir = std::env::temp_dir().join(format!("kyro-cli-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("undefined.kyro");
+    std::fs::write(&file, source).unwrap();
+
+    let output = kyro(&["run", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    let err = stderr(&output);
+    assert!(err.contains("error[E0001]: undefined variable `username`"), "stderr: {err}");
+    assert!(err.contains("--> "), "stderr: {err}");
+    assert!(err.contains("2 |     print(username)"), "stderr: {err}");
+    assert!(err.contains("^^^^^^^^"), "stderr: {err}");
+    assert!(err.contains("help: declare `username` with `let` before using it"), "stderr: {err}");
+}
+
+#[test]
+fn check_reports_syntax_errors_without_running() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-syntax-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bad.kyro");
+    std::fs::write(&file, "fn main( {\n}\n").unwrap();
+
+    let output = kyro(&["check", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("error[E0200]"), "stderr: {}", stderr(&output));
+}
+
+#[test]
+fn run_reports_a_runtime_error_and_exits_nonzero() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-runtime-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("divzero.kyro");
+    std::fs::write(&file, "fn main() {\n    print(1 / 0)\n}\n").unwrap();
+
+    let output = kyro(&["run", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("error[E0401]: division by zero"));
+}
+
+#[test]
+fn missing_file_is_reported() {
+    let output = kyro(&["run", "does-not-exist.kyro"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("cannot read `does-not-exist.kyro`"));
+}
+
+#[test]
+fn version_prints_the_crate_version() {
+    let output = kyro(&["version"]);
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), format!("kyro {}\n", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn unknown_command_is_a_usage_error() {
+    let output = kyro(&["frobnicate"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("unknown command `frobnicate`"));
+}
+
+#[test]
+fn unimplemented_commands_say_so_instead_of_pretending() {
+    for verb in ["build", "test", "fmt", "clean"] {
+        let output = kyro(&[verb]);
+        assert_eq!(output.status.code(), Some(2), "{verb}");
+        assert!(
+            stderr(&output).contains("is not implemented yet"),
+            "{verb}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn new_creates_a_runnable_project() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir_arg = dir.to_str().unwrap();
+
+    let created = kyro(&["new", dir_arg]);
+    assert!(created.status.success(), "stderr: {}", stderr(&created));
+    let main_file = dir.join("main.kyro");
+    assert!(main_file.exists());
+
+    let ran = kyro(&["run", main_file.to_str().unwrap()]);
+    assert!(ran.status.success(), "stderr: {}", stderr(&ran));
+    assert_eq!(stdout(&ran), "Hello from Kyro!\n");
+
+    let again = kyro(&["new", dir_arg]);
+    assert_eq!(again.status.code(), Some(1));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

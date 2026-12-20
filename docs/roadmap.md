@@ -1,0 +1,72 @@
+# Kyro Roadmap
+
+Phases follow the master development guide. A phase is complete only when its
+acceptance criteria are demonstrated by passing tests; `PROJECT_STATUS.md`
+records the evidence.
+
+| Phase | Scope | Milestone | Status |
+|-------|-------|-----------|--------|
+| 0 | Architecture, environment survey, workspace, spec, ADRs | M1 | **done** |
+| 1 | Lexer with spans, literals, diagnostics | M1 | **done** |
+| 2 | AST and parser with diagnostics | M1 | **done** |
+| 3 | Minimal tree-walking interpreter | M1 | **done** |
+| 4 | Static type system and name resolution (`kyro-semantics`) | M2 | next |
+| 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | planned |
+| 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
+| 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M7 | planned |
+| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | planned |
+| 11 | Concurrency and FFI | later | planned |
+| 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
+| 13 | Desktop framework | after foundation | out of scope |
+
+## Milestone 1 — Language foundation (done)
+
+Acceptance evidence:
+
+- [x] Repository builds (`cargo build --workspace`).
+- [x] CLI reads `.kyro` files (`kyro run`, `kyro check`, `kyro new`).
+- [x] Lexer, parser, and AST implemented with unit tests.
+- [x] Source diagnostics render with code, location, caret, and help.
+- [x] Variables (`let`/`var`, inference, annotations), arithmetic, functions,
+      calls, `if`/`else`, `while`, `return` work.
+- [x] `main()` executes and `print()` writes output.
+- [x] Hello World example runs; all examples are asserted by CLI tests.
+- [x] `cargo test --workspace` passes (86 tests at the time of writing).
+- [x] Documentation reflects what is implemented and what is not.
+
+## Milestone 2 — Static type checking (next)
+
+- New crate `kyro-semantics`: symbol tables, scopes, duplicate detection,
+  function signatures, expression typing, return-path checking, static
+  arity and type diagnostics.
+- `kyro check` reports semantic errors without running the program.
+- Negative test suite: one test per error code and rule.
+- Interpreter consumes the checked program; undefined-variable and type
+  errors can no longer happen at run time.
+- `main` signature validated statically.
+
+## Milestone 3 — Kyro IR
+
+- `kyro-ir` with functions, blocks, typed instructions, terminators.
+- Lowering from the checked AST; an IR validator with its own tests.
+- No LLVM types in the IR.
+
+## Milestone 4 — LLVM backend
+
+Prerequisite: install LLVM and pin a version (see ADR-0001).
+
+- `kyro-codegen-llvm` behind a backend trait; emit LLVM IR, produce object
+  files, link with the system linker.
+- Native `kyro build` producing executables for the implemented subset.
+- `kyro run` compiles and runs the native binary.
+- Integration tests compare native output with the interpreter.
+
+## Milestone 5 — Performance foundation
+
+- Profiles (`debug`, `release`, `release-lto`, `size`, `pgo`).
+- Reproducible benchmark suites and published methodology.
+
+Further milestones are deliberately left coarse until the memory model
+decision (see `memory-model.md`) is made.
