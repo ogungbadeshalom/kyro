@@ -4,9 +4,9 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 8 — struct returns: complete.**
-Next: memory-model decision and enforcement, or standard library growth;
-further work needs design input.
+**Milestone 9 — move rule (memory-model enforcement): complete.**
+Next: further memory-model slices (drop order once values own heap memory),
+standard library growth, or enums; further work needs design input.
 
 ## Completed features
 
@@ -52,6 +52,13 @@ further work needs design input.
   a struct return is one IR value per field, calls get one target per
   field, callers bind results field-wise, `make(3, 4).x` works directly,
   and native codegen passes multi-field returns as an LLVM aggregate.
+- Move rule (Milestone 9): struct bindings have one owner (ADR-0005 value
+  semantics). Moves happen at `let q = p`, whole-struct assignment,
+  struct-typed argument passing, and struct `return`; using a moved binding
+  is the compile-time error `E0900` with a help line. Field reads/assignment
+  do not move; copy types never move; fresh assignment to a `var` revives
+  the binding. Verified by positive and negative tests, and by the CLI
+  (`kyro check` renders E0900 with source location and caret).
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -99,11 +106,11 @@ further work needs design input.
 
 ## In-progress features
 
-None. Milestone 7 is closed.
+None. Milestone 9 is closed.
 
 ## Not implemented
 
-- Memory model enforcement, references, heap/arena allocation.
+- References, heap allocation, drop order (no value owns heap memory yet).
 - Nested struct fields; struct methods.
 - Enums, pattern matching, arrays, tuples, slices, modules,
   generics, traits, closures, block comments.
@@ -113,7 +120,7 @@ None. Milestone 7 is closed.
 
 ## Test results
 
-`cargo test --workspace` — **206 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **207 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -121,7 +128,7 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 23 |
-| kyro-semantics | 52 |
+| kyro-semantics | 53 |
 | kyro-interpreter | 46 |
 | kyro-ir (faithfulness + validator) | 35 |
 | kyro-codegen-llvm (native execution) | 9 |
@@ -185,9 +192,9 @@ checked semantics only where the codegen guards provide them.`
 
 ## Next tasks
 
-1. Decide the memory model (see `memory-model.md`) — it gates references,
-   heap types, and how structs beyond field-flattening (nesting, methods)
-   should be represented in the IR.
+1. Continue the memory model as the language grows: drop order (ADR-0005)
+   becomes enforceable when values own heap memory (`String` leaving the
+   host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the first builtins (string helpers, more
    math, I/O beyond `print`); decide what deserves builtin status versus
    user-land code.

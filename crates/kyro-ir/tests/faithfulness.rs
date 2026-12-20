@@ -370,9 +370,7 @@ fn main() {
     let p = Pair { a: 1, b: 2 }
     let q = p
     print(q.a + q.b)
-    var r = p
-    r = Pair { a: 10, b: 20 }
-    print(r.a + r.b)
+    var r = Pair { a: 10, b: 20 }
     r = q
     print(r.a + r.b)
 }

@@ -93,5 +93,12 @@ open questions below are answered or deferred there.
 - Values are host-language values inside the interpreter; the host manages
   their memory.
 - No Kyro code can allocate, take an address, alias, or free memory.
-- Therefore the safety properties hold vacuously, not because they were
-  designed or verified. Do not cite them as a Kyro feature.
+- The checker enforces the ADR-0005 value-semantics rules that exist in the
+  language so far: structs have one owner and **move** (assignment `r = q`,
+  `let q = p`, argument passing to a struct parameter, and `return` all
+  transfer ownership; using a moved binding is the compile-time error
+  `E0900`), while the six built-in types copy freely. Assignment to a
+  `var` gives the binding a fresh value and clears the moved state.
+- Therefore use-after-move is impossible in checked programs; the other
+  safety properties still hold vacuously (there is no heap access yet). Do
+  not cite them as a Kyro feature.

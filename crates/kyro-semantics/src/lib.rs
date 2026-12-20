@@ -120,6 +120,10 @@ struct FnSig {
 struct Binding {
     ty: Type,
     mutable: bool,
+    /// Struct bindings only: set when the value has been moved out
+    /// (assignment to another variable, argument passing, `return`).
+    /// Copy-type bindings never move.
+    moved: bool,
 }
 
 #[derive(Clone)]
@@ -309,6 +313,7 @@ impl<'a> Checker<'a> {
                 Binding {
                     ty: *ty,
                     mutable: false,
+                    moved: false,
                 },
             );
         }
@@ -383,6 +388,11 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 let value_ty = self.check_expr(value);
+                // Moving the initializer: a struct-typed variable used as a
+                // `let` value transfers ownership.
+                if let ExprKind::Ident { name, .. } = value.kind.as_ref() {
+                    self.mark_moved(name);
+                }
                 let annotated = ty.as_ref().map(|t| self.resolve_type(t));
                 let binding_ty = match annotated {
                     Some(declared) => {
@@ -410,6 +420,7 @@ impl<'a> Checker<'a> {
                     Binding {
                         ty: binding_ty,
                         mutable: *mutable,
+                        moved: false,
                     },
                 );
             }
@@ -420,6 +431,10 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 let value_ty = self.check_expr(value);
+                // Whole-struct assignment moves the source.
+                if let ExprKind::Ident { name, .. } = value.kind.as_ref() {
+                    self.mark_moved(name);
+                }
                 match self.lookup(name) {
                     None => {
                         self.error_with_help(
@@ -447,6 +462,11 @@ impl<'a> Checker<'a> {
                                 ),
                                 *name_span,
                             );
+                        } else {
+                            // A fresh value makes the binding usable again.
+                            if let Some(binding) = self.lookup_mut(name) {
+                                binding.moved = false;
+                            }
                         }
                     }
                 }
@@ -459,6 +479,12 @@ impl<'a> Checker<'a> {
                     Some(expr) => self.check_expr(expr),
                     None => Type::Unit,
                 };
+                // Returning a struct value moves it.
+                if let Some(expr) = value {
+                    if let ExprKind::Ident { name, .. } = expr.kind.as_ref() {
+                        self.mark_moved(name);
+                    }
+                }
                 let expected = self.current_return;
                 match expected {
                     Type::Unknown => {}
@@ -581,6 +607,7 @@ impl<'a> Checker<'a> {
                     Binding {
                         ty: Type::Int,
                         mutable: false,
+                        moved: false,
                     },
                 );
                 self.check_block(body);
@@ -598,7 +625,10 @@ impl<'a> Checker<'a> {
             ExprKind::Str { .. } => Type::String,
             ExprKind::Char { .. } => Type::Char,
             ExprKind::Ident { name, span } => match self.lookup(name) {
-                Some(binding) => binding.ty,
+                Some(binding) => {
+                    self.check_use(name, *span);
+                    binding.ty
+                }
                 None => {
                     self.error_with_help(
                         "E0001",
@@ -910,6 +940,17 @@ impl<'a> Checker<'a> {
     fn check_call(&mut self, callee: &str, callee_span: Span, args: &[Expr]) -> Type {
         let arg_types: Vec<Type> = args.iter().map(|arg| self.check_expr(arg)).collect();
 
+        // Struct arguments move into the call (ADR-0005); copy-type
+        // arguments do not. Marked after type checking so an argument
+        // expression's own errors are reported first.
+        for (arg, arg_ty) in args.iter().zip(&arg_types) {
+            if let ExprKind::Ident { name, .. } = arg.kind.as_ref() {
+                if Self::moves(*arg_ty) {
+                    self.mark_moved(name);
+                }
+            }
+        }
+
         if callee == "print" {
             if args.len() != 1 {
                 self.error(
@@ -1004,6 +1045,45 @@ impl<'a> Checker<'a> {
             .rev()
             .find_map(|scope| scope.get(name))
             .copied()
+    }
+
+    fn lookup_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        self.scopes
+            .iter_mut()
+            .rev()
+            .find_map(|scope| scope.get_mut(name))
+    }
+
+    /// Struct types move; the six built-in types copy. `Unknown` copies so
+    /// an earlier error does not cascade into spurious move errors.
+    fn moves(ty: Type) -> bool {
+        matches!(ty, Type::Struct(_))
+    }
+
+    /// Record that `name`'s struct value moved away from here. Copy-type
+    /// bindings are left untouched, so ordinary programs are unaffected.
+    fn mark_moved(&mut self, name: &str) {
+        if let Some(binding) = self.lookup_mut(name) {
+            if Self::moves(binding.ty) {
+                binding.moved = true;
+            }
+        }
+    }
+
+    /// Using a moved binding is a compile-time error (ADR-0005 move rule).
+    fn check_use(&mut self, name: &str, span: Span) {
+        if let Some(binding) = self.lookup(name) {
+            if binding.moved {
+                self.error_with_help(
+                    "E0900",
+                    format!("use of moved value `{name}`"),
+                    span,
+                    format!(
+                        "`{name}` was moved out earlier; structs have one owner — re-create the value or use a copy of each field"
+                    ),
+                );
+            }
+        }
     }
 
     fn error(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
@@ -1167,6 +1247,46 @@ mod tests {
             codes("struct Point { x: Int }\n\nfn main() {\n    var p = Point { x: 1 }\n    p.x = 2.5\n}"),
             vec!["E0404"]
         );
+    }
+
+    #[test]
+    fn struct_moves_are_enforced() {
+        // ADR-0005 move rule: struct values move; copy types do not.
+
+        // Moves are legal.
+        ok("struct Point { x: Int, y: Int }\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = p\n    print(q.x + q.y)\n}");
+        ok("struct Point { x: Int, y: Int }\n\nfn magnitude(p: Point) -> Int {\n    return p.x + p.y\n}\n\nfn main() {\n    let p = Point { x: 3, y: 4 }\n    print(magnitude(p))\n}");
+        ok("struct Point { x: Int, y: Int }\n\nfn id(p: Point) -> Point {\n    return p\n}\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = id(p)\n    print(q.x + q.y)\n}");
+        ok("struct Point { x: Int, y: Int }\n\nfn main() {\n    var r = Point { x: 1, y: 2 }\n    let q = r\n    r = Point { x: 3, y: 4 }\n    print(q.x + q.y + r.x + r.y)\n}");
+        ok("struct Point { x: Int, y: Int }\n\nfn main() {\n    var p = Point { x: 1, y: 2 }\n    p.x = 5\n    print(p.x)\n}");
+
+        // Rebinding does not move the target, and field reads copy.
+        ok("struct Point { x: Int, y: Int }\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = p\n    let r = Point { x: q.x, y: q.y }\n    print(r.x + r.y)\n}");
+
+        // Use after move: via let, assignment, argument, and return.
+        assert_eq!(
+            codes("struct Point { x: Int, y: Int }\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = p\n    print(p.x)\n}"),
+            vec!["E0900"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int, y: Int }\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    var r = Point { x: 0, y: 0 }\n    r = p\n    print(p.x)\n}"),
+            vec!["E0900"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int, y: Int }\n\nfn magnitude(p: Point) -> Int {\n    return p.x + p.y\n}\n\nfn main() {\n    let p = Point { x: 3, y: 4 }\n    let q = magnitude(p)\n    let s = magnitude(p)\n    print(q + s)\n}"),
+            vec!["E0900"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int, y: Int }\n\nfn id(p: Point) -> Point {\n    return p\n}\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = id(p)\n    let s = id(p)\n    print(q.x + s.x)\n}"),
+            vec!["E0900"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int, y: Int }\n\nfn make() -> Point {\n    let p = Point { x: 1, y: 2 }\n    let q = p\n    return p\n}\n\nfn main() {\n    print(0)\n}"),
+            vec!["E0900"]
+        );
+
+        // Copy types never move: reuse is fine.
+        ok("fn main() {\n    let n = 5\n    let m = n\n    print(n + m)\n}");
     }
 
     #[test]

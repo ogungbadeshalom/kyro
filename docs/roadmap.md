@@ -15,7 +15,7 @@ records the evidence.
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | planned |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
-| 9 | Memory model enforcement, positive/negative compiler tests | M7 | planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
@@ -165,6 +165,27 @@ Acceptance evidence:
       access on call results, struct-let/var binding of call results).
 - This closes the Milestone 7 limitation: functions returning structs were
   interpreter-only before Milestone 8.
+
+## Milestone 9 — Move rule (memory-model enforcement, first slice) (done)
+
+- [x] `kyro-semantics` enforces the ADR-0005 move rule: struct bindings have
+      one owner. `let q = p`, whole-struct assignment `r = q`, passing a
+      struct to a struct-typed parameter, and `return p` all move the
+      source; using it afterwards is `E0900` (use of moved value) with a
+      help line. Field reads and field assignment do not move. Copy types
+      (`Int`..`Unit`) never move, so non-struct programs are unaffected.
+- [x] Assigning a fresh value to a `var` clears the moved state (the
+      binding owns a new value again).
+- [x] Negative tests: use after move via `let`, assignment, argument
+      passing, argument to struct-returning call, and `return`; positive
+      tests: every legal move shape (consume by move, rebind fields, fresh
+      assignment, copy-type reuse).
+- [x] The one M7 faithfulness test that reused a struct binding was
+      rewritten to move-legal code; interpreter, IR, and native codegen are
+      unchanged (flattened slots already transfer values).
+- Deferred from phase 9: destructors/drop order (nothing owns heap memory
+  yet), positive/negative suites beyond the move rule (they arrive with the
+  features they test).
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

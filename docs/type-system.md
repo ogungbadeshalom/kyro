@@ -60,6 +60,15 @@ per field through the IR; an LLVM aggregate in native code).
 - Struct returns (Milestone 8): the returned value must match the declared
   struct type (`E0405` otherwise); the returned struct's fields travel as
   one IR value per field.
+- Move rule (Milestone 9, per ADR-0005): struct bindings have one owner.
+  Using a moved binding — after `let q = p`, `r = q`, a call passing `p` to
+  a struct parameter, or `return p` — is `E0900`.
+- Struct rules are per-binding ownership: structs **move** (per ADR-0005).
+  `let q = p`, whole-struct assignment `r = q`, passing `p` to a struct
+  parameter, and `return p` all transfer ownership; using the source
+  binding afterwards is `E0900` (use of moved value). Field reads copy the
+  field; assigning a fresh value to a `var` clears the moved state. Copy
+  types (`Int`..`Unit`) never move.
 - Structs have no operator overloading: `==`, `+`, etc. on whole structs
   are `E0400`. Compare or combine fields instead.
 

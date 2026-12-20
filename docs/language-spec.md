@@ -200,9 +200,14 @@ fn main() {
   `E0213`; accessing a field on a non-struct value is `E0214`.
 - **Field assignment**: `c.x = expr` on a `var` struct binding; assigning to
   a field of a `let` binding is `E0403`, a wrong value type is `E0404`.
-- **Structs as values**: assigning a struct to a variable copies all fields
-  (`let q = p`), and a whole struct can be reassigned (`r = Point { ... }`
-  or `r = q` on a `var`).
+- **Structs as values**: structs have one owner and **move**. `let q = p`
+  transfers ownership — `p` cannot be used afterwards (`E0900`); the same
+  applies to whole-struct assignment (`r = q` on a `var`), passing a struct
+  to a function, and returning one. Copy-type variables (`Int`, `Float`,
+  `Bool`, `String`, `Char`, `Unit`) are unaffected. Assigning a new value
+  to a `var` (`r = Point { ... }`) gives it a fresh owner and makes it
+  usable again. Reading a field (`q.x`) copies that field and does not move
+  the struct.
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
 - **Structs as return values** (Milestone 8): a function whose return type is
@@ -312,6 +317,7 @@ FFI. (Static type checking is implemented as of Milestone 2; `break`/
 3.6; `loop` as of Milestone 5.5; native code generation as of Milestone 4;
 structs — declaration, literals, field access, field assignment, struct
 parameters and copies — as of Milestone 7; struct-returning functions as of
-Milestone 8.)
+Milestone 8; the move rule (structs have one owner; use-after-move is
+compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9.)
 
 See [roadmap.md](roadmap.md).
