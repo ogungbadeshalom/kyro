@@ -18,6 +18,13 @@ errors.
 | `String` | immutable UTF-8 text | pointer + length, owned |
 | `Char` | one Unicode scalar value | `u32` |
 | `Unit` | the type of "no value", written `()` | zero-sized |
+| `struct Name { ... }` | user-defined field tuple, all fields base types | flattened to one slot per field |
+
+Struct types (Milestone 7) are names, not type constructors: two structs with
+identical field lists are still different types. A struct type is only
+usable where the six built-in types are: annotations, parameters, literals,
+field access, field assignment. Functions cannot return structs through the
+IR/codegen path yet.
 
 ## Core rules
 
@@ -35,8 +42,23 @@ errors.
    the call (`E0404`); the returned value must match the declared return type
    (`E0405`). A function without a declared return type must not return a
    value.
-6. **Type names must be known.** Only the six names above are valid
-   annotations (`E0406`).
+6. **Type names must be known.** The six built-in names plus declared
+   struct names are valid annotations (`E0406` otherwise). Struct field
+   types must be built-in types (`E0210`).
+
+## Struct rules (Milestone 7)
+
+- Declaration: `struct Name { field: Type, ... }`; duplicate struct or
+  field-of-struct names are `E0215`/`E0211`; field types must be built-in
+  (`E0210`).
+- Literals: every field exactly once (`E0211` duplicate, `E0212` missing,
+  `E0213` unknown field), value types match the declaration (`E0404`).
+- Field access `p.x` requires a struct value (`E0214` otherwise) and an
+  existing field (`E0213`).
+- Field assignment `c.x = v` requires a `var` struct binding (`E0403` on
+  `let`) and a matching value type (`E0404`).
+- Structs have no operator overloading: `==`, `+`, etc. on whole structs
+  are `E0400`. Compare or combine fields instead.
 
 ## Operators
 
@@ -80,5 +102,6 @@ round-trips; `NaN` and `inf` print as `NaN` and `inf`.
 ## Planned (not implemented)
 
 Fixed-width integers (`I8`..`I128`, `U8`..`U128`), `F32`, arrays, slices,
-tuples, structs, enums, generics, traits, `Option`, `Result`, type inference
-for annotations of function signatures, and explicit casts.
+tuples, enums, generics, traits, `Option`, `Result`, type inference
+for annotations of function signatures, explicit casts, nested struct
+fields, struct methods.

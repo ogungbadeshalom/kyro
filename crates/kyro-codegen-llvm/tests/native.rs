@@ -134,8 +134,30 @@ fn main() {
 }
 
 #[test]
-fn builds_builtins_native() {
+fn builds_structs_native() {
     let src = "\
+struct Point { x: Int, y: Int }
+
+fn sum(p: Point) -> Int {
+    return p.x + p.y
+}
+
+fn main() {
+    let p = Point { x: 3, y: 4 }
+    print(p.x + p.y)
+    print(sum(p))
+    var c = Point { x: 1, y: 1 }
+    c.x = c.x + 41
+    print(c.x)
+}
+";
+    let expected = "7\n7\n42\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-structs.exe"), expected);
+    assert_eq!(native_output(src, "kyro-native-structs.exe"), interpreter_output(src));
+}
+
+#[test]
+fn builds_builtins_native() {    let src = "\
 fn main() {
     print(abs(-5))
     print(min(3, -2))

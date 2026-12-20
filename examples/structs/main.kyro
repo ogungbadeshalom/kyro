@@ -1,0 +1,20 @@
+struct Point {
+    x: Int,
+    y: Int
+}
+
+fn sum(p: Point) -> Int {
+    return p.x + p.y
+}
+
+fn main() {
+    let p = Point { x: 3, y: 4 }
+    print(sum(p))
+
+    var c = Point { x: 1, y: 1 }
+    c.x = c.x + 41
+    print(c.x)
+
+    let q = c
+    print(q.x + q.y)
+}

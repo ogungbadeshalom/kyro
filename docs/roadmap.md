@@ -16,7 +16,7 @@ records the evidence.
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | planned |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M7 | planned |
-| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | planned |
+| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
 | 13 | Desktop framework | after foundation | out of scope |
@@ -127,6 +127,27 @@ Acceptance evidence:
 - [x] Native codegen: inline `select`/`icmp` for `Int` builtins, LLVM
       intrinsics for `sqrt`/`floor`/`ceil`, `strlen` runtime helper for
       `len`; native output test matches the interpreter.
+
+## Milestone 7 — Structs (done)
+
+- [x] Lexer/parser: `struct` declarations, struct literals `Name { x: 1, y: 2 }`,
+      postfix field access `p.x`, and field assignment `c.x = v` (`struct` left
+      the reserved list).
+- [x] Semantics: struct table, field typing, literal completeness/duplicate/
+      unknown-field checks, field access/assignment rules, struct-typed
+      parameters and variables; struct names are nominal types (E0210–E0215).
+- [x] Interpreter: `Value::Struct` with field-wise copy semantics for
+      assignment, argument passing, and whole-struct reassignment.
+- [x] IR: structs flatten to one typed slot per field (`p.x`), struct
+      parameters expand to per-field parameters, struct arguments expand
+      field-wise at call sites; the IR validator needs no new rules.
+- [x] Native codegen works unchanged on the flattened IR; the native output
+      test matches the interpreter.
+- [x] Faithfulness tests: struct parameter passing, field assignment,
+      copy/reassign (AST interpreter, IR evaluator, and native execution).
+- Limitation: functions returning structs run on the interpreter but are
+  rejected by IR lowering with misleading diagnostics; a future milestone
+  (multi-value returns or a struct return convention) will lift this.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

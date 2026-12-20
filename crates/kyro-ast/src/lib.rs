@@ -10,7 +10,24 @@ use kyro_diagnostics::Span;
 #[derive(Clone, Debug)]
 pub struct Program {
     pub functions: Vec<FnDecl>,
+    pub structs: Vec<StructDecl>,
     pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// Fields in declaration order; each must be a base type.
+    pub fields: Vec<StructField>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructField {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: TypeExpr,
 }
 
 #[derive(Clone, Debug)]
@@ -66,6 +83,14 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// Construct a struct: `let p = Point { x: 1, y: 2 }`.
+    StructLiteral {
+        struct_name: String,
+        struct_span: Span,
+        /// Field name, value pairs in source order.
+        fields: Vec<(String, Span, Expr)>,
+        span: Span,
+    },
     Expr(Expr),
     Return {
         value: Option<Expr>,
@@ -110,6 +135,7 @@ impl Stmt {
         match self {
             Stmt::Let { span, .. }
             | Stmt::Assign { span, .. }
+            | Stmt::StructLiteral { span, .. }
             | Stmt::Return { span, .. }
             | Stmt::If { span, .. }
             | Stmt::While { span, .. }
@@ -175,7 +201,12 @@ impl BinaryOp {
 }
 
 #[derive(Clone, Debug)]
-pub enum Expr {
+pub struct Expr {
+    pub kind: Box<ExprKind>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
     Int {
         value: i64,
         span: Span,
@@ -217,6 +248,30 @@ pub enum Expr {
         args: Vec<Expr>,
         span: Span,
     },
+    /// Field read: `p.x` (also works chained: `a.b.c`).
+    Field {
+        target: Box<Expr>,
+        field: String,
+        field_span: Span,
+        span: Span,
+    },
+    /// Construct a struct: `Point { x: 1, y: 2 }`.
+    StructLiteral {
+        struct_name: String,
+        struct_span: Span,
+        /// Field name, value pairs in source order.
+        fields: Vec<(String, Span, Expr)>,
+        span: Span,
+    },
+    /// Field write: `p.x = 3` as a statement.
+    FieldAssign {
+        target_name: String,
+        target_name_span: Span,
+        field: String,
+        field_span: Span,
+        value: Expr,
+        span: Span,
+    },
     Group {
         inner: Box<Expr>,
         span: Span,
@@ -224,18 +279,33 @@ pub enum Expr {
 }
 
 impl Expr {
+    pub fn new(kind: ExprKind) -> Expr {
+        Expr {
+            kind: Box::new(kind),
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        self.kind.span()
+    }
+}
+
+impl ExprKind {
     pub fn span(&self) -> Span {
         match self {
-            Expr::Int { span, .. }
-            | Expr::Float { span, .. }
-            | Expr::Bool { span, .. }
-            | Expr::Str { span, .. }
-            | Expr::Char { span, .. }
-            | Expr::Ident { span, .. }
-            | Expr::Unary { span, .. }
-            | Expr::Binary { span, .. }
-            | Expr::Call { span, .. }
-            | Expr::Group { span, .. } => *span,
+            ExprKind::Int { span, .. }
+            | ExprKind::Float { span, .. }
+            | ExprKind::Bool { span, .. }
+            | ExprKind::Str { span, .. }
+            | ExprKind::Char { span, .. }
+            | ExprKind::Ident { span, .. }
+            | ExprKind::Unary { span, .. }
+            | ExprKind::Binary { span, .. }
+            | ExprKind::Call { span, .. }
+            | ExprKind::Field { span, .. }
+            | ExprKind::StructLiteral { span, .. }
+            | ExprKind::Group { span, .. } => *span,
+            ExprKind::FieldAssign { span, .. } => *span,
         }
     }
 }

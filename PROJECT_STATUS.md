@@ -4,8 +4,9 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 6 — built-in functions: complete.**
-Next: standard library design or further optimizer work.
+**Milestone 7 — structs: complete.**
+Next: memory-model decision and enforcement, or standard library growth;
+further work needs design input.
 
 ## Completed features
 
@@ -16,10 +17,11 @@ Next: standard library design or further optimizer work.
   `Char` literals with escapes, operators, punctuation, newline tokens, line
   comments, spans, and lexical diagnostics (E0100–E0106).
 - Parser: functions with parameters and return types, `let`/`var` with
-  optional annotations, assignment, `return`, `if`/`else if`/`else`, `while`,
-  `for ... in` integer ranges, `break`, `continue`, calls, grouping, unary
-  and binary operators with precedence, newline handling, and brace-aware
-  error recovery (E0200–E0203).
+  optional annotations, assignment, field assignment (`c.x = v`), `return`,
+  `if`/`else if`/`else`, `while`, `for ... in` integer ranges, `break`,
+  `continue`, calls, struct declarations, struct literals, postfix field
+  access, grouping, unary and binary operators with precedence, newline
+  handling, and brace-aware error recovery (E0200–E0203).
 - Diagnostics: coded errors with file:line:column, source line, caret span,
   and `help:` lines; rendered by the CLI.
 - Static semantics (`kyro-semantics`): name resolution with block scoping and
@@ -38,6 +40,16 @@ Next: standard library design or further optimizer work.
   lowered through the IR to native code (inline `select`/`icmp` for `Int`
   builtins, LLVM intrinsics for `sqrt`/`floor`/`ceil`, a `strlen` runtime
   helper for `len`).
+- Structs (Milestone 7): `struct` declarations with base-type fields,
+  struct literals, field access (`p.x`), field assignment (`c.x = v`) on
+  `var` bindings, structs as parameters and struct-typed variables with
+  field-wise copy semantics. Checked statically by `kyro-semantics`
+  (E0210–E0215, E0001, E0403, E0404); the interpreter carries
+  `Value::Struct`; the IR flattens every struct to one slot per field
+  (`p.x`), struct parameters expand to per-field parameters, and struct
+  arguments expand field-wise at call sites, so the validator and the
+  LLVM backend work unchanged. Limitation: functions returning structs run
+  on the interpreter but are not supported by the IR/codegen path yet.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -85,20 +97,22 @@ Next: standard library design or further optimizer work.
 
 ## In-progress features
 
-None. Milestone 4 is closed.
+None. Milestone 7 is closed.
 
 ## Not implemented
 
 - Memory model enforcement, references, heap/arena allocation.
-- Structs, enums, pattern matching, arrays, tuples, slices, modules,
-  generics, traits, closures, methods, block comments.
+- Functions returning structs (interpreter-only today); nested struct
+  fields; struct methods.
+- Enums, pattern matching, arrays, tuples, slices, modules,
+  generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP.
 - Profiles (`debug`, `release`, `release-lto`, `size`, `pgo`).
 
 ## Test results
 
-`cargo test --workspace` — **188 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **203 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -106,10 +120,11 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 23 |
-| kyro-semantics | 46 |
-| kyro-interpreter | 41 |
-| kyro-ir (faithfulness + validator) | 30 |
-| kyro-codegen-llvm (native execution) | 7 |
+| kyro-semantics | 52 |
+| kyro-interpreter | 46 |
+| kyro-ir (faithfulness + validator) | 33 |
+| kyro-codegen-llvm (native execution) | 8 |
+| kyro-codegen-llvm (unit) | 5 |
 | kyro-cli (integration) | 18 |
 
 ## Performance measurements
@@ -169,8 +184,11 @@ checked semantics only where the codegen guards provide them.`
 
 ## Next tasks
 
-1. Grow the standard library beyond the first builtins (string helpers, more
+1. Decide the memory model (see `memory-model.md`) — it gates references,
+   heap types, and how structs beyond field-flattening (nesting, returning
+   them from functions) should be represented in the IR.
+2. Lift the struct-return limitation (multi-value returns or a struct
+   return convention in the IR/codegen).
+3. Grow the standard library beyond the first builtins (string helpers, more
    math, I/O beyond `print`); decide what deserves builtin status versus
    user-land code.
-2. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
-   IR-level passes of our own if profiling justifies them.

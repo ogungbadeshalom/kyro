@@ -7,7 +7,8 @@
 #![forbid(unsafe_code)]
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, Expr, FnDecl, Param, Program, Stmt, TypeExpr, UnaryOp,
+    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Param, Program, Stmt, StructDecl,
+    StructField, TypeExpr, UnaryOp,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_lexer::{Token, TokenKind};
@@ -158,6 +159,7 @@ impl<'a> Parser<'a> {
     fn program(&mut self) -> Program {
         let start = self.peek().span;
         let mut functions = Vec::new();
+        let mut structs = Vec::new();
         self.skip_newlines();
         while !self.at(TokenKind::Eof) {
             let before = self.pos;
@@ -167,8 +169,14 @@ impl<'a> Parser<'a> {
                 } else {
                     self.synchronize_top();
                 }
+            } else if self.at(TokenKind::Struct) {
+                if let Some(struct_decl) = self.struct_decl() {
+                    structs.push(struct_decl);
+                } else {
+                    self.synchronize_top();
+                }
             } else {
-                self.unexpected("`fn`");
+                self.unexpected("`fn` or `struct`");
                 self.synchronize_top();
             }
             if self.pos == before {
@@ -178,8 +186,49 @@ impl<'a> Parser<'a> {
         }
         Program {
             functions,
+            structs,
             span: start.merge(self.peek().span),
         }
+    }
+
+    fn struct_decl(&mut self) -> Option<StructDecl> {
+        let keyword = self.bump(); // `struct`
+        let name = self.expect(TokenKind::Ident, "a struct name")?;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+
+        let mut fields = Vec::new();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            let field_name = self.expect(TokenKind::Ident, "a field name")?;
+            self.expect(TokenKind::Colon, "`:`")?;
+            let field_type = self.expect(TokenKind::Ident, "a type name")?;
+            fields.push(StructField {
+                name: field_name.text,
+                name_span: field_name.span,
+                ty: TypeExpr {
+                    name: field_type.text,
+                    span: field_type.span,
+                },
+            });
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+            if self.pos == before {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, "`}`");
+        self.skip_newlines();
+        Some(StructDecl {
+            name: name.text,
+            name_span: name.span,
+            fields,
+            span: keyword.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span)),
+        })
     }
 
     fn fn_decl(&mut self) -> Option<FnDecl> {
@@ -298,6 +347,11 @@ impl<'a> Parser<'a> {
             TokenKind::Break => self.simple_stmt(|span| Stmt::Break { span }),
             TokenKind::Continue => self.simple_stmt(|span| Stmt::Continue { span }),
             TokenKind::Ident if self.peek_at(1) == TokenKind::Eq => self.assign_stmt(),
+            TokenKind::Ident
+                if self.peek_at(1) == TokenKind::Dot && self.peek_at(3) == TokenKind::Eq =>
+            {
+                self.field_assign_stmt()
+            }
             _ => self.expression().map(Stmt::Expr),
         };
 
@@ -362,6 +416,23 @@ impl<'a> Parser<'a> {
             value,
             span,
         })
+    }
+
+    fn field_assign_stmt(&mut self) -> Option<Stmt> {
+        let name = self.bump();
+        self.bump(); // `.`
+        let field = self.expect(TokenKind::Ident, "a field name")?;
+        self.expect(TokenKind::Eq, "`=`")?;
+        let value = self.expression()?;
+        let span = name.span.merge(value.span());
+        Some(Stmt::Expr(Expr::new(ExprKind::FieldAssign {
+            target_name: name.text,
+            target_name_span: name.span,
+            field: field.text,
+            field_span: field.span,
+            value,
+            span,
+        })))
     }
 
     fn return_stmt(&mut self) -> Option<Stmt> {
@@ -453,10 +524,10 @@ impl<'a> Parser<'a> {
     fn expression_or_dummy(&mut self) -> Expr {
         match self.expression() {
             Some(expr) => expr,
-            None => Expr::Bool {
+            None => Expr::new(ExprKind::Bool {
                 value: false,
                 span: self.peek().span,
-            },
+            }),
         }
     }
 
@@ -477,12 +548,12 @@ impl<'a> Parser<'a> {
                 None => return Some(lhs),
             };
             let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
+            lhs = Expr::new(ExprKind::Binary {
                 op,
                 lhs: Box::new(lhs),
                 rhs: Box::new(rhs),
                 span,
-            };
+            });
         }
         Some(lhs)
     }
@@ -496,11 +567,11 @@ impl<'a> Parser<'a> {
         let token = self.bump();
         let operand = self.unary()?;
         let span = token.span.merge(operand.span());
-        Some(Expr::Unary {
+        Some(Expr::new(ExprKind::Unary {
             op,
             operand: Box::new(operand),
             span,
-        })
+        }))
     }
 
     fn primary(&mut self) -> Option<Expr> {
@@ -509,45 +580,45 @@ impl<'a> Parser<'a> {
         match kind {
             TokenKind::Int => {
                 let token = self.bump();
-                Some(Expr::Int {
+                Some(Expr::new(ExprKind::Int {
                     value: token.text.parse().unwrap_or(0),
                     span: token.span,
-                })
+                }))
             }
             TokenKind::Float => {
                 let token = self.bump();
-                Some(Expr::Float {
+                Some(Expr::new(ExprKind::Float {
                     value: token.text.parse().unwrap_or(0.0),
                     span: token.span,
-                })
+                }))
             }
             TokenKind::Str => {
                 let token = self.bump();
-                Some(Expr::Str {
+                Some(Expr::new(ExprKind::Str {
                     value: token.text,
                     span: token.span,
-                })
+                }))
             }
             TokenKind::Char => {
                 let token = self.bump();
-                Some(Expr::Char {
+                Some(Expr::new(ExprKind::Char {
                     value: token.text.chars().next().unwrap_or('\0'),
                     span: token.span,
-                })
+                }))
             }
             TokenKind::True => {
                 let token = self.bump();
-                Some(Expr::Bool {
+                Some(Expr::new(ExprKind::Bool {
                     value: true,
                     span: token.span,
-                })
+                }))
             }
             TokenKind::False => {
                 let token = self.bump();
-                Some(Expr::Bool {
+                Some(Expr::new(ExprKind::Bool {
                     value: false,
                     span: token.span,
-                })
+                }))
             }
             TokenKind::Ident => self.ident_or_call(),
             TokenKind::LParen => {
@@ -557,10 +628,10 @@ impl<'a> Parser<'a> {
                 self.skip_newlines();
                 let close = self.expect(TokenKind::RParen, "`)`");
                 let span = open.span.merge(close.map(|t| t.span).unwrap_or(inner.span()));
-                Some(Expr::Group {
+                Some(Expr::new(ExprKind::Group {
                     inner: Box::new(inner),
                     span,
-                })
+                }))
             }
             _ => {
                 let message = format!("expected an expression, found {}", describe(self.peek()));
@@ -572,26 +643,79 @@ impl<'a> Parser<'a> {
 
     fn ident_or_call(&mut self) -> Option<Expr> {
         let name = self.bump();
-        if !self.at(TokenKind::LParen) {
-            return Some(Expr::Ident {
+
+        // Struct literal: `Name { field: expr, ... }` — an identifier followed
+        // by `{` and a field-name token (`Ident Colon`).
+        if self.at(TokenKind::LBrace) && self.peek_at(1) == TokenKind::Ident && self.peek_at(2) == TokenKind::Colon
+        {
+            return self.struct_literal_rest(name);
+        }
+
+        let mut expr = if !self.at(TokenKind::LParen) {
+            Expr::new(ExprKind::Ident {
                 name: name.text,
                 span: name.span,
+            })
+        } else {
+            self.bump(); // `(`
+            self.skip_newlines();
+            let mut args = Vec::new();
+            while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+                let before = self.pos;
+                match self.expression() {
+                    Some(arg) => args.push(arg),
+                    None => {
+                        if self.pos == before {
+                            self.bump();
+                        }
+                        break;
+                    }
+                }
+                self.skip_newlines();
+                if self.eat(TokenKind::Comma).is_some() {
+                    self.skip_newlines();
+                } else {
+                    break;
+                }
+            }
+            let close = self.expect(TokenKind::RParen, "`)`");
+            let span = name.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+            Expr::new(ExprKind::Call {
+                callee: name.text,
+                callee_span: name.span,
+                args,
+                span,
+            })
+        };
+
+        // Postfix field access: `p.x`, `p.x.y`, including on call results.
+        while self.at(TokenKind::Dot) {
+            self.bump(); // `.`
+            let field = self.expect(TokenKind::Ident, "a field name")?;
+            let span = expr.span().merge(field.span);
+            expr = Expr::new(ExprKind::Field {
+                target: Box::new(expr),
+                field: field.text,
+                field_span: field.span,
+                span,
             });
         }
 
-        self.bump(); // `(`
+        Some(expr)
+    }
+
+    fn struct_literal_rest(&mut self, name: Token) -> Option<Expr> {
+        self.bump(); // `{`
         self.skip_newlines();
-        let mut args = Vec::new();
-        while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+        let mut fields = Vec::new();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
             let before = self.pos;
+            let field = self.expect(TokenKind::Ident, "a field name")?;
+            self.expect(TokenKind::Colon, "`:`")?;
+            self.skip_newlines();
             match self.expression() {
-                Some(arg) => args.push(arg),
-                None => {
-                    if self.pos == before {
-                        self.bump();
-                    }
-                    break;
-                }
+                Some(value) => fields.push((field.text, field.span, value)),
+                None => break,
             }
             self.skip_newlines();
             if self.eat(TokenKind::Comma).is_some() {
@@ -599,15 +723,20 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             }
+            if self.pos == before {
+                self.bump();
+            }
         }
-        let close = self.expect(TokenKind::RParen, "`)`");
-        let span = name.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
-        Some(Expr::Call {
-            callee: name.text,
-            callee_span: name.span,
-            args,
+        let close = self.expect(TokenKind::RBrace, "`}`");
+        let span = name
+            .span
+            .merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+        Some(Expr::new(ExprKind::StructLiteral {
+            struct_name: name.text,
+            struct_span: name.span,
+            fields,
             span,
-        })
+        }))
     }
 }
 
@@ -686,10 +815,13 @@ mod tests {
         assert!(main.params.is_empty());
         assert!(main.return_type.is_none());
         match &main.body.statements[0] {
-            Stmt::Expr(Expr::Call { callee, args, .. }) => {
-                assert_eq!(callee, "print");
-                assert_eq!(args.len(), 1);
-            }
+            Stmt::Expr(expr) => match expr.kind.as_ref() {
+                ExprKind::Call { callee, args, .. } => {
+                    assert_eq!(callee, "print");
+                    assert_eq!(args.len(), 1);
+                }
+                other => panic!("unexpected expression: {other:?}"),
+            },
             other => panic!("unexpected statement: {other:?}"),
         }
     }
@@ -697,13 +829,16 @@ mod tests {
     #[test]
     fn multiplication_binds_tighter_than_addition() {
         let stmt = only_statement("fn f() { 1 + 2 * 3 }");
-        let Stmt::Expr(Expr::Binary { op, rhs, .. }) = &stmt else {
+        let Stmt::Expr(expr) = &stmt else {
             panic!("expected binary expression, got {stmt:?}");
+        };
+        let ExprKind::Binary { op, rhs, .. } = expr.kind.as_ref() else {
+            panic!("expected binary expression");
         };
         assert_eq!(*op, BinaryOp::Add);
         assert!(matches!(
-            **rhs,
-            Expr::Binary {
+            rhs.kind.as_ref(),
+            ExprKind::Binary {
                 op: BinaryOp::Mul,
                 ..
             }
@@ -713,12 +848,15 @@ mod tests {
     #[test]
     fn subtraction_is_left_associative() {
         let stmt = only_statement("fn f() { 1 - 2 - 3 }");
-        let Stmt::Expr(Expr::Binary { lhs, .. }) = &stmt else {
+        let Stmt::Expr(expr) = &stmt else {
+            panic!("expected binary expression");
+        };
+        let ExprKind::Binary { lhs, .. } = expr.kind.as_ref() else {
             panic!("expected binary expression");
         };
         assert!(matches!(
-            **lhs,
-            Expr::Binary {
+            lhs.kind.as_ref(),
+            ExprKind::Binary {
                 op: BinaryOp::Sub,
                 ..
             }
@@ -748,7 +886,10 @@ mod tests {
     #[test]
     fn parses_calls_with_several_arguments() {
         let stmt = only_statement("fn f() { add(1, 2 + 3) }");
-        let Stmt::Expr(Expr::Call { args, .. }) = &stmt else {
+        let Stmt::Expr(expr) = &stmt else {
+            panic!("expected call");
+        };
+        let ExprKind::Call { args, .. } = expr.kind.as_ref() else {
             panic!("expected call");
         };
         assert_eq!(args.len(), 2);
@@ -888,8 +1029,8 @@ mod tests {
             panic!("expected for");
         };
         assert_eq!(name, "i");
-        assert!(matches!(start, Expr::Int { value: 0, .. }));
-        assert!(matches!(end, Expr::Int { value: 3, .. }));
+        assert!(matches!(start.kind.as_ref(), ExprKind::Int { value: 0, .. }));
+        assert!(matches!(end.kind.as_ref(), ExprKind::Int { value: 3, .. }));
         assert_eq!(loop_body.statements.len(), 1);
     }
 

@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use kyro_ast::{BinaryOp, Block, ElseBranch, Expr, FnDecl, Program, Stmt, TypeExpr, UnaryOp};
+use kyro_ast::{
+    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Program, Stmt, TypeExpr, UnaryOp,
+};
 use kyro_diagnostics::{Diagnostic, Span};
 
 /// Guard against runaway recursion: the interpreter uses the host stack.
@@ -53,6 +55,8 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Char(char),
+    /// A struct value: field name -> value, in declaration order.
+    Struct(Vec<(String, Value)>),
 }
 
 impl Value {
@@ -64,6 +68,7 @@ impl Value {
             Value::Bool(_) => "Bool",
             Value::Str(_) => "String",
             Value::Char(_) => "Char",
+            Value::Struct(_) => "struct",
         }
     }
 
@@ -75,6 +80,7 @@ impl Value {
             Value::Bool(v) => v.to_string(),
             Value::Str(v) => v.clone(),
             Value::Char(v) => v.to_string(),
+            Value::Struct(_) => "()".to_string(),
         }
     }
 }
@@ -104,6 +110,7 @@ impl ValueType {
             Value::Bool(_) => ValueType::Bool,
             Value::Str(_) => ValueType::Str,
             Value::Char(_) => ValueType::Char,
+            Value::Struct(_) => ValueType::Unit, // structs are flattened in IR
         }
     }
 
@@ -160,6 +167,7 @@ fn run_on_current_thread(program: &Program) -> RunOutput {
     let mut interpreter = Interpreter {
         functions: HashMap::new(),
         scopes: Vec::new(),
+        struct_names: std::collections::HashSet::new(),
         output: String::new(),
         depth: 0,
     };
@@ -190,12 +198,17 @@ enum Flow {
 struct Interpreter<'a> {
     functions: HashMap<&'a str, &'a FnDecl>,
     scopes: Vec<HashMap<String, Binding>>,
+    /// Declared struct names; annotations may reference them.
+    struct_names: std::collections::HashSet<String>,
     output: String,
     depth: usize,
 }
 
 impl<'a> Interpreter<'a> {
     fn execute(&mut self, program: &'a Program) -> Result<(), Diagnostic> {
+        for struct_decl in &program.structs {
+            self.struct_names.insert(struct_decl.name.clone());
+        }
         for function in &program.functions {
             if self.functions.insert(&function.name, function).is_some() {
                 return Err(Diagnostic::error(
@@ -347,6 +360,18 @@ impl<'a> Interpreter<'a> {
 
     fn statement(&mut self, statement: &Stmt) -> Result<Flow, Diagnostic> {
         match statement {
+            Stmt::StructLiteral {
+                struct_name: _,
+                struct_span: _,
+                fields,
+                span: _,
+            } => {
+                // A bare struct literal as a statement: evaluate for effects.
+                for (_, _, value) in fields {
+                    self.expression(value)?;
+                }
+                Ok(Flow::Normal)
+            }
             Stmt::Let {
                 mutable,
                 name,
@@ -510,33 +535,128 @@ impl<'a> Interpreter<'a> {
     }
 
     fn expression(&mut self, expr: &Expr) -> Result<Value, Diagnostic> {
-        match expr {
-            Expr::Int { value, .. } => Ok(Value::Int(*value)),
-            Expr::Float { value, .. } => Ok(Value::Float(*value)),
-            Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
-            Expr::Str { value, .. } => Ok(Value::Str(value.clone())),
-            Expr::Char { value, .. } => Ok(Value::Char(*value)),
-            Expr::Ident { name, span } => self
+        match expr.kind.as_ref() {
+            ExprKind::Int { value, .. } => Ok(Value::Int(*value)),
+            ExprKind::Float { value, .. } => Ok(Value::Float(*value)),
+            ExprKind::Bool { value, .. } => Ok(Value::Bool(*value)),
+            ExprKind::Str { value, .. } => Ok(Value::Str(value.clone())),
+            ExprKind::Char { value, .. } => Ok(Value::Char(*value)),
+            ExprKind::Ident { name, span } => self
                 .lookup(name)
                 .map(|binding| binding.value.clone())
                 .ok_or_else(|| {
                     Diagnostic::error("E0001", format!("undefined variable `{name}`"), *span)
                         .with_help(format!("declare `{name}` with `let` before using it"))
                 }),
-            Expr::Unary { op, operand, span } => {
+            ExprKind::Unary { op, operand, span } => {
                 let value = self.expression(operand)?;
                 self.unary(*op, value, *span)
             }
-            Expr::Binary {
+            ExprKind::Binary {
                 op, lhs, rhs, span, ..
             } => self.binary(*op, lhs, rhs, *span),
-            Expr::Call {
+            ExprKind::Call {
                 callee,
                 callee_span,
                 args,
                 ..
             } => self.call_expr(callee, *callee_span, args),
-            Expr::Group { inner, .. } => self.expression(inner),
+            ExprKind::Field {
+                target,
+                field,
+                field_span,
+                ..
+            } => {
+                let value = self.expression(target)?;
+                match value {
+                    Value::Struct(fields) => fields
+                        .iter()
+                        .find(|(name, _)| name == field)
+                        .map(|(_, v)| v.clone())
+                        .ok_or_else(|| {
+                            Diagnostic::error(
+                                "E0213",
+                                format!("no field `{field}` on this struct"),
+                                *field_span,
+                            )
+                        }),
+                    other => Err(Diagnostic::error(
+                        "E0214",
+                        format!(
+                            "`{}` has no fields; only struct values do",
+                            other.type_name()
+                        ),
+                        *field_span,
+                    )),
+                }
+            }
+            ExprKind::StructLiteral {
+                struct_name,
+                struct_span,
+                fields,
+                ..
+            } => {
+                // The checker validated names and types; evaluate in order.
+                let mut values = Vec::new();
+                for (field, field_span, value) in fields {
+                    let value = self.expression(value).map_err(|_| {
+                        Diagnostic::error(
+                            "E0213",
+                            format!("cannot evaluate field `{field}`"),
+                            *field_span,
+                        )
+                    })?;
+                    values.push((field.clone(), value));
+                }
+                let _ = struct_name;
+                let _ = struct_span;
+                Ok(Value::Struct(values))
+            }
+            ExprKind::FieldAssign {
+                target_name,
+                target_name_span,
+                field,
+                field_span,
+                value,
+                ..
+            } => {
+                let value = self.expression(value)?;
+                let binding = self.lookup_mut(target_name).ok_or_else(|| {
+                    Diagnostic::error(
+                        "E0001",
+                        format!("undefined variable `{target_name}`"),
+                        *target_name_span,
+                    )
+                })?;
+                if !binding.mutable {
+                    return Err(Diagnostic::error(
+                        "E0403",
+                        format!("cannot assign to field of immutable variable `{target_name}`"),
+                        *target_name_span,
+                    ));
+                }
+                match &mut binding.value {
+                    Value::Struct(fields) => {
+                        match fields.iter_mut().find(|(name, _)| name == field) {
+                            Some(slot) => {
+                                slot.1 = value;
+                                Ok(Value::Unit)
+                            }
+                            None => Err(Diagnostic::error(
+                                "E0213",
+                                format!("no field `{field}` on this struct"),
+                                *field_span,
+                            )),
+                        }
+                    }
+                    _ => Err(Diagnostic::error(
+                        "E0214",
+                        format!("`{target_name}` has no fields; only struct values do"),
+                        *field_span,
+                    )),
+                }
+            }
+            ExprKind::Group { inner, .. } => self.expression(inner),
         }
     }
 
@@ -628,22 +748,21 @@ impl<'a> Interpreter<'a> {
         ty: &TypeExpr,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        if !is_known_type(&ty.name) {
+        if !is_known_type(&ty.name) && !self.struct_names.contains(&ty.name) {
             return Err(Diagnostic::error(
                 "E0406",
                 format!("unknown type `{}`", ty.name),
                 ty.span,
             )
-            .with_help("Kyro types are `Int`, `Float`, `Bool`, `String`, `Char` and `Unit`"));
+            .with_help("Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, or a declared struct name"));
         }
-        if value.type_name() != ty.name {
+        if value.type_name() != ty.name && !(self.struct_names.contains(&ty.name) && matches!(value, Value::Struct(_))) {
             return Err(Diagnostic::error(
                 "E0404",
                 format!("expected `{}`, found `{}`", ty.name, value.type_name()),
                 span,
             ));
-        }
-        Ok(())
+        }        Ok(())
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
@@ -835,6 +954,46 @@ mod tests {
         assert_eq!(
             output("fn main() {\nprint(\"Hello from Kyro!\")\n}"),
             "Hello from Kyro!\n"
+        );
+    }
+
+    #[test]
+    fn structs_store_and_read_fields() {
+        assert_eq!(
+            output("struct Point { x: Int, y: Int }\n\nfn main() {\n    let p = Point { x: 3, y: 4 }\n    print(p.x + p.y)\n}"),
+            "7\n"
+        );
+    }
+
+    #[test]
+    fn struct_field_assignment_mutates() {
+        assert_eq!(
+            output("struct Point { x: Int, y: Int }\n\nfn main() {\n    var p = Point { x: 1, y: 2 }\n    p.x = 10\n    print(p.x + p.y)\n}"),
+            "12\n"
+        );
+    }
+
+    #[test]
+    fn structs_pass_to_functions() {
+        assert_eq!(
+            output("struct Point { x: Int, y: Int }\n\nfn sum(p: Point) -> Int {\n    return p.x + p.y\n}\n\nfn main() {\n    let p = Point { x: 20, y: 22 }\n    print(sum(p))\n}"),
+            "42\n"
+        );
+    }
+
+    #[test]
+    fn immutable_field_assignment_is_rejected() {
+        assert_eq!(
+            error_code("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1 }\n    p.x = 2\n}"),
+            "E0403"
+        );
+    }
+
+    #[test]
+    fn unknown_field_read_is_rejected() {
+        assert_eq!(
+            error_code("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1 }\n    print(p.z)\n}"),
+            "E0213"
         );
     }
 

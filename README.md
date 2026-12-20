@@ -3,14 +3,16 @@
 Kyro is a performance-first, statically typed programming language compiled
 ahead of time to native machine code through LLVM.
 
-**Status: native compiler (milestone 6).** The front end — lexer, parser,
-static type checker — works, programs run on a tree-walking interpreter,
-every program lowers to a validated typed IR that is proven to execute
-identically, and `kyro build` compiles programs to native executables
-through LLVM (textual IR + the `clang` driver, LLVM 17.0.6; `--release`
-maps to `-O2`). The language has `while`, `for ... in` ranges, and `loop`
-with `break`/`continue`, plus built-in functions (`abs`, `min`, `max`,
-`sqrt`, `floor`, `ceil`, `len`). There is no memory-safety guarantee yet.
+**Status: native compiler with structs (milestone 7).** The front end —
+lexer, parser, static type checker — works, programs run on a tree-walking
+interpreter, every program lowers to a validated typed IR that is proven to
+execute identically, and `kyro build` compiles programs to native
+executables through LLVM (textual IR + the `clang` driver, LLVM 17.0.6;
+`--release` maps to `-O2`). The language has `while`, `for ... in` ranges,
+and `loop` with `break`/`continue`, built-in functions (`abs`, `min`, `max`,
+`sqrt`, `floor`, `ceil`, `len`), and structs (declarations, literals, field
+access and assignment, struct parameters with copy semantics). There is no
+memory-safety guarantee yet.
 See [PROJECT_STATUS.md](PROJECT_STATUS.md) for exactly what works.
 
 ## Quick start
@@ -26,12 +28,18 @@ cargo run -p kyro-cli -- version
 ```
 
 ```kyro
+struct Point {
+    x: Int,
+    y: Int
+}
+
 fn add(a: Int, b: Int) -> Int {
     return a + b
 }
 
 fn main() {
-    let result = add(10, 20)
+    let p = Point { x: 10, y: 20 }
+    let result = add(p.x, p.y)
     print(result)
 }
 ```

@@ -332,6 +332,54 @@ fn lowers_and_matches_unary_operators() {
 }
 
 #[test]
+fn lowers_and_matches_structs() {
+    assert_same_output("\
+struct Point { x: Int, y: Int }
+
+fn sum(p: Point) -> Int {
+    return p.x + p.y
+}
+
+fn main() {
+    let p = Point { x: 3, y: 4 }
+    print(p.x + p.y)
+    print(sum(p))
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_struct_field_assignment() {
+    assert_same_output("\
+struct Counter { n: Int }
+
+fn main() {
+    var c = Counter { n: 1 }
+    c.n = c.n + 9
+    print(c.n)
+}
+");
+}
+
+#[test]
+fn lowers_and_matches_struct_copy_and_reassign() {
+    assert_same_output("\
+struct Pair { a: Int, b: Int }
+
+fn main() {
+    let p = Pair { a: 1, b: 2 }
+    let q = p
+    print(q.a + q.b)
+    var r = p
+    r = Pair { a: 10, b: 20 }
+    print(r.a + r.b)
+    r = q
+    print(r.a + r.b)
+}
+");
+}
+
+#[test]
 fn matches_integer_overflow_error() {
     let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
     assert_eq!(ast_code, "E0402");

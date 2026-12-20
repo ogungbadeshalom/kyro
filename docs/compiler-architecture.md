@@ -47,6 +47,11 @@ Planned crates (not created until they have a defined responsibility):
 - **Semantics do not depend on LLVM.** The AST, semantics, and Kyro IR must be
   expressible without naming LLVM concepts. The backend is one consumer of
   Kyro IR behind a trait boundary.
+- **Structs are a lowering concern, not an IR concept.** The IR has no struct
+  type: `kyro-ir` flattens every struct value into one typed slot per field
+  (`p.x`), expands struct parameters to per-field parameters, and expands
+  struct arguments field-wise at call sites. The validator and the LLVM
+  backend need no struct awareness.
 - **No invalid program reaches a later stage.** Each stage returns
   diagnostics; the driver stops at the first stage that reports errors.
 - **Diagnostics are data, not printing.** Crates return `Diagnostic` values;

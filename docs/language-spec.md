@@ -32,9 +32,9 @@ fn main() {
 - **Comments**: `//` to end of line. Block comments are not implemented.
 - **Identifiers**: ASCII letter or `_`, followed by ASCII letters, digits, or
   `_`.
-- **Keywords (implemented)**: `fn let var return if else while for in break
-  continue loop true false`.
-- **Keywords (reserved, rejected with `E0202`)**: `struct enum match import
+- **Keywords (implemented)**: `fn struct let var return if else while for in
+  break continue loop true false`.
+- **Keywords (reserved, rejected with `E0202`)**: `enum match import
   pub const`.
 - **Integer literals**: decimal digits with optional `_` separators, must fit
   in `Int` (signed 64-bit).
@@ -47,8 +47,8 @@ fn main() {
 ## 3. Types and values
 
 See [type-system.md](type-system.md). The six built-in types are `Int`,
-`Float`, `Bool`, `String`, `Char`, `Unit`. There are no user-defined types in
-this milestone.
+`Float`, `Bool`, `String`, `Char`, `Unit`, plus user-defined `struct` types
+(Milestone 7).
 
 ## 4. Statements
 
@@ -168,7 +168,48 @@ including inside an `if` that is itself not in a loop.
 A call such as `print(x)` is an expression statement. Any other expression is
 evaluated and discarded.
 
-## 5. Expressions
+## 5. Structs (Milestone 7)
+
+```kyro
+struct Point {
+    x: Int,
+    y: Int
+}
+
+fn sum(p: Point) -> Int {
+    return p.x + p.y
+}
+
+fn main() {
+    let p = Point { x: 3, y: 4 }
+    print(sum(p))
+    var c = Point { x: 1, y: 1 }
+    c.x = c.x + 41
+    print(c.x)
+}
+```
+
+- **Declaration**: `struct Name { field: Type, ... }` at top level. Field
+  types must be the built-in types — nested struct fields are not supported
+  yet (`E0210` for an unknown field type name).
+- **Literals**: `Name { field: expr, ... }`. Every declared field must appear
+  exactly once (`E0212` missing, `E0211` duplicated); unknown fields are
+  `E0213`; field value types must match the declaration (`E0404`); an
+  unknown struct name is `E0210`.
+- **Field access**: `p.x` reads a field. A field that does not exist is
+  `E0213`; accessing a field on a non-struct value is `E0214`.
+- **Field assignment**: `c.x = expr` on a `var` struct binding; assigning to
+  a field of a `let` binding is `E0403`, a wrong value type is `E0404`.
+- **Structs as values**: assigning a struct to a variable copies all fields
+  (`let q = p`), and a whole struct can be reassigned (`r = Point { ... }`
+  or `r = q` on a `var`).
+- **Structs as parameters**: structs pass by field-wise copy, like the rest
+  of the language (everything is copied by value).
+- **Not supported yet**: functions returning structs (the interpreter accepts
+  them, but lowering/`kyro build` does not — a future milestone), nested
+  struct fields, methods.
+
+## 6. Expressions
 
 Precedence from lowest to highest:
 
@@ -181,7 +222,7 @@ Precedence from lowest to highest:
 | 5 | `+` `-` | left |
 | 6 | `*` `/` `%` | left |
 | 7 | unary `-` `!` | prefix |
-| 8 | call `f(...)`, grouping `( ... )` | — |
+| 8 | call `f(...)`, struct literal `Name { ... }`, field access `p.x`, grouping `( ... )` | — |
 
 - `&&` and `||` short-circuit and require `Bool` operands.
 - An expression may continue on the next line after a binary operator, and
@@ -189,7 +230,7 @@ Precedence from lowest to highest:
 - Calls take a function name, not an arbitrary expression. Functions are not
   first-class values yet.
 
-## 6. Built-in functions
+## 7. Built-in functions
 
 | Function | Semantics |
 |----------|-----------|
@@ -210,7 +251,7 @@ Values print as: `Int` in decimal; `Float` in shortest round-trip form without
 a forced `.0` (`1.0` prints as `1`); `Bool` as `true`/`false`; `String`
 verbatim; `Char` as itself; `Unit` as `()`.
 
-## 7. Execution model (current)
+## 8. Execution model (current)
 
 `kyro run` runs the program through the full front end, then interprets it:
 
@@ -256,14 +297,17 @@ Notes:
 - A function call's result may be discarded; `Unit` results cannot be used as
   operands (`E0400`).
 
-## 8. Not implemented (planned)
+## 9. Not implemented (planned)
 
-structs, enums, pattern matching,
+enums, pattern matching,
 arrays, slices, tuples, modules/imports, generics, traits, closures,
 methods, first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
 FFI. (Static type checking is implemented as of Milestone 2; `break`/
 `continue` as of Milestone 3.5; `for ... in` integer ranges as of Milestone
-3.6; `loop` as of Milestone 5.5; native code generation as of Milestone 4.)
+3.6; `loop` as of Milestone 5.5; native code generation as of Milestone 4;
+structs — declaration, literals, field access, field assignment, struct
+parameters and copies — as of Milestone 7. Functions returning structs are
+parsed and checked but not yet supported by the IR/codegen path.)
 
 See [roadmap.md](roadmap.md).

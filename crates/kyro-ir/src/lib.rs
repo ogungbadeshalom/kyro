@@ -13,7 +13,10 @@
 
 use std::collections::HashMap;
 
-use kyro_ast::{BinaryOp, Block as AstBlock, ElseBranch, Expr, FnDecl, Program, Stmt, UnaryOp};
+use kyro_ast::{
+    BinaryOp, Block as AstBlock, ElseBranch, Expr, ExprKind, FnDecl, Program, Stmt, TypeExpr,
+    UnaryOp,
+};
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_interpreter::Value;
 
@@ -44,6 +47,19 @@ pub enum Constant {
 }
 
 impl Constant {
+    /// The zero value of a type, used when a struct literal omits a field
+    /// (the checker already rejects this; this keeps lowering total).
+    pub fn zero(ty: ValueType) -> Constant {
+        match ty {
+            ValueType::Int => Constant::Int(0),
+            ValueType::Float => Constant::Float(0.0),
+            ValueType::Bool => Constant::Bool(false),
+            ValueType::Str => Constant::Str(String::new()),
+            ValueType::Char => Constant::Char('\0'),
+            ValueType::Unit => Constant::Unit,
+        }
+    }
+
     pub fn value_type(&self) -> ValueType {
         match self {
             Constant::Unit => ValueType::Unit,
@@ -352,13 +368,67 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     }
 
     let mut module = Module::default();
+    // Struct field tables drive the flattened lowering: a struct value lives
+    // as one slot per field (`p.x`, `p.y`, ...), so calls and copies must
+    // expand per field.
+    let mut structs: HashMap<String, Vec<(String, ValueType)>> = HashMap::new();
+    for decl in &program.structs {
+        let fields = decl
+            .fields
+            .iter()
+            .map(|f| {
+                (
+                    f.name.clone(),
+                    ValueType::from_name(&f.ty.name).unwrap_or(ValueType::Unit),
+                )
+            })
+            .collect();
+        structs.insert(decl.name.clone(), fields);
+    }
+    let mut fn_params: HashMap<String, Vec<ParamKind>> = HashMap::new();
     for function in &program.functions {
-        module.functions.push(lower_function(function, &signatures));
+        let kinds = function
+            .params
+            .iter()
+            .map(|p| {
+                if structs.contains_key(&p.ty.name) {
+                    ParamKind::Struct
+                } else {
+                    ParamKind::Base
+                }
+            })
+            .collect();
+        fn_params.insert(function.name.clone(), kinds);
+    }
+    for function in &program.functions {
+        module.functions.push(lower_function(function, &signatures, &structs, &fn_params));
     }
     Ok(module)
 }
 
-fn lower_function(function: &FnDecl, signatures: &HashMap<String, ValueType>) -> Function {
+/// How a callee expects one parameter: a base value, or a struct that the
+/// call site must expand into one argument per field.
+#[derive(Clone, Copy)]
+enum ParamKind {
+    Base,
+    Struct,
+}
+
+/// If the expression is a struct literal, return its (field, span, value)
+/// triples; otherwise `None`.
+fn struct_literal_fields(expr: &Expr) -> Option<&[(String, Span, Expr)]> {
+    match expr.kind.as_ref() {
+        ExprKind::StructLiteral { fields, .. } => Some(fields),
+        _ => None,
+    }
+}
+
+fn lower_function(
+    function: &FnDecl,
+    signatures: &HashMap<String, ValueType>,
+    structs: &HashMap<String, Vec<(String, ValueType)>>,
+    fn_params: &HashMap<String, Vec<ParamKind>>,
+) -> Function {
     let ret = signatures
         .get(&function.name)
         .copied()
@@ -366,6 +436,9 @@ fn lower_function(function: &FnDecl, signatures: &HashMap<String, ValueType>) ->
     let mut lowerer = Lowerer {
         builder: FunctionBuilder::new(&function.name, function.name_span, ret),
         signatures,
+        structs,
+        fn_params,
+        struct_scopes: vec![HashMap::new()],
         scopes: vec![HashMap::new()],
         diagnostics: Vec::new(),
         unreachable_tail: false,
@@ -373,12 +446,32 @@ fn lower_function(function: &FnDecl, signatures: &HashMap<String, ValueType>) ->
     };
 
     for param in &function.params {
-        let ty = ValueType::from_name(&param.ty.name).unwrap_or(ValueType::Unit);
-        let slot = lowerer
-            .builder
-            .add_slot(&param.name, ty, false, param.name_span);
-        lowerer.builder.add_param(&param.name, ty, slot, param.span);
-        lowerer.declare(&param.name, slot);
+        if let Some(fields) = structs.get(&param.ty.name) {
+            // Flattened struct param: one slot per field (`p.x`, `p.y`),
+            // each an incoming argument in field order.
+            for (field, field_ty) in fields {
+                let qualified = format!("{}.{}", param.name, field);
+                let slot = lowerer
+                    .builder
+                    .add_slot(&qualified, *field_ty, false, param.name_span);
+                lowerer
+                    .builder
+                    .add_param(&qualified, *field_ty, slot, param.name_span);
+                lowerer.declare(&qualified, slot);
+            }
+            lowerer
+                .struct_scopes
+                .last_mut()
+                .unwrap()
+                .insert(param.name.clone(), param.ty.name.clone());
+        } else {
+            let ty = ValueType::from_name(&param.ty.name).unwrap_or(ValueType::Unit);
+            let slot = lowerer
+                .builder
+                .add_slot(&param.name, ty, false, param.name_span);
+            lowerer.builder.add_param(&param.name, ty, slot, param.span);
+            lowerer.declare(&param.name, slot);
+        }
     }
 
     lowerer.lower_block(&function.body);
@@ -396,6 +489,10 @@ fn lower_function(function: &FnDecl, signatures: &HashMap<String, ValueType>) ->
 struct Lowerer<'a> {
     builder: FunctionBuilder,
     signatures: &'a HashMap<String, ValueType>,
+    structs: &'a HashMap<String, Vec<(String, ValueType)>>,
+    fn_params: &'a HashMap<String, Vec<ParamKind>>,
+    /// Bindings that hold flattened structs, per scope: name -> struct name.
+    struct_scopes: Vec<HashMap<String, String>>,
     scopes: Vec<HashMap<String, SlotId>>,
     diagnostics: Vec<Diagnostic>,
     /// Set when control flow made everything after this point unreachable
@@ -411,6 +508,7 @@ struct Lowerer<'a> {
 impl<'a> Lowerer<'a> {
     fn lower_block(&mut self, block: &AstBlock) {
         self.scopes.push(HashMap::new());
+        self.struct_scopes.push(HashMap::new());
         for statement in &block.statements {
             if self.builder.is_terminated() || self.unreachable_tail {
                 // Dead code after a terminator is dropped.
@@ -418,6 +516,7 @@ impl<'a> Lowerer<'a> {
             }
             self.lower_statement(statement);
         }
+        self.struct_scopes.pop();
         self.scopes.pop();
     }
 
@@ -431,6 +530,60 @@ impl<'a> Lowerer<'a> {
                 name_span,
                 ..
             } => {
+                // Flattened structs: `let p = Point { x: 1, y: 2 }` becomes
+                // one slot per field, named `p.x`, `p.y`, ... Struct copies
+                // (`let q = p`) expand the same way.
+                if let Some(struct_name) = self.struct_type_of_let(ty, value) {
+                    let fields = self.structs.get(&struct_name).cloned().unwrap_or_default();
+                    let mut values: Vec<(String, ValueType, ValueId)> = Vec::new();
+                    for (field, field_ty) in &fields {
+                        let value_id = match value.kind.as_ref() {
+                            ExprKind::StructLiteral { fields: literal, .. } => {
+                                match literal.iter().find(|(f, _, _)| f == field) {
+                                    Some((_, _, v)) => self.lower_expr(v),
+                                    None => {
+                                        self.error(
+                                            "E0704",
+                                            format!(
+                                                "lowering assumption violated: struct literal for \
+                                                 `{name}` is missing field `{field}`"
+                                            ),
+                                            *name_span,
+                                        );
+                                        self.builder.constant(Constant::zero(*field_ty), *name_span)
+                                    }
+                                }
+                            }
+                            ExprKind::Ident { name: src, span: src_span } => {
+                                match self.lookup(&format!("{src}.{field}")) {
+                                    Some(slot) => self.builder.load(slot, *src_span),
+                                    None => {
+                                        self.error(
+                                            "E0704",
+                                            format!("read of unknown slot `{src}.{field}`"),
+                                            *src_span,
+                                        );
+                                        self.builder.constant(Constant::Unit, *name_span)
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.error(
+                                    "E0704",
+                                    "lowering assumption violated: struct values come from \
+                                     literals or other structs"
+                                        .to_string(),
+                                    *name_span,
+                                );
+                                self.builder.constant(Constant::Unit, *name_span)
+                            }
+                        };
+                        values.push((field.clone(), *field_ty, value_id));
+                    }
+                    self.declare_struct_binding(name, &struct_name, values, *mutable, *name_span);
+                    return;
+                }
+
                 let value_id = self.lower_expr(value);
                 let slot_ty = match ty {
                     Some(annotated) => {
@@ -448,6 +601,64 @@ impl<'a> Lowerer<'a> {
                 value,
                 ..
             } => {
+                // Whole-struct reassignment: store into each flattened
+                // field slot.
+                if let Some(fields) = self.struct_fields_of(name) {
+                    let fields = fields.to_vec();
+                    for (field, field_ty) in &fields {
+                        let value_id = match value.kind.as_ref() {
+                            ExprKind::StructLiteral { fields: literal, .. } => {
+                                match literal.iter().find(|(f, _, _)| f == field) {
+                                    Some((_, _, v)) => self.lower_expr(v),
+                                    None => {
+                                        self.error(
+                                            "E0704",
+                                            format!(
+                                                "lowering assumption violated: struct literal for \
+                                                 `{name}` is missing field `{field}`"
+                                            ),
+                                            *name_span,
+                                        );
+                                        self.builder.constant(Constant::zero(*field_ty), *name_span)
+                                    }
+                                }
+                            }
+                            ExprKind::Ident { name: src, span: src_span } => {
+                                match self.lookup(&format!("{src}.{field}")) {
+                                    Some(slot) => self.builder.load(slot, *src_span),
+                                    None => {
+                                        self.error(
+                                            "E0704",
+                                            format!("read of unknown slot `{src}.{field}`"),
+                                            *src_span,
+                                        );
+                                        self.builder.constant(Constant::Unit, *name_span)
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.error(
+                                    "E0704",
+                                    "lowering assumption violated: struct values come from \
+                                     literals or other structs"
+                                        .to_string(),
+                                    *name_span,
+                                );
+                                self.builder.constant(Constant::Unit, *name_span)
+                            }
+                        };
+                        match self.lookup(&format!("{name}.{field}")) {
+                            Some(slot) => self.builder.store(slot, value_id, *name_span),
+                            None => self.error(
+                                "E0704",
+                                format!("assignment to unknown slot `{name}.{field}`"),
+                                *name_span,
+                            ),
+                        }
+                    }
+                    return;
+                }
+
                 let value_id = self.lower_expr(value);
                 match self.lookup(name) {
                     Some(slot) => self.builder.store(slot, value_id, *name_span),
@@ -460,6 +671,12 @@ impl<'a> Lowerer<'a> {
             }
             Stmt::Expr(expr) => {
                 self.lower_expr(expr);
+            }
+            Stmt::StructLiteral { fields, .. } => {
+                // A bare struct literal as a statement: evaluate for effects.
+                for (_, _, value) in fields {
+                    self.lower_expr(value);
+                }
             }
             Stmt::Return { value, span } => {
                 let value_id = match value {
@@ -672,13 +889,15 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_expr(&mut self, expr: &Expr) -> ValueId {
-        match expr {
-            Expr::Int { value, span } => self.builder.constant(Constant::Int(*value), *span),
-            Expr::Float { value, span } => self.builder.constant(Constant::Float(*value), *span),
-            Expr::Bool { value, span } => self.builder.constant(Constant::Bool(*value), *span),
-            Expr::Str { value, span } => self.builder.constant(Constant::Str(value.clone()), *span),
-            Expr::Char { value, span } => self.builder.constant(Constant::Char(*value), *span),
-            Expr::Ident { name, span } => match self.lookup(name) {
+        match expr.kind.as_ref() {
+            ExprKind::Int { value, span } => self.builder.constant(Constant::Int(*value), *span),
+            ExprKind::Float { value, span } => self.builder.constant(Constant::Float(*value), *span),
+            ExprKind::Bool { value, span } => self.builder.constant(Constant::Bool(*value), *span),
+            ExprKind::Str { value, span } => {
+                self.builder.constant(Constant::Str(value.clone()), *span)
+            }
+            ExprKind::Char { value, span } => self.builder.constant(Constant::Char(*value), *span),
+            ExprKind::Ident { name, span } => match self.lookup(name) {
                 Some(slot) => self.builder.load(slot, *span),
                 None => {
                     self.error(
@@ -689,20 +908,33 @@ impl<'a> Lowerer<'a> {
                     self.builder.constant(Constant::Unit, *span)
                 }
             },
-            Expr::Unary { op, operand, span } => {
+            ExprKind::Unary { op, operand, span } => {
                 let operand_id = self.lower_expr(operand);
                 self.builder.unary(*op, operand_id, *span)
             }
-            Expr::Binary {
+            ExprKind::Binary {
                 op, lhs, rhs, span, ..
             } => self.lower_binary(*op, lhs, rhs, *span),
-            Expr::Call {
+            ExprKind::Call {
                 callee,
                 callee_span,
                 args,
                 ..
             } => {
-                let arg_ids: Vec<ValueId> = args.iter().map(|arg| self.lower_expr(arg)).collect();
+                // Expand struct arguments: a struct-typed parameter expects
+                // one argument per field, in field order.
+                let mut arg_ids: Vec<ValueId> = Vec::new();
+                let expected = self.fn_params.get(callee);
+                for (arg, kind) in args.iter().zip(expected.unwrap_or(&Vec::new())) {
+                    match kind {
+                        ParamKind::Struct => self.expand_struct_arg(arg, &mut arg_ids),
+                        ParamKind::Base => arg_ids.push(self.lower_expr(arg)),
+                    }
+                }
+                // Callee not in `fn_params` (a builtin): lower normally.
+                for arg in args.iter().skip(expected.map_or(0, Vec::len)) {
+                    arg_ids.push(self.lower_expr(arg));
+                }
                 let ret = self
                     .signatures
                     .get(callee)
@@ -719,12 +951,191 @@ impl<'a> Lowerer<'a> {
                     self.builder.constant(Constant::Unit, *callee_span)
                 }
             }
-            Expr::Group { inner, .. } => self.lower_expr(inner),
+            ExprKind::Field {
+                target,
+                field,
+                field_span,
+                ..
+            } => {
+                // Flattened structs: `p.x` reads the slot named `p.x`.
+                let slot = self.lower_field_slot(target, field, *field_span);
+                match slot {
+                    Some(slot) => self.builder.load(slot, *field_span),
+                    None => self.builder.constant(Constant::Unit, *field_span),
+                }
+            }
+            ExprKind::StructLiteral { fields, .. } => {
+                // Each field expression is lowered for its effects; the value
+                // itself is dropped (struct values live only in slots).
+                let mut last = self.builder.constant(Constant::Unit, expr.span());
+                for (_, _, value) in fields {
+                    last = self.lower_expr(value);
+                }
+                last
+            }
+            ExprKind::FieldAssign {
+                target_name,
+                target_name_span,
+                field,
+                field_span,
+                value,
+                ..
+            } => {
+                let value_id = self.lower_expr(value);
+                let qualified = format!("{target_name}.{field}");
+                match self.lookup(&qualified) {
+                    Some(slot) => {
+                        self.builder.store(slot, value_id, *field_span);
+                    }
+                    None => self.error(
+                        "E0704",
+                        format!("assignment to unknown slot `{qualified}`"),
+                        *target_name_span,
+                    ),
+                }
+                value_id
+            }
+            ExprKind::Group { inner, .. } => self.lower_expr(inner),
         }
     }
 
-    fn declare(&mut self, name: &str, slot: SlotId) {
-        if let Some(scope) = self.scopes.last_mut() {
+    /// Resolve the slot for a field read `target.field`, supporting only the
+    /// flattened form `name.field` (nested reads `a.b.c` chain through this).
+    fn lower_field_slot(&mut self, target: &Expr, field: &str, span: Span) -> Option<SlotId> {
+        match target.kind.as_ref() {
+            ExprKind::Ident { name, .. } => {
+                let qualified = format!("{name}.{field}");
+                match self.lookup(&qualified) {
+                    Some(slot) => Some(slot),
+                    None => {
+                        self.error(
+                            "E0704",
+                            format!("read of unknown slot `{qualified}`"),
+                            span,
+                        );
+                        None
+                    }
+                }
+            }
+            ExprKind::Field {
+                target: inner,
+                field: outer_field,
+                ..
+            } => {
+                // `a.b.c` -> inner target is `a.b`; resolve recursively.
+                let _ = outer_field;
+                self.lower_field_slot(inner, field, span)
+            }
+            _ => {
+                self.error(
+                    "E0704",
+                    "field access is only supported on named variables".to_string(),
+                    span,
+                );
+                None
+            }
+        }
+    }
+
+    /// Lower a struct argument into one value per field, in field order:
+    /// a literal contributes its field values; a variable contributes loads
+    /// of its flattened `{name}.{field}` slots.
+    fn expand_struct_arg(&mut self, arg: &Expr, out: &mut Vec<ValueId>) {
+        if let Some(fields) = struct_literal_fields(arg) {
+            for (_, _, value) in fields {
+                out.push(self.lower_expr(value));
+            }
+            return;
+        }
+        if let ExprKind::Ident { name, span } = arg.kind.as_ref() {
+            if let Some(fields) = self.struct_fields_of(name) {
+                let fields = fields.to_vec();
+                for (field, _) in &fields {
+                    let qualified = format!("{}.{}", name, field);
+                    match self.lookup(&qualified) {
+                        Some(slot) => out.push(self.builder.load(slot, *span)),
+                        None => {
+                            self.error(
+                                "E0704",
+                                format!("read of unknown slot `{qualified}`"),
+                                *span,
+                            );
+                            out.push(self.builder.constant(Constant::Unit, *span));
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        out.push(self.lower_expr(arg));
+    }
+
+    /// Field list of the struct type a binding holds, if it is a flattened
+    /// struct binding.
+    fn struct_fields_of(&self, name: &str) -> Option<&[(String, ValueType)]> {
+        let struct_name = self
+            .struct_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .or_else(|| self.struct_scopes.first().and_then(|s| s.get(name)))?;
+        self.structs
+            .get(struct_name)
+            .map(|fields| fields.as_slice())
+    }
+
+    /// Declare a flattened struct binding: one slot per field, plus the
+    /// struct-scoped mapping name -> struct name.
+    fn declare_struct_binding(
+        &mut self,
+        name: &str,
+        struct_name: &str,
+        values: Vec<(String, ValueType, ValueId)>,
+        mutable: bool,
+        span: Span,
+    ) {
+        for (field, field_ty, value_id) in values {
+            let qualified = format!("{name}.{field}");
+            let slot = self.builder.add_slot(&qualified, field_ty, mutable, span);
+            self.builder.store(slot, value_id, span);
+            self.declare(&qualified, slot);
+        }
+        if let Some(scope) = self.struct_scopes.last_mut() {
+            scope.insert(name.to_string(), struct_name.to_string());
+        }
+    }
+
+    /// Determine the struct type behind a `let`: an explicit struct
+    /// annotation, a literal's struct name, or another struct binding.
+    fn struct_type_of_let(
+        &self,
+        ty: &Option<TypeExpr>,
+        value: &Expr,
+    ) -> Option<String> {
+        if let Some(annotated) = ty {
+            if self.structs.contains_key(&annotated.name) {
+                return Some(annotated.name.clone());
+            }
+        }
+        if let ExprKind::StructLiteral { struct_name, .. } = value.kind.as_ref() {
+            if self.structs.contains_key(struct_name) {
+                return Some(struct_name.clone());
+            }
+        }
+        if let ExprKind::Ident { name, .. } = value.kind.as_ref() {
+            if self.struct_scopes.iter().rev().any(|scope| scope.contains_key(name)) {
+                return self
+                    .struct_scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name))
+                    .cloned();
+            }
+        }
+        None
+    }
+
+    fn declare(&mut self, name: &str, slot: SlotId) {        if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), slot);
         }
     }

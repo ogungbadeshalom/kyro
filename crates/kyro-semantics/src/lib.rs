@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use kyro_ast::{BinaryOp, Block, ElseBranch, Expr, FnDecl, Program, Stmt, TypeExpr, UnaryOp};
+use kyro_ast::{
+    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Program, Stmt, TypeExpr, UnaryOp,
+};
 use kyro_diagnostics::{Diagnostic, Span};
 
 /// Built-in functions: name -> (parameter types, return type).
@@ -38,6 +40,9 @@ pub enum Type {
     String,
     Char,
     Unit,
+    /// A user-declared struct; the index points into the checker's struct
+    /// table (build order), which is deterministic for a given program.
+    Struct(usize),
     /// Error recovery only: the type could not be determined because an error
     /// was already reported. Compatible with everything, suppresses cascades.
     Unknown,
@@ -64,6 +69,7 @@ impl Type {
             Type::String => "String",
             Type::Char => "Char",
             Type::Unit => "Unit",
+            Type::Struct(_) => "struct",
             Type::Unknown => "unknown",
         }
     }
@@ -92,6 +98,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         functions: HashMap::new(),
         pending: Vec::new(),
         scopes: Vec::new(),
+        struct_table: Vec::new(),
         current_function: "",
         current_return: Type::Unit,
         loop_depth: 0,
@@ -115,10 +122,19 @@ struct Binding {
     mutable: bool,
 }
 
+#[derive(Clone)]
+struct StructInfo {
+    name: String,
+    /// (field name, type) in declaration order.
+    fields: Vec<(String, Type)>,
+}
+
 struct Checker<'a> {
     functions: HashMap<&'a str, FnSig>,
     pending: Vec<&'a FnDecl>,
     scopes: Vec<HashMap<String, Binding>>,
+    /// Declared structs in source order; `Type::Struct(i)` indexes into this.
+    struct_table: Vec<StructInfo>,
     current_function: &'a str,
     current_return: Type,
     /// How many `while` bodies the checker is inside; `break`/`continue`
@@ -129,6 +145,62 @@ struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     fn run(&mut self, program: &'a Program) {
+        // Pass 0: struct declarations, so annotations and literals can use
+        // them before their position in the file.
+        for struct_decl in &program.structs {
+            if self
+                .struct_table
+                .iter()
+                .any(|info| info.name == struct_decl.name)
+                || self.functions.contains_key(struct_decl.name.as_str())
+                || builtin_signature(&struct_decl.name).is_some()
+                || struct_decl.name == "print"
+            {
+                self.error(
+                    "E0215",
+                    format!("struct `{}` is declared more than once", struct_decl.name),
+                    struct_decl.name_span,
+                );
+                continue;
+            }
+            let mut fields = Vec::new();
+            let mut seen: HashMap<&str, ()> = HashMap::new();
+            for field in &struct_decl.fields {
+                if seen.insert(field.name.as_str(), ()).is_some() {
+                    self.error(
+                        "E0211",
+                        format!(
+                            "field `{}` of struct `{}` is declared more than once",
+                            field.name, struct_decl.name
+                        ),
+                        field.name_span,
+                    );
+                    continue;
+                }
+                // Field types must be base types: no struct fields in the
+                // first cut (no nesting, no self-referencing structs).
+                let ty = match Type::from_name(&field.ty.name) {
+                    Some(ty) => ty,
+                    None => {
+                        self.error(
+                            "E0210",
+                            format!(
+                                "unknown type `{}` for field `{}`",
+                                field.ty.name, field.name
+                            ),
+                            field.ty.span,
+                        );
+                        Type::Unknown
+                    }
+                };
+                fields.push((field.name.clone(), ty));
+            }
+            self.struct_table.push(StructInfo {
+                name: struct_decl.name.clone(),
+                fields,
+            });
+        }
+
         // Pass 1: signatures, so calls may appear before declarations.
         for function in &program.functions {
             if function.name == "print" || builtin_signature(&function.name).is_some() {
@@ -258,6 +330,13 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_type(&mut self, annotated: &TypeExpr) -> Type {
+        if let Some(index) = self
+            .struct_table
+            .iter()
+            .position(|info| info.name == annotated.name)
+        {
+            return Type::Struct(index);
+        }
         match Type::from_name(&annotated.name) {
             Some(ty) => ty,
             None => {
@@ -265,11 +344,15 @@ impl<'a> Checker<'a> {
                     "E0406",
                     format!("unknown type `{}`", annotated.name),
                     annotated.span,
-                    "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char` and `Unit`",
+                    "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, or a declared struct name",
                 );
                 Type::Unknown
             }
         }
+    }
+
+    fn struct_info(&self, index: usize) -> &StructInfo {
+        &self.struct_table[index]
     }
 
     fn check_block(&mut self, block: &Block) {
@@ -282,6 +365,16 @@ impl<'a> Checker<'a> {
 
     fn check_statement(&mut self, statement: &Stmt) {
         match statement {
+            Stmt::StructLiteral {
+                struct_name,
+                struct_span,
+                fields,
+                span,
+            } => {
+                // A bare struct literal as a statement is legal (the value is
+                // dropped); checking it reports field errors.
+                self.check_struct_literal(struct_name, *struct_span, fields, *span);
+            }
             Stmt::Let {
                 mutable,
                 name,
@@ -498,13 +591,13 @@ impl<'a> Checker<'a> {
     }
 
     fn check_expr(&mut self, expr: &Expr) -> Type {
-        match expr {
-            Expr::Int { .. } => Type::Int,
-            Expr::Float { .. } => Type::Float,
-            Expr::Bool { .. } => Type::Bool,
-            Expr::Str { .. } => Type::String,
-            Expr::Char { .. } => Type::Char,
-            Expr::Ident { name, span } => match self.lookup(name) {
+        match expr.kind.as_ref() {
+            ExprKind::Int { .. } => Type::Int,
+            ExprKind::Float { .. } => Type::Float,
+            ExprKind::Bool { .. } => Type::Bool,
+            ExprKind::Str { .. } => Type::String,
+            ExprKind::Char { .. } => Type::Char,
+            ExprKind::Ident { name, span } => match self.lookup(name) {
                 Some(binding) => binding.ty,
                 None => {
                     self.error_with_help(
@@ -516,7 +609,7 @@ impl<'a> Checker<'a> {
                     Type::Unknown
                 }
             },
-            Expr::Unary { op, operand, span } => {
+            ExprKind::Unary { op, operand, span } => {
                 let operand_ty = self.check_expr(operand);
                 if operand_ty.is_unknown() {
                     return Type::Unknown;
@@ -539,16 +632,223 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Expr::Binary {
+            ExprKind::Binary {
                 op, lhs, rhs, span, ..
             } => self.check_binary(*op, lhs, rhs, *span),
-            Expr::Call {
+            ExprKind::Call {
                 callee,
                 callee_span,
                 args,
                 ..
             } => self.check_call(callee, *callee_span, args),
-            Expr::Group { inner, .. } => self.check_expr(inner),
+            ExprKind::Field {
+                target,
+                field,
+                field_span,
+                span,
+            } => self.check_field(target, field, *field_span, *span),
+            ExprKind::StructLiteral {
+                struct_name,
+                struct_span,
+                fields,
+                span,
+            } => self.check_struct_literal(struct_name, *struct_span, fields, *span),
+            ExprKind::FieldAssign {
+                target_name,
+                target_name_span,
+                field,
+                field_span,
+                value,
+                span,
+            } => {
+                self.check_field_assign(
+                    target_name.as_str(),
+                    *target_name_span,
+                    field.as_str(),
+                    *field_span,
+                    value,
+                    *span,
+                );
+                Type::Unit
+            }
+            ExprKind::Group { inner, .. } => self.check_expr(inner),
+        }
+    }
+
+    /// Field read `target.field`: only struct-typed bindings have fields.
+    fn check_field(&mut self, target: &Expr, field: &str, field_span: Span, span: Span) -> Type {
+        let ty = self.check_expr(target);
+        match ty {
+            Type::Struct(index) => {
+                let info = self.struct_info(index);
+                match info.fields.iter().find(|(name, _)| name == field) {
+                    Some((_, field_ty)) => *field_ty,
+                    None => {
+                        self.error(
+                            "E0213",
+                            format!("struct `{}` has no field `{field}`", info.name),
+                            field_span,
+                        );
+                        Type::Unknown
+                    }
+                }
+            }
+            Type::Unknown => Type::Unknown,
+            other => {
+                self.error(
+                    "E0214",
+                    format!("`{}` has no fields; only struct values do", other.name()),
+                    span,
+                );
+                Type::Unknown
+            }
+        }
+    }
+
+    fn check_struct_literal(
+        &mut self,
+        struct_name: &str,
+        struct_span: Span,
+        fields: &[(String, Span, Expr)],
+        span: Span,
+    ) -> Type {
+        let index = match self.struct_table.iter().position(|s| s.name == struct_name) {
+            Some(index) => index,
+            None => {
+                self.error_with_help(
+                    "E0210",
+                    format!("unknown struct `{struct_name}`"),
+                    struct_span,
+                    "declare it with `struct Name { ... }` before using it",
+                );
+                return Type::Unknown;
+            }
+        };
+
+        // Every declared field must appear exactly once with a checked value.
+        let declared = self.struct_info(index).fields.clone();
+        let mut seen: Vec<&str> = Vec::new();
+        for (field, field_span, value) in fields {
+            let field_ty = match declared.iter().find(|(name, _)| name == field) {
+                Some((_, field_ty)) => *field_ty,
+                None => {
+                    self.error(
+                        "E0213",
+                        format!("struct `{struct_name}` has no field `{field}`"),
+                        *field_span,
+                    );
+                    self.check_expr(value);
+                    continue;
+                }
+            };
+            if seen.contains(&field.as_str()) {
+                self.error(
+                    "E0211",
+                    format!("field `{field}` is specified more than once"),
+                    *field_span,
+                );
+            }
+            seen.push(field);
+            let value_ty = self.check_expr(value);
+            if !value_ty.is_unknown() && value_ty != field_ty {
+                self.error(
+                    "E0404",
+                    format!(
+                        "field `{field}` expects `{}`, found `{}`",
+                        field_ty.name(),
+                        value_ty.name()
+                    ),
+                    value.span(),
+                );
+            }
+        }
+        for (name, _) in &declared {
+            if !seen.contains(&name.as_str()) {
+                self.error(
+                    "E0212",
+                    format!("struct literal is missing field `{name}`"),
+                    span,
+                );
+            }
+        }
+        Type::Struct(index)
+    }
+
+    /// `p.x = value`: the target must be a mutable struct binding and the
+    /// value's type must match the field.
+    fn check_field_assign(
+        &mut self,
+        target_name: &str,
+        target_name_span: Span,
+        field: &str,
+        field_span: Span,
+        value: &Expr,
+        span: Span,
+    ) {
+        let binding_ty = match self.lookup(target_name) {
+            Some(binding) => {
+                if !binding.mutable {
+                    self.error(
+                        "E0403",
+                        format!("cannot assign to field of immutable variable `{target_name}`"),
+                        target_name_span,
+                    );
+                }
+                binding.ty
+            }
+            None => {
+                self.error_with_help(
+                    "E0001",
+                    format!("undefined variable `{target_name}`"),
+                    target_name_span,
+                    format!("declare `{target_name}` with `let` before using it"),
+                );
+                self.check_expr(value);
+                return;
+            }
+        };
+        let index = match binding_ty {
+            Type::Struct(index) => index,
+            Type::Unknown => {
+                self.check_expr(value);
+                return;
+            }
+            other => {
+                self.error(
+                    "E0214",
+                    format!("`{}` has no fields; only struct values do", other.name()),
+                    span,
+                );
+                self.check_expr(value);
+                return;
+            }
+        };
+        let field_ty = {
+            let info = self.struct_info(index);
+            match info.fields.iter().find(|(name, _)| name == field) {
+                Some((_, field_ty)) => *field_ty,
+                None => {
+                    self.error(
+                        "E0213",
+                        format!("struct `{}` has no field `{field}`", info.name),
+                        field_span,
+                    );
+                    self.check_expr(value);
+                    return;
+                }
+            }
+        };
+        let value_ty = self.check_expr(value);
+        if !value_ty.is_unknown() && value_ty != field_ty {
+            self.error(
+                "E0404",
+                format!(
+                    "field `{field}` expects `{}`, found `{}`",
+                    field_ty.name(),
+                    value_ty.name()
+                ),
+                value.span(),
+            );
         }
     }
 
@@ -782,6 +1082,91 @@ mod tests {
         ok("fn main() {\nprint(\"Hello from Kyro!\")\n}");
         ok("fn add(a: Int, b: Int) -> Int {\nreturn a + b\n}\nfn main() {\nprint(add(10, 20))\n}");
         ok("fn main() {\nlet name = \"Kyro\"\nlet age: Int = 25\nvar score: Float = 98.5\nprint(name)\nprint(age)\nprint(score)\nscore = score + 1.0\nprint(score)\n}");
+    }
+
+    #[test]
+    fn accepts_structs() {
+        ok("struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    print(p.x + p.y)\n}");
+        ok("struct Point { x: Int, y: Int }\n\nfn main() {\n    var p = Point { x: 1, y: 2 }\n    p.x = 10\n    print(p.x)\n}");
+        ok("struct Point { x: Int, y: Int }\n\nfn magnitude(p: Point) -> Int {\n    return p.x * p.x + p.y * p.y\n}\n\nfn main() {\n    let p = Point { x: 3, y: 4 }\n    print(magnitude(p))\n}");
+    }
+
+    #[test]
+    fn struct_annotation_must_name_a_struct() {
+        assert_eq!(
+            codes("fn main() {\n    let p: Missing = 1\n}"),
+            vec!["E0406"]
+        );
+        // Duplicate struct also leaves the program without `main`.
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nstruct Point { y: Int }"),
+            vec!["E0215", "E0500"]
+        );
+    }
+
+    #[test]
+    fn struct_fields_are_checked() {
+        // A struct without `main` also reports the missing entry point.
+        assert_eq!(
+            codes("struct Point { x: Int, x: Int }\n\nfn main() {}"),
+            vec!["E0211"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Bogus }\n\nfn main() {}"),
+            vec!["E0210"]
+        );
+    }
+
+    #[test]
+    fn struct_literals_are_checked() {
+        assert_eq!(
+            codes("struct Point { x: Int, y: Int }\n\nfn main() {\n    let p = Point { x: 1 }\n}"),
+            vec!["E0212"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1, x: 2 }\n}"),
+            vec!["E0211"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1, z: 2 }\n}"),
+            vec!["E0213"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1.5 }\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\n    let p = Missing { x: 1 }\n}"),
+            vec!["E0210"]
+        );
+    }
+
+    #[test]
+    fn field_reads_are_checked() {
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1 }\n    print(p.z)\n}"),
+            vec!["E0213"]
+        );
+        assert_eq!(
+            codes("fn main() {\n    let n = 3\n    print(n.x)\n}"),
+            vec!["E0214"]
+        );
+    }
+
+    #[test]
+    fn field_assignment_is_checked() {
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    let p = Point { x: 1 }\n    p.x = 2\n}"),
+            vec!["E0403"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    var p = Point { x: 1 }\n    p.z = 2\n}"),
+            vec!["E0213"]
+        );
+        assert_eq!(
+            codes("struct Point { x: Int }\n\nfn main() {\n    var p = Point { x: 1 }\n    p.x = 2.5\n}"),
+            vec!["E0404"]
+        );
     }
 
     #[test]

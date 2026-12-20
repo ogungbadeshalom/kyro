@@ -60,6 +60,7 @@ pub enum TokenKind {
     RBrace,
     Comma,
     Colon,
+    Dot,
     DotDot,
     Arrow,
     // Layout.
@@ -117,6 +118,7 @@ impl TokenKind {
             RBrace => "`}`",
             Comma => "`,`",
             Colon => "`:`",
+            Dot => "`.`",
             DotDot => "`..`",
             Arrow => "`->`",
             Newline => "newline",
@@ -481,6 +483,7 @@ impl<'a> Lexer<'a> {
                     Some('}') => TokenKind::RBrace,
                     Some(',') => TokenKind::Comma,
                     Some(':') => TokenKind::Colon,
+                    Some('.') => TokenKind::Dot,
                     Some(other) => {
                         self.bump();
                         let span = Span::new(start, self.pos);
@@ -610,9 +613,16 @@ mod tests {
     #[test]
     fn a_dot_after_an_integer_is_not_a_float() {
         assert_eq!(kinds("1.5"), vec![TokenKind::Float, TokenKind::Eof]);
-        let out = lex("1.foo");
-        assert_eq!(out.tokens[0].kind, TokenKind::Int);
-        assert_eq!(out.diagnostics[0].code, "E0100");
+        // Since field access exists, `1.foo` lexes as separate tokens.
+        assert_eq!(
+            kinds("1.foo"),
+            vec![
+                TokenKind::Int,
+                TokenKind::Dot,
+                TokenKind::Ident,
+                TokenKind::Eof
+            ]
+        );
     }
 
     #[test]
