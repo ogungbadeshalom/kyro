@@ -1,10 +1,13 @@
 # Kyro Memory Model
 
-Status: **research only.** Nothing in this document is enforced by the
-implementation. Kyro currently makes **no memory-safety claim**: safe programs
-do not yet have defined allocation, ownership, or aliasing rules, because
-there are no references, no user-defined types, and no manual allocation in
-the language.
+Status: **decided (ADR-0005) — value semantics.** The candidate designs
+below were evaluated and the decision is recorded in
+[docs/decisions/0005-value-semantics-memory-model.md](decisions/0005-value-semantics-memory-model.md):
+ownership is per-binding, small types copy, compound types (structs, arrays)
+move, there are no references, aliasing is impossible by construction,
+destruction is deterministic (reverse declaration order), panics abort, and
+ownership + borrowing is kept as an explicit escalation path if real
+programs show copies must be eliminated before borrowing is worth its cost.
 
 This document records requirements, candidate designs, and the open questions
 that must be answered before the model is frozen.
@@ -55,18 +58,17 @@ allocator traffic on hot paths.
 - Costs: per-copy atomics or non-atomic refcount churn; cycles; weaker fit for
   "predictable performance" unless made opt-in.
 
-## Direction (tentative, not decided)
+## Direction (decided)
 
-The working hypothesis is a hybrid: **ownership as the default**, with
-**arena/region allocation as a first-class, explicit alternative** for
-performance-sensitive lifetimes, and **opt-in reference counting** for shared
-graphs. Generational references are kept as a fallback for parts where
-static lifetimes prove too costly in ergonomics.
-
-This is deliberately undecided. The model should be chosen only after the
-type system (milestone 2) and IR (milestone 3) exist, so the cost of
-enforcement can be measured rather than guessed. An ADR will record the
-decision.
+The candidates above were evaluated with the front end and IR in place (as
+this document planned). The decision is **value semantics** — candidate C's
+ownership core, without allocator plumbing, and without any reference
+mechanism yet: every value has one owning binding, `Copy` types duplicate on
+assignment and pass-through, compound types move, aliasing cannot occur, and
+destruction is deterministic at scope exit. Rust-style borrowing (candidate
+A) is the documented escalation path if measuring real programs shows copies
+must be eliminated. See ADR-0005 for the full decision and rationale; the
+open questions below are answered or deferred there.
 
 ## Open questions
 
