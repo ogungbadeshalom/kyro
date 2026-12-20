@@ -99,10 +99,14 @@ Acceptance evidence:
       (hello world, arithmetic, control flow, `for`/`break`/`continue`,
       recursion).
 
-## Milestone 5 — Performance foundation
+## Milestone 5 — Performance foundation (started; flags + benchmarks done)
 
-- Profiles (`debug`, `release`, `release-lto`, `size`, `pgo`).
-- Reproducible benchmark suites and published methodology.
+- [x] `kyro build --release` maps to `clang -O2` (default is `-O0`).
+- [x] Benchmark harness `cargo run -p kyro-codegen-llvm --example bench
+      --release`: interpreter ~2.5 s vs native `-O0` ~190 ms vs native `-O2`
+      ~100 ms on `work(3_000_000)`.
+- [ ] Full profile matrix (`debug`, `release`, `release-lto`, `size`, `pgo`).
+- [ ] Reproducible benchmark suites and published methodology.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

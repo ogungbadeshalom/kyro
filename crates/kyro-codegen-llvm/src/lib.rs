@@ -5,9 +5,6 @@
 //! backend emits LLVM IR as text and drives the installed `clang.exe` to
 //! assemble and link a native executable. Same LLVM optimization and code
 //! generation pipeline, no fragile build-time linking.
-//!
-//! `shortcut: no optimization passes are run here yet; clang's -O levels can
-//! be added once the pipeline is proven.`
 
 #![forbid(unsafe_code)]
 
@@ -22,8 +19,22 @@ use kyro_ir::{
     BlockId, Constant, Function, Instruction, Module, SlotId, Terminator, ValueId,
 };
 
+/// Optimization level for native builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opt {
+    /// Fast compile, no optimization: `clang -O0`.
+    Debug,
+    /// Optimized: `clang -O2`.
+    Release,
+}
+
 /// Compile a module to a native executable at `output`.
 pub fn compile(module: &Module, output: &Path) -> Result<(), Diagnostic> {
+    compile_with_opt(module, output, Opt::Debug)
+}
+
+/// Compile with an explicit optimization level.
+pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), Diagnostic> {
     let ir = emit_module(module);
     let temp = temp_dir();
     // Unique names so parallel builds do not clobber each other.
@@ -50,8 +61,13 @@ pub fn compile(module: &Module, output: &Path) -> Result<(), Diagnostic> {
     })?;
 
     // Compile .ll -> object, then link the object + Kyro runtime -> exe.
+    let opt_flag = match opt {
+        Opt::Debug => "-O0",
+        Opt::Release => "-O2",
+    };
     let clang_output = Command::new(&clang)
         .arg(&ll_path)
+        .arg(opt_flag)
         .arg("-c")
         .arg("-o")
         .arg(&obj_path)

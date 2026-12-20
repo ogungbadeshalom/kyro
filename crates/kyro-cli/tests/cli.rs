@@ -205,6 +205,29 @@ fn build_produces_a_running_native_executable() {
 }
 
 #[test]
+fn build_release_produces_an_optimized_executable() {
+    let dir = std::env::temp_dir().join(format!("kyro-cli-build-rel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("adder.kyro");
+    std::fs::write(&file, "fn main() {\n    print(6 * 7)\n}\n").unwrap();
+
+    let built = kyro(&["build", "--release", file.to_str().unwrap()]);
+    assert!(built.status.success(), "stderr: {}", stderr(&built));
+    assert!(
+        stdout(&built).contains("Compiled"),
+        "stdout: {}",
+        stdout(&built)
+    );
+
+    let exe = dir.join("adder.exe");
+    assert!(exe.exists(), "executable missing: {}", exe.display());
+    let ran = Command::new(&exe).output().expect("failed to run exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"), "42\n");
+}
+
+#[test]
 fn build_reports_semantic_errors_without_compiling() {
     let dir = std::env::temp_dir().join(format!("kyro-cli-build-err-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

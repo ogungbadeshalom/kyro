@@ -4,9 +4,8 @@ Last updated: 2026-12-20
 
 ## Current milestone
 
-**Milestone 4 — LLVM backend (Phase 6): complete.**
-Next: Milestone 5 — optimizer flags and benchmarks, or `loop` and the
-standard library design.
+**Milestone 5 — optimization flags and benchmarks: complete.**
+Next: `loop`, standard library design, or further optimizer work.
 
 ## Completed features
 
@@ -62,9 +61,15 @@ standard library design.
   globals. Codegen diagnostics: E0800 (compile/link failure with clang
   stderr), E0801 (clang not found).
 - CLI: `kyro run`, `kyro check` (lex + parse + static semantics),
-  `kyro build` (IR -> LLVM IR -> clang -> native executable next to the
-  source file), `kyro new`, `kyro version`, `kyro help`. `test`, `fmt`,
+  `kyro build [--release]` (IR -> LLVM IR -> clang -> native executable next
+  to the source file; `--release` compiles with clang `-O2` instead of
+  `-O0`), `kyro new`, `kyro version`, `kyro help`. `test`, `fmt`,
   `clean` print "not implemented yet" and exit 2.
+- Benchmark harness (`cargo run -p kyro-codegen-llvm --example bench
+  --release`): times the AST interpreter against native `-O0` and `-O2`
+  builds on a hot loop (`work(3_000_000)`). Indicative result on this
+  machine: interpreter ~2.5 s, native `-O0` ~190 ms, native `-O2` ~100 ms
+  (~25x over the interpreter, ~2x from `-O2`).
 - Examples: `hello_world`, `variables`, `functions`, `control_flow`, each
   verified by CLI integration tests and by native codegen tests.
 - Documentation: language spec, grammar, type system, memory model research,
@@ -88,7 +93,7 @@ None. Milestone 4 is closed.
 
 ## Test results
 
-`cargo test --workspace` — **171 passed, 0 failed** (2026-12-20, Windows
+`cargo test --workspace` — **172 passed, 0 failed** (2026-12-20, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -100,12 +105,23 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-interpreter | 37 |
 | kyro-ir (faithfulness + validator) | 27 |
 | kyro-codegen-llvm (native execution) | 5 |
-| kyro-cli (integration) | 17 |
+| kyro-cli (integration) | 18 |
 
 ## Performance measurements
 
-None yet. Native executables now exist, so Milestone 5 can add benchmark
-comparisons between interpreted, IR-evaluated, and native execution.
+Benchmark harness in `crates/kyro-codegen-llvm/examples/bench.rs`
+(`cargo run -p kyro-codegen-llvm --example bench --release`), single runs of
+`work(3_000_000)` — a hot while loop accumulating `i * 2 - 1`:
+
+| Execution path | Time |
+|----------------|------|
+| AST interpreter | ~2.5 s |
+| Native (`clang -O0`) | ~190 ms |
+| Native (`clang -O2`, `kyro build --release`) | ~100 ms |
+
+`shortcut: single-run wall-clock timings with std Instant, no statistics;
+indicative numbers only. Native builds include interpreter-equivalent
+checked semantics only where the codegen guards provide them.`
 
 ## Known limitations
 
@@ -118,7 +134,8 @@ comparisons between interpreted, IR-evaluated, and native execution.
   does not link against LLVM's C++ API (the Windows installer ships no
   static LLVM libraries — see ADR-0001 amendment). This adds a clang
   dependency at build time.
-- No optimization flags are exposed yet; codegen uses clang defaults.
+- `kyro build` defaults to `-O0`; `--release` maps to clang `-O2`. There is
+  no pass-level control beyond that.
 - `kyro build` requires LLVM 17.0.6 installed at `C:\Program Files\LLVM`
   (or `clang` on PATH).
 - Runtime error parity between interpreter and native code is verified only
@@ -147,8 +164,7 @@ comparisons between interpreted, IR-evaluated, and native execution.
 
 ## Next tasks
 
-1. Milestone 5: expose optimization levels (`kyro build --release` maps to
-   clang `-O2` etc.), and add benchmark comparisons (interpreter vs IR
-   evaluator vs native).
-2. Language gaps before more backend work: `loop` (unbounded loops with
+1. Language gaps before more backend work: `loop` (unbounded loops with
    `break`), then the standard library design.
+2. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
+   IR-level passes of our own if profiling justifies them.

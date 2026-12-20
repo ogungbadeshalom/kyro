@@ -51,6 +51,7 @@ usage:
   kyro run <file.kyro>    compile and run a program
   kyro check <file.kyro>  report diagnostics without running
   kyro build <file.kyro>  compile to a native executable
+                          (--release optimizes with clang -O2)
   kyro new <directory>    create a starter project
   kyro version            print the version
   kyro help               show this message"
@@ -132,8 +133,16 @@ fn check_command(args: &[String]) -> ExitCode {
 }
 
 fn build_command(args: &[String]) -> ExitCode {
-    let Some(path) = args.first() else {
-        eprintln!("kyro: usage: kyro build <file.kyro>");
+    let mut release = false;
+    let mut positional: Vec<&str> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--release" => release = true,
+            other => positional.push(other),
+        }
+    }
+    let Some(path) = positional.first() else {
+        eprintln!("kyro: usage: kyro build [--release] <file.kyro>");
         return ExitCode::from(EXIT_USAGE);
     };
     let source = match read_source(path) {
@@ -164,7 +173,12 @@ fn build_command(args: &[String]) -> ExitCode {
     }
 
     let output = Path::new(path).with_extension("exe");
-    if let Err(diagnostic) = kyro_codegen_llvm::compile(&module, &output) {
+    let opt = if release {
+        kyro_codegen_llvm::Opt::Release
+    } else {
+        kyro_codegen_llvm::Opt::Debug
+    };
+    if let Err(diagnostic) = kyro_codegen_llvm::compile_with_opt(&module, &output, opt) {
         eprintln!();
         eprint!("{}", render(&diagnostic, path, &source));
         return ExitCode::from(EXIT_ERROR);
