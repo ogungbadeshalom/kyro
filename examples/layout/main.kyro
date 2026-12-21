@@ -1,0 +1,67 @@
+// Desktop Phase 3 acceptance: box-in-box layout that positions
+// correctly under resize.
+//
+// An outer box is centered in the window, an inner box is centered in
+// the outer box, and a label is centered using measured text width.
+// All layout math happens here in Kyro from the window size queried
+// every frame, so resizing the window re-centers everything.
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_size(handle: Int, field: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_text_width(handle: Int, text: String) -> Int
+extern fn kd_frame_wait(ms: Int)
+
+// Center a box of the given size in a bound.
+fn center(size: Int, bound: Int) -> Int {
+    return (bound - size) / 2
+}
+
+fn main() {
+    let handle = kd_window_create("Kyro Layout", 480, 320)
+    kd_window_show(handle)
+
+    while true {
+        let tag = kd_window_poll(handle)
+        if tag == 1 {
+            break
+        }
+
+        // Query the live size every frame so a resize re-centers.
+        let width = kd_window_size(handle, 0)
+        let height = kd_window_size(handle, 1)
+
+        // Outer box: half the window, centered.
+        let outer_w = width / 2
+        let outer_h = height / 2
+        let ox = center(outer_w, width)
+        let oy = center(outer_h, height)
+
+        // Inner box: half the outer box, centered in it.
+        let inner_w = outer_w / 2
+        let inner_h = outer_h / 2
+        let ix = ox + center(inner_w, outer_w)
+        let iy = oy + center(inner_h, outer_h)
+
+        // Label centered in the window by measured text width.
+        let label = "kyro layout"
+        let lw = kd_text_width(handle, label)
+        let lx = center(lw, width)
+
+        kd_draw_clear(handle, 0x101820)
+        kd_draw_rect(handle, ox, oy, outer_w, outer_h, 0x304858)
+        kd_draw_rect(handle, ix, iy, inner_w, inner_h, 0x58A0E4)
+        kd_draw_text(handle, lx, 8, label)
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+    }
+
+    kd_window_destroy(handle)
+    print("layout closed cleanly")
+}
