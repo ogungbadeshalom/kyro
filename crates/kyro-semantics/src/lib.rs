@@ -134,6 +134,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         generics: HashMap::new(),
         generic_structs: HashMap::new(),
         generic_enums: HashMap::new(),
+        declared_type_params: HashMap::new(),
         instantiated_fns: HashMap::new(),
         instantiated_types: HashMap::new(),
         pending_instantiations: Vec::new(),
@@ -171,6 +172,18 @@ fn validate_type_params(type_params: &[String], name_span: Span, out: &mut Vec<D
             );
         }
     }
+}
+
+/// E0951: internal inconsistency — an instantiation received a type-arg
+/// count that disagrees with the declaration's param list.
+fn type_arg_count_mismatch(base: &str, expected: usize, found: usize) -> Diagnostic {
+    Diagnostic::error(
+        "E0951",
+        format!(
+            "`{base}` expects {expected} type argument(s), found {found}"
+        ),
+        Span::default(),
+    )
 }
 
 /// Fields/variants with symbolic types (type-param names), as declared.
@@ -265,6 +278,8 @@ struct Checker<'a> {
     generic_structs: HashMap<String, Vec<(String, String)>>,
     /// Generic enum declarations by base name (variants with symbolic types).
     generic_enums: HashMap<String, Vec<(String, Vec<String>)>>,
+    /// Declared type-param lists by generic base name (structs, enums, fns).
+    declared_type_params: HashMap<String, Vec<String>>,
     /// Mangled names of instantiations already checked (dedup).
     instantiated_fns: HashMap<String, ()>,
     /// Mangled type names -> concrete table index (dedup).
@@ -291,6 +306,8 @@ impl<'a> Checker<'a> {
             if !struct_decl.type_params.is_empty() {
                 self.generic_structs
                     .insert(struct_decl.name.clone(), symbolic_fields(&struct_decl.fields));
+                self.declared_type_params
+                    .insert(struct_decl.name.clone(), struct_decl.type_params.clone());
                 continue;
             }
             if self
@@ -353,6 +370,8 @@ impl<'a> Checker<'a> {
             if !enum_decl.type_params.is_empty() {
                 self.generic_enums
                     .insert(enum_decl.name.clone(), symbolic_variants(&enum_decl.variants));
+                self.declared_type_params
+                    .insert(enum_decl.name.clone(), enum_decl.type_params.clone());
                 continue;
             }
             if self
@@ -444,6 +463,8 @@ impl<'a> Checker<'a> {
                         decl: function.clone(),
                     },
                 );
+                self.declared_type_params
+                    .insert(function.name.clone(), function.type_params.clone());
                 continue;
             }
 
@@ -835,14 +856,165 @@ impl<'a> Checker<'a> {
         &self.enum_table[index]
     }
 
+    /// Instantiate a generic struct with concrete type args: appends a
+    /// concrete `StructInfo` to the struct table (once, deduped by mangled
+    /// name) and returns its `Type::Struct(index)`. The args must be in the
+    /// declaration's param order; a count mismatch is the internal error
+    /// E0951.
+    fn instantiate_struct(&mut self, base: &str, args: &[Type]) -> Type {
+        let Some(symbolic) = self.generic_structs.get(base).cloned() else {
+            return Type::Unknown;
+        };
+        let params = self
+            .declared_type_params
+            .get(base)
+            .cloned()
+            .unwrap_or_default();
+        if args.len() != params.len() {
+            self.diagnostics.push(type_arg_count_mismatch(
+                base,
+                params.len(),
+                args.len(),
+            ));
+            return Type::Unknown;
+        }
+        let mangled = mangled_name(base, args, (&self.struct_table, &self.enum_table));
+        if let Some(index) = self.instantiated_types.get(&mangled) {
+            return Type::Struct(*index);
+        }
+        // Substitute the field types under the param->arg mapping.
+        let params = self.declared_type_params.get(base).cloned().unwrap_or_default();
+        let mut substitution: HashMap<String, Type> = HashMap::new();
+        for (param, arg) in params.iter().zip(args) {
+            substitution.insert(param.clone(), *arg);
+        }
+        let fields: Vec<(String, Type)> = symbolic
+            .iter()
+            .map(|(name, symbol)| {
+                let ty = match self.resolve_symbolic(&symbol, &substitution) {
+                    Some(ty) => ty,
+                    None => {
+                        self.error(
+                            "E0406",
+                            format!("unknown type `{symbol}` for field of `{mangled}`"),
+                            Span::default(),
+                        );
+                        Type::Unknown
+                    }
+                };
+                (name.clone(), ty)
+            })
+            .collect();
+        let index = self.struct_table.len();
+        self.struct_table.push(StructInfo {
+            name: mangled.clone(),
+            fields,
+        });
+        self.instantiated_types.insert(mangled, index);
+        Type::Struct(index)
+    }
+
+    /// Instantiate a generic enum with concrete type args: appends a
+    /// concrete `EnumInfo` to the enum table (deduped) and returns its
+    /// `Type::Enum(index)`.
+    fn instantiate_enum(&mut self, base: &str, args: &[Type]) -> Type {
+        let Some(symbolic) = self.generic_enums.get(base).cloned() else {
+            return Type::Unknown;
+        };
+        let params = self
+            .declared_type_params
+            .get(base)
+            .cloned()
+            .unwrap_or_default();
+        if args.len() != params.len() {
+            self.diagnostics.push(type_arg_count_mismatch(
+                base,
+                params.len(),
+                args.len(),
+            ));
+            return Type::Unknown;
+        }
+        let mangled = mangled_name(base, args, (&self.struct_table, &self.enum_table));
+        if let Some(index) = self.instantiated_types.get(&mangled) {
+            return Type::Enum(*index);
+        }
+        let params = self.declared_type_params.get(base).cloned().unwrap_or_default();
+        let mut substitution: HashMap<String, Type> = HashMap::new();
+        for (param, arg) in params.iter().zip(args) {
+            substitution.insert(param.clone(), *arg);
+        }
+        let variants: Vec<(String, Vec<Type>)> = symbolic
+            .iter()
+            .map(|(name, payload_symbols)| {
+                let payloads: Vec<Type> = payload_symbols
+                    .iter()
+                    .map(|symbol| {
+                        match self.resolve_symbolic(symbol, &substitution) {
+                            Some(ty) => ty,
+                            None => {
+                                self.error(
+                                    "E0406",
+                                    format!(
+                                        "unknown type `{symbol}` for payload of `{mangled}`"
+                                    ),
+                                    Span::default(),
+                                );
+                                Type::Unknown
+                            }
+                        }
+                    })
+                    .collect();
+                (name.clone(), payloads)
+            })
+            .collect();
+        let index = self.enum_table.len();
+        self.enum_table.push(EnumInfo {
+            name: mangled.clone(),
+            variants,
+        });
+        self.instantiated_types.insert(mangled, index);
+        Type::Enum(index)
+    }
+
+    /// Resolve a symbolic type name (a type param or a base type/struct/
+    /// enum name) under a substitution map. Returns None for names that
+    /// resolve to nothing.
+    fn resolve_symbolic(&self, name: &str, substitution: &HashMap<String, Type>) -> Option<Type> {
+        if let Some(ty) = substitution.get(name) {
+            return Some(*ty);
+        }
+        if let Some(index) = self.struct_table.iter().position(|s| s.name == name) {
+            return Some(Type::Struct(index));
+        }
+        if let Some(index) = self.enum_table.iter().position(|e| e.name == name) {
+            return Some(Type::Enum(index));
+        }
+        Type::from_name(name)
+    }
+
     /// Find a variant by name across all enums: `(enum index, variant
-    /// index)`. Variant names share one global namespace.
+    /// index)`. Variant names share one global namespace. A variant of a
+    /// generic enum (not in the concrete table) resolves through the
+    /// generic table; the caller instantiates on construction.
     fn find_variant(&self, name: &str) -> Option<(usize, usize)> {
         for (enum_index, info) in self.enum_table.iter().enumerate() {
             if let Some(variant_index) =
                 info.variants.iter().position(|(variant, _)| variant == name)
             {
                 return Some((enum_index, variant_index));
+            }
+        }
+        None
+    }
+
+    /// Whether `name` is a variant of a declared generic enum, and its
+    /// variant index within that enum.
+    fn find_generic_variant(&self, name: &str) -> Option<(String, usize)> {
+        for (base, variants) in &self.generic_enums {
+            if let Some(variant_index) =
+                variants.iter().position(|(variant, _)| variant == name)
+            {
+                return Some((base.clone(), variant_index));
             }
         }
         None
@@ -1309,6 +1481,89 @@ impl<'a> Checker<'a> {
         Type::Enum(enum_index)
     }
 
+    /// A generic enum constructor (`Some(5)` on `enum Option<T>`): infer
+    /// type params from payload expression types, instantiate the enum,
+    /// then check payloads against the instantiation (same E0222/E0223
+    /// rules) and return the concrete `Type::Enum(index)`.
+    fn check_generic_enum_constructor(
+        &mut self,
+        enum_name: String,
+        params: Vec<String>,
+        _enum_index: usize,
+        variant_index: usize,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        let symbolic = self.generic_enums[&enum_name].clone();
+        let payload_symbols = &symbolic[variant_index].1;
+        let mut substitution: HashMap<String, Type> = HashMap::new();
+        let mut arg_types = Vec::new();
+        for (arg, symbol) in args.iter().zip(payload_symbols) {
+            let arg_ty = self.check_expr(arg);
+            arg_types.push(arg_ty);
+            if params.iter().any(|p| p == symbol) && !arg_ty.is_unknown() {
+                substitution.insert(symbol.clone(), arg_ty);
+            }
+        }
+        // Check remaining args beyond the payload list (arity error below).
+        for arg in args.iter().skip(payload_symbols.len()) {
+            arg_types.push(self.check_expr(arg));
+        }
+        let unsolved: Vec<String> = params
+            .iter()
+            .filter(|p| !substitution.contains_key(*p))
+            .cloned()
+            .collect();
+        if !unsolved.is_empty() {
+            self.error_with_help(
+                "E0950",
+                format!(
+                    "cannot infer type parameter{} {} of enum `{enum_name}` from the payloads",
+                    if unsolved.len() == 1 { "" } else { "s" },
+                    unsolved.join(", "),
+                ),
+                span,
+                "use a payload whose type determines the type parameter",
+            );
+            return Type::Unknown;
+        }
+        let arg_list: Vec<Type> = params.iter().map(|p| substitution[p]).collect();
+        let instantiated = self.instantiate_enum(&enum_name, &arg_list);
+        let new_index = match instantiated {
+            Type::Enum(index) => index,
+            _ => return Type::Unknown,
+        };
+        // Same payload checks as the concrete path, against the
+        // instantiation (re-check nothing: arg_types already collected).
+        let payload_types = self.variant_payload_types(new_index, variant_index).to_vec();
+        if args.len() != payload_types.len() {
+            self.error(
+                "E0222",
+                format!(
+                    "variant `{}` expects {} payload(s), found {}",
+                    self.enum_info(new_index).variants[variant_index].0,
+                    payload_types.len(),
+                    args.len()
+                ),
+                span,
+            );
+        }
+        for ((arg, arg_ty), expected) in args.iter().zip(&arg_types).zip(&payload_types) {
+            if !compatible(*expected, *arg_ty) {
+                self.error(
+                    "E0223",
+                    format!(
+                        "payload expects `{}`, found `{}`",
+                        expected.name(),
+                        arg_ty.name()
+                    ),
+                    arg.span(),
+                );
+            }
+        }
+        Type::Enum(new_index)
+    }
+
     /// `match target { Pattern => body, ... }`: the target must be an enum,
     /// every variant must be covered exactly once (`_` covers the rest),
     /// pattern bindings get the payload types, and all arm bodies must
@@ -1530,6 +1785,16 @@ impl<'a> Checker<'a> {
         fields: &[(String, Span, Expr)],
         span: Span,
     ) -> Type {
+        // A generic struct: infer each type param from the field value
+        // expressions, instantiate, then check against the instantiation.
+        if self.generic_structs.contains_key(struct_name) {
+            return self.check_generic_struct_literal(
+                struct_name,
+                struct_span,
+                fields,
+                span,
+            );
+        }
         let index = match self.struct_table.iter().position(|s| s.name == struct_name) {
             Some(index) => index,
             None => {
@@ -1542,7 +1807,6 @@ impl<'a> Checker<'a> {
                 return Type::Unknown;
             }
         };
-
         // Every declared field must appear exactly once with a checked value.
         let declared = self.struct_info(index).fields.clone();
         let mut seen: Vec<&str> = Vec::new();
@@ -1590,6 +1854,137 @@ impl<'a> Checker<'a> {
             }
         }
         Type::Struct(index)
+    }
+
+    /// A generic struct literal: infer params from field value types,
+    /// instantiate, and check the literal against the instantiation's
+    /// concrete field types (the same E0211/E0212/E0213/E0404 rules).
+    fn check_generic_struct_literal(
+        &mut self,
+        struct_name: &str,
+        struct_span: Span,
+        fields: &[(String, Span, Expr)],
+        span: Span,
+    ) -> Type {
+        let symbolic = self.generic_structs[struct_name].clone();
+        // Infer: field symbol naming a type param is solved from the value
+        // expression's type.
+        let mut substitution: HashMap<String, Type> = HashMap::new();
+        for (field, _, value) in fields {
+            let Some((_, symbol)) = symbolic.iter().find(|(name, _)| name == field) else {
+                continue;
+            };
+            if !self.generic_param_of(struct_name, symbol) {
+                continue;
+            }
+            let value_ty = self.check_expr(value);
+            if !value_ty.is_unknown() {
+                substitution.insert(symbol.clone(), value_ty);
+            }
+        }
+        let unsolved: Vec<String> = self
+            .generic_param_names(struct_name)
+            .into_iter()
+            .filter(|p| !substitution.contains_key(p))
+            .collect();
+        if !unsolved.is_empty() {
+            self.error_with_help(
+                "E0950",
+                format!(
+                    "cannot infer type parameter{} {} of struct `{struct_name}` from the fields",
+                    if unsolved.len() == 1 { "" } else { "s" },
+                    unsolved.join(", "),
+                ),
+                struct_span,
+                "use a field value whose type determines the type parameter",
+            );
+            return Type::Unknown;
+        }
+        let arg_list: Vec<Type> = self
+            .generic_param_names(struct_name)
+            .iter()
+            .map(|p| substitution[p])
+            .collect();
+        let instantiated = self.instantiate_struct(struct_name, &arg_list);
+        let index = match instantiated {
+            Type::Struct(index) => index,
+            _ => return Type::Unknown,
+        };
+
+        // Same field checks as the concrete path, against the instantiation.
+        let declared = self.struct_info(index).fields.clone();
+        let mut seen: Vec<&str> = Vec::new();
+        for (field, field_span, value) in fields {
+            let field_ty = match declared.iter().find(|(name, _)| name == field) {
+                Some((_, field_ty)) => *field_ty,
+                None => {
+                    self.error(
+                        "E0213",
+                        format!("struct `{struct_name}` has no field `{field}`"),
+                        *field_span,
+                    );
+                    continue;
+                }
+            };
+            if seen.contains(&field.as_str()) {
+                self.error(
+                    "E0211",
+                    format!("field `{field}` is specified more than once"),
+                    *field_span,
+                );
+            }
+            seen.push(field);
+            // Inferred fields were already checked above; only check the
+            // values of fields that did not contribute an inference.
+            let contributes = symbolic
+                .iter()
+                .find(|(name, _)| name == field)
+                .map(|(_, symbol)| self.generic_param_of(struct_name, symbol))
+                .unwrap_or(false);
+            if !contributes {
+                let value_ty = self.check_expr(value);
+                if !value_ty.is_unknown() && value_ty != field_ty {
+                    self.error(
+                        "E0404",
+                        format!(
+                            "field `{field}` expects `{}`, found `{}`",
+                            field_ty.name(),
+                            value_ty.name()
+                        ),
+                        value.span(),
+                    );
+                }
+            }
+        }
+        for (name, _) in &declared {
+            if !seen.contains(&name.as_str()) {
+                self.error(
+                    "E0212",
+                    format!("struct literal is missing field `{name}`"),
+                    span,
+                );
+            }
+        }
+        Type::Struct(index)
+    }
+
+    /// Whether `symbol` is one of the generic's type params.
+    fn generic_param_of(&self, base: &str, symbol: &str) -> bool {
+        // A generic struct's params are recoverable from its symbolic
+        // fields only when a field references them; keep the declared list
+        // on the checker instead of guessing.
+        self.declared_type_params
+            .get(base)
+            .map(|params| params.iter().any(|p| p == symbol))
+            .unwrap_or(false)
+    }
+
+    /// The declared type-param names of a generic, in order.
+    fn generic_param_names(&self, base: &str) -> Vec<String> {
+        self.declared_type_params
+            .get(base)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// `p.x = value`: the target must be a mutable struct binding and the
@@ -1732,7 +2127,33 @@ impl<'a> Checker<'a> {
         // Checked before functions: variant and function names cannot clash
         // (E0221/E0302 both fire on duplicates of the same name).
         if let Some((enum_index, variant_index)) = self.find_variant(callee) {
+            // A generic enum: infer type params from the payload expression
+            // types, instantiate, then check payloads against the
+            // instantiation.
+            let enum_name = self.enum_info(enum_index).name.clone();
+            if let Some(params) = self.declared_type_params.get(&enum_name).cloned() {
+                return self.check_generic_enum_constructor(
+                    enum_name,
+                    params,
+                    enum_index,
+                    variant_index,
+                    args,
+                    callee_span,
+                );
+            }
             return self.check_constructor_payloads(enum_index, variant_index, args, callee_span);
+        }
+        // A variant of a generic enum (not yet in the concrete table).
+        if let Some((base, variant_index)) = self.find_generic_variant(callee) {
+            let params = self.declared_type_params[&base].clone();
+            return self.check_generic_enum_constructor(
+                base,
+                params,
+                usize::MAX,
+                variant_index,
+                args,
+                callee_span,
+            );
         }
 
         // Struct arguments move into the call (ADR-0005); copy-type
@@ -2953,6 +3374,57 @@ fn main() {
         assert_eq!(
             codes("fn maybe<T>(c: Bool, v: T) -> T {\nif c {\nreturn v\n}\n}\nfn main() {\nprint(maybe(true, 1))\n}"),
             vec!["E0405"]
+        );
+    }
+
+    #[test]
+    fn generic_struct_construct_and_fields() {
+        ok(
+            "struct Pair<A, B> {\nfirst: A,\nsecond: B\n}\nfn main() {\nlet p = Pair { first: 1, second: \"s\" }\nprint(p.first)\nprint(p.second)\n}",
+        );
+    }
+
+    #[test]
+    fn generic_struct_field_errors() {
+        // Unknown field (E0213): both params still infer, so the
+        // instantiation succeeds and the unknown-field error is the only
+        // diagnostic.
+        assert_eq!(
+            codes("struct Pair<A, B> {\nfirst: A,\nsecond: B\n}\nfn main() {\nlet p = Pair { first: 1, second: true, third: 2 }\nprint(p.first)\n}"),
+            vec!["E0213"]
+        );
+        // Missing field: B cannot infer from the remaining fields, so the
+        // inference error (E0950) reports first.
+        assert_eq!(
+            codes("struct Pair<A, B> {\nfirst: A,\nsecond: B\n}\nfn main() {\nlet p = Pair { first: 1 }\nprint(p.first)\n}"),
+            vec!["E0950"]
+        );
+    }
+
+    #[test]
+    fn generic_enum_construct_and_match() {
+        ok(
+            "enum Option<T> {\nSome(T),\nNone\n}\nfn main() {\nlet o = Some(5)\nmatch o {\nSome(v) => print(v),\nNone => print(0)\n}\n}",
+        );
+    }
+
+    #[test]
+    fn generic_enum_payload_mismatch_is_reported() {
+        // `Some("s")` instantiates Option__Str; matching the bound value
+        // against Int arithmetic surfaces E0400 via normal checking.
+        assert_eq!(
+            codes("enum Option<T> {\nSome(T),\nNone\n}\nfn main() {\nlet o = Some(\"s\")\nmatch o {\nSome(v) => print(v + 1),\nNone => print(0)\n}\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn moves_through_generic_struct_field() {
+        // A generic struct instance is a struct type: it moves (rebinding),
+        // and using the moved binding is E0900. Field reads copy.
+        assert_eq!(
+            codes("struct Inner {\nx: Int\n}\nstruct Box<A> {\ninner: A\n}\nfn main() {\nlet i = Inner { x: 1 }\nlet b = Box { inner: i }\nlet c = b\nprint(b.inner.x)\nprint(c.inner.x)\n}"),
+            vec!["E0900"]
         );
     }
 }
