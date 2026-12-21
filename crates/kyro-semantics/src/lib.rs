@@ -138,7 +138,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         instantiated_types: HashMap::new(),
         pending_instantiations: Vec::new(),
         substitution: HashMap::new(),
-        current_function: "",
+        current_function: String::new(),
         current_return: Type::Unit,
         loop_depth: 0,
         diagnostics: Vec::new(),
@@ -220,6 +220,8 @@ struct FnSig {
 /// substitution that produced it, checked after the whole concrete program.
 #[derive(Clone)]
 struct PendingInstantiation {
+    /// Base generic name (`id`); looks up `generics` at drain time.
+    base: String,
     mangled: String,
     substitution: HashMap<String, Type>,
 }
@@ -272,7 +274,7 @@ struct Checker<'a> {
     /// Type-param name -> concrete type, active while checking one
     /// instantiation's body.
     substitution: HashMap<String, Type>,
-    current_function: &'a str,
+    current_function: String,
     current_return: Type,
     /// How many `while` bodies the checker is inside; `break`/`continue`
     /// are only legal when this is positive.
@@ -595,14 +597,174 @@ impl<'a> Checker<'a> {
     }
 
     /// Check one queued instantiation: register the mangled signature and
-    /// check the body under the substitution (Task 3 fills this in).
-    fn check_instantiated(&mut self, _pending: PendingInstantiation) {}
+    /// check the body under its substitution.
+    fn check_instantiated(&mut self, pending: PendingInstantiation) {
+        let Some(generic) = self.generics.get(&pending.base).cloned() else {
+            return;
+        };
+        let saved_substitution =
+            std::mem::replace(&mut self.substitution, pending.substitution.clone());
+        let saved_function = std::mem::take(&mut self.current_function);
+        let saved_return = self.current_return;
+
+        // Build the concrete signature by resolving the declaration's
+        // annotation under the substitution.
+        let mut params = Vec::new();
+        for param in &generic.decl.params {
+            let ty = self.resolve_type(&param.ty);
+            params.push((param.name.clone(), ty));
+        }
+        let ret = match &generic.decl.return_type {
+            Some(ty) => self.resolve_type(ty),
+            None => Type::Unit,
+        };
+        self.functions.insert(
+            pending.mangled.clone(),
+            FnSig {
+                params,
+                ret,
+                name_span: generic.decl.name_span,
+                ret_span: generic
+                    .decl
+                    .return_type
+                    .as_ref()
+                    .map(|t| t.span),
+            },
+        );
+
+        // Check the body with the substitution active and the current
+        // function set to the mangled name, so errors point at the
+        // instantiation.
+        self.current_function = pending.mangled.clone();
+        self.current_return = ret;
+
+        self.scopes.push(HashMap::new());
+        let signature = self.functions.get(&pending.mangled).cloned();
+        if let Some(signature) = signature {
+            for (name, ty) in &signature.params {
+                self.declare(
+                    name,
+                    Binding {
+                        ty: *ty,
+                        mutable: false,
+                        moved: false,
+                    },
+                );
+            }
+        }
+        self.check_block(&generic.decl.body);
+        self.scopes.pop();
+
+        if ret.is_value() && !block_always_returns(&generic.decl.body) {
+            self.error_with_help(
+                "E0405",
+                format!(
+                    "function `{}` must return `{}` on every path",
+                    pending.mangled,
+                    ret.name()
+                ),
+                generic.decl.name_span,
+                "add a `return` at the end of the function or an `else` branch",
+            );
+        }
+
+        self.substitution = saved_substitution;
+        self.current_function = saved_function;
+        self.current_return = saved_return;
+    }
+
+    /// Solve a generic call: check arity, infer type params from argument
+    /// types, register the instantiation, and return the instantiated
+    /// return type.
+    fn check_generic_call(
+        &mut self,
+        generic: &GenericFn,
+        callee: &str,
+        callee_span: Span,
+        args: &[Expr],
+        arg_types: &[Type],
+    ) -> Type {
+        if args.len() != generic.decl.params.len() {
+            self.error(
+                "E0300",
+                format!(
+                    "`{callee}` expects {} argument(s), found {}",
+                    generic.decl.params.len(),
+                    args.len()
+                ),
+                callee_span,
+            );
+            return Type::Unknown;
+        }
+
+        // Infer: each param annotation naming a type param is solved from
+        // the corresponding argument's concrete type.
+        let mut substitution: HashMap<String, Type> = HashMap::new();
+        for (param, arg_ty) in generic.decl.params.iter().zip(arg_types) {
+            let name = param.ty.name.as_str();
+            if generic.type_params.iter().any(|p| p == name)
+                && !arg_ty.is_unknown()
+            {
+                substitution.insert(name.to_string(), *arg_ty);
+            }
+        }
+
+        let unsolved: Vec<&str> = generic
+            .type_params
+            .iter()
+            .map(|p| p.as_str())
+            .filter(|p| !substitution.contains_key(*p))
+            .collect();
+        if !unsolved.is_empty() {
+            self.error_with_help(
+                "E0950",
+                format!(
+                    "cannot infer type parameter{} {} of `{callee}` from the arguments",
+                    if unsolved.len() == 1 { "" } else { "s" },
+                    unsolved.join(", "),
+                ),
+                callee_span,
+                "annotate the parameter with a concrete type annotation, or add an argument whose type determines it",
+            );
+            return Type::Unknown;
+        }
+
+        // Order the args by declaration order for the mangled name.
+        let arg_list: Vec<Type> = generic
+            .type_params
+            .iter()
+            .map(|p| substitution[p])
+            .collect();
+        let mangled = mangled_name(
+            callee,
+            &arg_list,
+            (&self.struct_table, &self.enum_table),
+        );
+        // The instantiated return type: resolve the declaration's return
+        // annotation under this substitution.
+        let saved = std::mem::replace(&mut self.substitution, substitution.clone());
+        let ret = match &generic.decl.return_type {
+            Some(ty) => self.resolve_type(ty),
+            None => Type::Unit,
+        };
+        self.substitution = saved;
+
+        if !self.instantiated_fns.contains_key(&mangled) {
+            self.instantiated_fns.insert(mangled.clone(), ());
+            self.pending_instantiations.push(PendingInstantiation {
+                base: callee.to_string(),
+                mangled,
+                substitution,
+            });
+        }
+        ret
+    }
 
     fn check_function(&mut self, function: &'a FnDecl) {
         let Some(signature) = self.functions.get(function.name.as_str()).cloned() else {
             return;
         };
-        self.current_function = function.name.as_str();
+        self.current_function = function.name.as_str().to_string();
         self.current_return = signature.ret;
 
         self.scopes.push(HashMap::new());
@@ -1627,6 +1789,9 @@ impl<'a> Checker<'a> {
 
         let signature = self.functions.get(callee).cloned();
         let Some(signature) = signature else {
+            if let Some(generic) = self.generics.get(callee).cloned() {
+                return self.check_generic_call(&generic, callee, callee_span, args, &arg_types);
+            }
             self.error_with_help(
                 "E0301",
                 format!("`{callee}` is not a function"),
@@ -2735,6 +2900,59 @@ fn main() {
         assert_eq!(
             codes("enum E<T, T> {\nV(T)\n}\nfn main() {}"),
             vec!["E0952"]
+        );
+    }
+
+    #[test]
+    fn identity_instantiates_and_checks() {
+        ok(
+            "fn id<T>(x: T) -> T {\nreturn x\n}\nfn main() {\nprint(id(1))\nprint(id(\"s\"))\n}",
+        );
+    }
+
+    #[test]
+    fn generic_body_errors_point_at_instantiation() {
+        // T = String: `x + 1` is String + Int, an operator mismatch at the
+        // instantiation. (The plan's `bad(1)` is Int + Int, which is legal.)
+        assert_eq!(
+            codes("fn bad<T>(x: T) -> T {\nreturn x + 1\n}\nfn main() {\nprint(bad(\"s\"))\n}"),
+            vec!["E0400"]
+        );
+    }
+
+    #[test]
+    fn cannot_infer_reports_e0950() {
+        let diagnostics = check_src("fn f<T>(x: Int) -> Int {\nreturn x\n}\nfn main() {\nprint(f(1))\n}");
+        assert_eq!(diagnostics[0].code, "E0950");
+        assert!(
+            diagnostics[0].help.as_deref().unwrap_or("").contains("annotation"),
+            "help should suggest an annotation: {:?}",
+            diagnostics[0].help
+        );
+    }
+
+    #[test]
+    fn partially_solved_params_report_e0950() {
+        // Without turbofish there is no way to name all type args at a call
+        // site; a substitution that solves only some params is still E0950.
+        assert_eq!(
+            codes("fn f<T, U>(x: T) -> Int {\nreturn 0\n}\nfn main() {\nprint(f(1))\n}"),
+            vec!["E0950"]
+        );
+    }
+
+    #[test]
+    fn recursive_generic_terminates() {
+        ok(
+            "fn fact<T>(n: Int, acc: T) -> T {\nif n <= 0 {\nreturn acc\n}\nreturn fact(n - 1, acc)\n}\nfn main() {\nprint(fact(5, 1))\n}",
+        );
+    }
+
+    #[test]
+    fn return_path_checked_per_instantiation() {
+        assert_eq!(
+            codes("fn maybe<T>(c: Bool, v: T) -> T {\nif c {\nreturn v\n}\n}\nfn main() {\nprint(maybe(true, 1))\n}"),
+            vec!["E0405"]
         );
     }
 }
