@@ -1,0 +1,14 @@
+// Modules: `import name` loads `name.kyro` from this directory and makes its
+// functions, structs, enums, and methods usable by plain name.
+
+import math_utils
+import shapes
+
+fn main() {
+    print(double(21))
+    print(cube(3))
+
+    let p = origin()
+    print(p.x)
+    print(p.distance())
+}

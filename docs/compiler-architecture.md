@@ -4,12 +4,13 @@
 
 ```text
 source (.kyro)
-  -> kyro-lexer        tokens + lexical diagnostics
-  -> kyro-parser       AST + syntax diagnostics          (uses kyro-ast)
-  -> kyro-semantics    name resolution + type checking   [milestone 2]
-  -> kyro-ir           typed, validated Kyro IR          [milestone 3]
-  -> kyro-codegen-llvm Kyro IR -> textual LLVM IR        [milestone 4]
-  -> clang driver      object file + link                [milestone 4]
+  -> kyro-parser::load  read entry file, follow imports, merge into one Program
+  -> kyro-lexer         tokens + lexical diagnostics (per file)
+  -> kyro-parser        AST + syntax diagnostics          (uses kyro-ast)
+  -> kyro-semantics     name resolution + type checking   [milestone 2]
+  -> kyro-ir            typed, validated Kyro IR          [milestone 3]
+  -> kyro-codegen-llvm  Kyro IR -> textual LLVM IR        [milestone 4]
+  -> clang driver       object file + link                [milestone 4]
   -> native executable
 ```
 
@@ -20,19 +21,19 @@ the installed `clang` (LLVM 17.0.6) to produce a native executable. The IR
 evaluator inside `kyro-ir` remains a test oracle, not a supported path:
 
 ```text
-source -> lexer -> parser -> kyro-semantics -> kyro-interpreter (kyro run)
-                                            \-> kyro-ir (lower + validate)
-                                                \-> kyro-codegen-llvm -> clang (kyro build)
+source -> load (imports) -> lexer -> parser -> kyro-semantics -> kyro-interpreter (kyro run)
+                                                             \-> kyro-ir (lower + validate)
+                                                                 \-> kyro-codegen-llvm -> clang (kyro build)
 ```
 
 ## Crates and responsibilities
 
 | Crate | Responsibility | Depends on |
 |-------|----------------|------------|
-| `kyro-diagnostics` | `Span`, `Diagnostic`, line/column mapping, text rendering | — |
+| `kyro-diagnostics` | `Span` (with file index), `Diagnostic`, line/column mapping, text rendering across files | — |
 | `kyro-lexer` | tokens, literal decoding, lexical diagnostics | diagnostics |
 | `kyro-ast` | untyped syntax tree with spans | diagnostics |
-| `kyro-parser` | recursive-descent statements, Pratt expressions, error recovery | ast, diagnostics, lexer |
+| `kyro-parser` | recursive-descent statements, Pratt expressions, error recovery; multi-file loader (`load`) | ast, diagnostics, lexer |
 | `kyro-semantics` | name resolution, scopes, type checking, return-path analysis | ast, diagnostics |
 | `kyro-interpreter` | executable semantics (`kyro run`); shared `Value`/`ValueType`/`apply_binary`/`apply_unary` | ast, diagnostics |
 | `kyro-ir` | lowering, typed IR, validator (E0700–E0711), temporary IR evaluator | ast, diagnostics, interpreter |
@@ -66,14 +67,20 @@ Planned crates (not created until they have a defined responsibility):
 
 `kyro-cli::frontend`:
 
-1. `kyro_lexer::lex(source)` — if any diagnostic, render them and stop.
-2. `kyro_parser::parse(&tokens)` — if any diagnostic, render them and stop.
-3. `kyro_semantics::check(&program)` — if any diagnostic, render them and
-   stop. Name resolution, typing, and return-path errors are reported here.
-4. Hand the checked `Program` to the next stage (`kyro run`: interpreter;
-   later: Kyro IR lowering).
+1. read the entry file, then `kyro_parser::load` — follows `import`
+   declarations breadth-first, loads each `name.kyro` from the importing
+   file's directory (diamond-safe, cycle-checked E0251, missing module
+   E0250), and merges all files into one `Program`. Spans are stamped with a
+   per-file index (`kyro_diagnostics::set_file`) so later diagnostics point
+   at the right file.
+2. `kyro_semantics::check(&program)` — if any diagnostic, render it against
+   the span's file via `render_files` and stop. Name resolution, typing, and
+   return-path errors are reported here; duplicate definitions across files
+   surface here as E0302-class errors.
+3. Hand the checked `Program` plus the `(path, source)` table to the next
+   stage (`kyro run`: interpreter; `kyro build`: Kyro IR lowering).
 
-`kyro check` stops after step 3 and never executes the program. Because the
+`kyro check` stops after step 2 and never executes the program. Because the
 checker runs before anything is interpreted, a program with a type error
 produces no partial output even under `kyro run`.
 

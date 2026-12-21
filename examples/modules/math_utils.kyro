@@ -1,0 +1,10 @@
+// math_utils.kyro — plain functions, usable from any file that imports this
+// module by its file name.
+
+fn double(x: Int) -> Int {
+    return x * 2
+}
+
+fn cube(x: Int) -> Int {
+    return x * x * x
+}

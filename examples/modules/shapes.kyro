@@ -1,0 +1,13 @@
+// shapes.kyro — structs, impl blocks, and constructors work across files too.
+
+struct Point { x: Float, y: Float }
+
+impl Point {
+    fn distance(self) -> Float {
+        return sqrt(self.x * self.x + self.y * self.y)
+    }
+}
+
+fn origin() -> Point {
+    return Point { x: 0.0, y: 0.0 }
+}

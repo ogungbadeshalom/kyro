@@ -3,8 +3,8 @@
 Kyro is a performance-first, statically typed programming language compiled
 ahead of time to native machine code through LLVM.
 
-**Status: native compiler with structs, enums, methods, and value-semantics
-enforcement (milestone 11).** The
+**Status: native compiler with structs, enums, methods, modules, and
+value-semantics enforcement (milestone 12).** The
 front end —
 lexer, parser, static type checker — works, programs run on a tree-walking
 interpreter, every program lowers to a validated typed IR that is proven to
@@ -16,7 +16,8 @@ and `loop` with `break`/`continue`, built-in functions (`abs`, `min`, `max`,
 `sqrt`, `floor`, `ceil`, `len`), structs (declarations, literals, field
 access and assignment, struct parameters and struct-returning functions),
 enums with payloads, an exhaustive `match` expression with guards, methods
-(`impl` blocks), and one-owner move semantics —
+(`impl` blocks), multi-file programs (`import name`), and one-owner move
+semantics —
 use-after-move is a compile-time error.
 There is no
 memory-safety guarantee yet.
@@ -48,6 +49,19 @@ fn main() {
     let p = Point { x: 10, y: 20 }
     let result = add(p.x, p.y)
     print(result)
+}
+```
+
+Programs can span multiple files: `import name` (at the top of the file)
+loads `name.kyro` from the same directory and makes its functions, structs,
+enums, and methods usable by plain name. See `examples/modules/`:
+
+```kyro
+// main.kyro
+import math_utils
+
+fn main() {
+    print(double(21))   // from math_utils.kyro
 }
 ```
 

@@ -17,3 +17,7 @@ Task 3: complete (commits ad787ba, tests: cargo test --workspace → 229/229)
 Ruling: Task 4 — Kyro has no implicit trailing-expression returns (spec 4.3: explicit `return` required on every path, E0405). Initial loader fixtures used expression bodies like `fn double(x: Int) -> Int { x * 2 }` and failed E0405 on the single-file path too; fixtures corrected to explicit `return`. Not a compiler bug. Cost if wrong: fixtures are the only loss; no production code changed.
 Ruling: Task 4 — mid-task `git checkout ad787ba -- crates/kyro-parser/src/lib.rs` (for a failed experiment) reverted the `mod load;` wiring; re-added it. Lesson: don't checkout lib.rs to test old behavior; use a scratch crate instead.
 Task 4: complete (commits b089e31, tests: cargo test --workspace → 236/236)
+
+Ruling: Task 5 — an unreadable entry file keeps its long-standing "kyro: cannot read" CLI error (distinct from an import's E0250); load gained `load_entry(path, &source)` so the CLI pre-reads the entry file. Existing test `missing_file_is_reported` pins this.
+Ruling: Task 5 — load-time diagnostics (E0250/E0251/parse errors in imports) render message+help only, without source context, because the loader doesn't return sources on error; the messages carry file paths. Full span rendering stays for post-check diagnostics, which is where spans matter.
+Task 5: complete (commits 94bd635, tests: cargo test --workspace → 240/240)

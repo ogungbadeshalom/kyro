@@ -23,7 +23,11 @@ fn main() {
 
 - `main` takes no parameters and declares no return type (or `-> Unit`).
 - Functions may be declared in any order; mutual recursion is allowed.
-- Function names must be unique (`E0302`).
+- Function names must be unique across the whole program, including imported
+  files (`E0302`).
+- **Modules (Milestone 12)**: a program may span several files. `import name`
+  at the top of a file loads `name.kyro` from the same directory and merges
+  its top-level items into the program (see §10).
 
 ## 2. Lexical structure
 
@@ -33,8 +37,8 @@ fn main() {
 - **Identifiers**: ASCII letter or `_`, followed by ASCII letters, digits, or
   `_`.
 - **Keywords (implemented)**: `fn struct enum impl match let var return if
-  else while for in break continue loop true false`.
-- **Keywords (reserved, rejected with `E0202`)**: `import pub const`.
+  else while for in break continue loop true false import`.
+- **Keywords (reserved, rejected with `E0202`)**: `pub const`.
 - **New operators**: `=>` separates a match pattern from its arm body. The
   bare `_` is the wildcard pattern (§6).
 - **Integer literals**: decimal digits with optional `_` separators, must fit
@@ -380,16 +384,53 @@ Values print as: `Int` in decimal; `Float` in shortest round-trip form without
 a forced `.0` (`1.0` prints as `1`); `Bool` as `true`/`false`; `String`
 verbatim; `Char` as itself; `Unit` as `()`.
 
-## 10. Execution model (current)
+## 10. Modules and imports (Milestone 12)
+
+A Kyro program may span multiple files. One file is the entry point (the one
+named on the command line); it and everything it transitively imports are
+merged into one program before name resolution.
+
+```kyro
+// main.kyro
+import math_utils
+import shapes
+
+fn main() {
+    print(double(21))
+    let p = origin()
+    print(p.distance())
+}
+```
+
+- **Syntax**: `import name` — one module per line, at the top of the file,
+  before any other top-level item (`E0200` otherwise).
+- **Resolution**: `name` names `name.kyro` in the same directory as the
+  importing file. Imports are transitive: if `a` imports `b` and `b` imports
+  `c`, then `a` can use `b`'s and `c`'s items.
+- **Visibility**: everything is public. There is no `pub` keyword and no
+  selective import.
+- **No qualified names**: items are used by plain name (`double(21)`), as if
+  declared in the importing file.
+- **Diamond imports are safe**: a module imported by two files is loaded once.
+- **Cycles** are errors (`E0251`); a missing module file is `E0250` with the
+  expected path in the help text.
+- **Name collisions** across files are duplicate-definition errors (`E0302`
+  for functions, `E0211` for structs, `E0221`-class for enums and methods).
+- `main` must exist exactly once, in the entry file (`E0500` otherwise).
+- Diagnostics from any file point at that file's name and source line.
+
+## 11. Execution model (current)
 
 `kyro run` runs the program through the full front end, then interprets it:
 
-1. Lexer and parser — lexical and syntax errors stop the pipeline.
-2. `kyro-semantics` — resolves names, checks scopes, annotations, call
+1. Loader — reads the entry file and every transitively imported file
+   (Milestone 12), merging them into one program.
+2. Lexer and parser — lexical and syntax errors stop the pipeline.
+3. `kyro-semantics` — resolves names, checks scopes, annotations, call
    signatures, argument types, return types, return paths on every branch,
    operator operand types, and the `main` signature. Any diagnostic stops the
    pipeline; nothing is executed.
-3. Tree-walking interpreter — executes the checked program.
+4. Tree-walking interpreter — executes the checked program.
 
 ```text
 $ kyro check main.kyro     # lex + parse + static checks, nothing executed
@@ -426,9 +467,9 @@ Notes:
 - A function call's result may be discarded; `Unit` results cannot be used as
   operands (`E0400`).
 
-## 11. Not implemented (planned)
+## 12. Not implemented (planned)
 
-arrays, slices, tuples, modules/imports, generics, traits, closures,
+arrays, slices, tuples, generics, traits, closures,
 first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
 FFI. (Static type checking is implemented as of Milestone 2; `break`/
@@ -441,6 +482,7 @@ compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9;
 plain enums and the match expression as of Milestone 10a; enum payloads
 (constructors, pattern bindings) as of Milestone 10b; match guards as of
 Milestone 10.1; methods (`impl` blocks, desugared `Type__method`) as of
-Milestone 11.)
+Milestone 11; modules and imports as of Milestone 12. Not yet: selective
+imports, qualified names (`mod::item`), `pub`, packages.)
 
 See [roadmap.md](roadmap.md).

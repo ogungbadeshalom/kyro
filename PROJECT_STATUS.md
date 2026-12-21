@@ -4,7 +4,7 @@ Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 11 — methods: complete.**
+**Milestone 12 — modules and imports: complete.**
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -83,7 +83,9 @@ input.
   receiver's flattened field list as first parameter, `recv.method(args)`
   passes the receiver field-wise (a copy — the receiver is never moved),
   and call-result receivers (`make().describe()`) work. Error codes
-  E0240–E0245.
+  E0240–E0245. Modules (Milestone 12): `import name` merges `name.kyro`
+  into one program — transitive, diamond-safe, cycle-checked; spans carry
+  a file index; diagnostics render per file.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -132,15 +134,24 @@ input.
   platform and clang version. Indicative result on this machine: the
   interpreter needs 0.4–4.1 s per suite; native `-O2` finishes in 18–25 ms
   (~25–200x by suite; output identical across all profiles).
-- Examples: `hello_world`, `variables`, `functions`, `control_flow`, each
-  verified by CLI integration tests and by native codegen tests.
+- Examples: `hello_world`, `variables`, `functions`, `control_flow`,
+  `modules`, each verified by CLI integration tests (the native codegen
+  tests cover the earlier four; `modules` is verified manually and by the
+  loader/IR tests).
+- Modules and imports (Milestone 12): multi-file programs. `import name`
+  loads `name.kyro` from the importing file's directory, transitively and
+  diamond-safe; items are public and used by plain name; imports must
+  precede other items (E0200); missing module E0250, import cycle E0251;
+  cross-file duplicates are E0302-class checker errors. Spans carry a file
+  index and diagnostics render against the right file. `kyro run/check/build`
+  all accept multi-file programs.
 - Documentation: language spec, grammar, type system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
   four ADRs (0001 amended for the backend pivot).
 
 ## In-progress features
 
-None. Milestone 11 (methods) is closed.
+None. Milestone 12 (modules) is closed.
 
 ## Not implemented
 
@@ -148,28 +159,29 @@ None. Milestone 11 (methods) is closed.
 - Nested struct fields; struct methods that mutate through `self`
   (`self` is a field-wise copy); associated functions without a receiver;
   `Self` keyword.
-- Arrays, tuples, slices, modules,
-  generics, traits, closures, block comments.
+- Arrays, tuples, slices, selective imports, qualified names (`mod::item`),
+  `pub`, packages, generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP.
 - PGO profile (deferred — needs a two-phase driver and real programs).
 
 ## Test results
 
-`cargo test --workspace` — **221 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **240 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
 |-------|-------|
-| kyro-diagnostics | 5 |
-| kyro-lexer | 18 |
-| kyro-parser | 23 |
+| kyro-diagnostics | 9 |
+| kyro-lexer | 19 |
+| kyro-parser (lib) | 26 |
+| kyro-parser (loader) | 7 |
 | kyro-semantics | 57 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness + validator) | 39 |
+| kyro-ir (faithfulness + validator + modules) | 41 |
 | kyro-codegen-llvm (native execution) | 13 |
 | kyro-codegen-llvm (unit) | 5 |
-| kyro-cli (integration) | 20 |
+| kyro-cli (integration) | 24 |
 
 ## Performance measurements
 

@@ -16,7 +16,7 @@ records the evidence.
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
-| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); rest planned |
+| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
 | 13 | Desktop framework | after foundation | out of scope |
@@ -246,6 +246,18 @@ Acceptance evidence:
       desugared-name clash, E0245 unknown impl type. Codegen unchanged
       (methods are plain functions after desugaring). Faithfulness tests
       cover interpreter vs IR vs native.
+- [x] M12: modules and imports (design:
+      `docs/superpowers/specs/2026-12-21-modules-design.md`). `import name`
+      at the top of a file loads `name.kyro` from the importing file's
+      directory (breadth-first, transitive, diamond-safe); everything is
+      public and used by plain name; imports must precede other top-level
+      items (`E0200`); missing module `E0250`, import cycle `E0251`;
+      cross-file duplicates surface as E0302-class errors through the
+      existing checker. Spans carry a file index
+      (`kyro_diagnostics::set_file`); diagnostics render against the right
+      file via `render_files`. `kyro run/check/build` all accept multi-file
+      programs. Faithfulness tests cover interpreter vs IR on imported
+      functions and imported structs with methods.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

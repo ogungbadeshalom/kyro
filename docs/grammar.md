@@ -4,7 +4,9 @@ EBNF for the subset accepted by `kyro-parser`. Terminal tokens
 come from `kyro-lexer`.
 
 ```ebnf
-program     = { NEWLINE } { ( function | struct_decl | enum_decl | impl_decl ) { NEWLINE } } EOF ;
+program     = { NEWLINE } { import_decl } { ( function | struct_decl | enum_decl | impl_decl ) { NEWLINE } } EOF ;
+
+import_decl = "import" IDENT NEWLINE* ;
 
 impl_decl   = "impl" IDENT "{" NEWLINE* { method_decl } "}" NEWLINE* ;
 method_decl = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
@@ -103,8 +105,12 @@ and `enum`/`match`/`=>`/`_` (Milestone 10) are now part of the language.
   `_` lexes as the wildcard token, and `_`-prefixed identifiers remain
   ordinary identifiers.
 
-Not in the grammar yet: `import`, `pub`, `const`, module paths, method
+Not in the grammar yet: `pub`, `const`, module paths (`mod::item`),
+selective imports, method
 calls, array and
 tuple types, generic parameters. (`struct` declarations, struct
 literals, and field access joined the language in Milestone 7; `enum`
-declarations and the `match` expression in Milestone 10.)
+declarations and the `match` expression in Milestone 10; `import`
+declarations and multi-file programs in Milestone 12 — `import name`
+must precede all other top-level items and resolves to `name.kyro` in
+the same directory.)
