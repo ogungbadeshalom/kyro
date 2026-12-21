@@ -678,6 +678,7 @@ fn validator_catches_a_missing_terminator() {
     let function = builder.finish();
     let module = kyro_ir::Module {
         functions: vec![function],
+        externs: Vec::new(),
     };
     let diagnostics = validate(&module);
     assert!(
@@ -703,6 +704,7 @@ fn validator_catches_type_mismatch_in_store() {
     let function = builder.finish();
     let module = kyro_ir::Module {
         functions: vec![function],
+        externs: Vec::new(),
     };
     let diagnostics = validate(&module);
     assert!(
@@ -726,6 +728,7 @@ fn validator_catches_an_untyped_slot_reference() {
     let function = builder.finish();
     let module = kyro_ir::Module {
         functions: vec![function],
+        externs: Vec::new(),
     };
     let diagnostics = validate(&module);
     assert!(

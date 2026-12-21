@@ -43,6 +43,14 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         let params = function.params.iter().map(|p| p.ty).collect();
         signatures.insert(function.name.clone(), (params, function.rets.clone()));
     }
+    // Extern declarations: host functions with no body. Their signatures
+    // must register so calls to them validate like any other call.
+    for extern_sig in &module.externs {
+        signatures.insert(
+            extern_sig.name.clone(),
+            (extern_sig.params.clone(), extern_sig.rets.clone()),
+        );
+    }
     for function in &module.functions {
         validate_function(function, &signatures, &mut diagnostics);
     }

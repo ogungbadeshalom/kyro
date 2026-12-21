@@ -180,6 +180,23 @@ pub struct Function {
 #[derive(Clone, Debug, Default)]
 pub struct Module {
     pub functions: Vec<Function>,
+    /// Host functions (C ABI, no body): registered so calls resolve and
+    /// codegen emits `declare` + links the host library.
+    pub externs: Vec<ExternSig>,
+}
+
+/// The signature of an extern (host-provided) function.
+#[derive(Clone, Debug)]
+pub struct ExternSig {
+    pub name: String,
+    pub params: Vec<ValueType>,
+    pub rets: Vec<ValueType>,
+}
+
+impl Module {
+    pub fn externs(&self) -> &[ExternSig] {
+        &self.externs
+    }
 }
 
 /// Incrementally build one IR function.
@@ -364,6 +381,27 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("floor".to_string(), vec![ValueType::Float]);
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
+    // Extern (host) functions: their signature registers like any other
+    // callee, and the module records it for codegen.
+    let mut externs = Vec::new();
+    for extern_decl in &program.externs {
+        let params: Vec<ValueType> = extern_decl
+            .params
+            .iter()
+            .map(|p| ValueType::from_name(&p.ty.name).unwrap_or(ValueType::Unit))
+            .collect();
+        let rets = vec![extern_decl
+            .return_type
+            .as_ref()
+            .map(|t| ValueType::from_name(&t.name).unwrap_or(ValueType::Unit))
+            .unwrap_or(ValueType::Unit)];
+        signatures.insert(extern_decl.name.clone(), rets.clone());
+        externs.push(ExternSig {
+            name: extern_decl.name.clone(),
+            params,
+            rets,
+        });
+    }
     let mut structs = struct_table(program);
     // Enum values flatten like structs: the tag plus one slot per variant
     // payload, concatenated in variant order (only the active variant's
@@ -539,6 +577,7 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             ));
         }
     }
+    module.externs = externs;
     Ok(module)
 }
 
