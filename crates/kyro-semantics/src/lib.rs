@@ -960,32 +960,55 @@ impl<'a> Checker<'a> {
         let mut has_wildcard = false;
         for arm in arms {
             self.check_pattern(arm, Some(enum_index));
+            // A guard runs with the pattern bindings in scope and must be
+            // Bool. Guarded arms cannot guarantee coverage: when the guard
+            // is false, matching continues with later arms.
+            if let Some(guard) = &arm.guard {
+                let guard_ty = self.check_expr(guard);
+                if !compatible(Type::Bool, guard_ty) {
+                    self.error(
+                        "E0400",
+                        format!(
+                            "`match` guard must be `Bool`, found `{}`",
+                            guard_ty.name()
+                        ),
+                        guard.span(),
+                    );
+                }
+            }
             match &arm.pattern {
                 Pattern::Wildcard { .. } => {
-                    has_wildcard = true;
-                    for flag in covered.iter_mut() {
-                        *flag = true;
+                    if arm.guard.is_none() {
+                        has_wildcard = true;
+                        for flag in covered.iter_mut() {
+                            *flag = true;
+                        }
                     }
                 }
                 Pattern::Variant { name, name_span, .. } => {
-                    if seen_patterns.insert(name.as_str(), ()).is_some() {
+                    // A guarded arm may share a variant with an earlier arm
+                    // (first match wins); only unguarded duplicates are
+                    // unreachable and rejected.
+                    if arm.guard.is_none() && seen_patterns.insert(name.as_str(), ()).is_some() {
                         self.error(
                             "E0221",
                             format!("variant `{name}` is matched more than once"),
                             *name_span,
                         );
                     }
-                    match variant_names.iter().position(|v| v == name) {
-                        Some(index) => covered[index] = true,
-                        None => {
-                            self.error(
-                                "E0226",
-                                format!(
-                                    "enum `{}` has no variant `{name}`",
-                                    self.enum_info(enum_index).name
-                                ),
-                                *name_span,
-                            );
+                    if arm.guard.is_none() {
+                        match variant_names.iter().position(|v| v == name) {
+                            Some(index) => covered[index] = true,
+                            None => {
+                                self.error(
+                                    "E0226",
+                                    format!(
+                                        "enum `{}` has no variant `{name}`",
+                                        self.enum_info(enum_index).name
+                                    ),
+                                    *name_span,
+                                );
+                            }
                         }
                     }
                 }
@@ -1809,6 +1832,32 @@ fn main() {
     })
 }
 ");
+    }
+
+    #[test]
+    fn match_guards_are_checked() {
+        // Guards: pattern if condition => body. A false guard falls through
+        // to later arms; guarded arms do not count toward exhaustiveness.
+        ok("enum Shape { Circle(Float), Rect(Float, Float), Point }\n\nfn area(s: Shape) -> Float {\n    return match s {\n        Circle(r) if r > 10.0 => 100.0\n        Circle(r) => 3.0 * r * r\n        Rect(w, h) => w * h\n        Point => 0.0\n    }\n}\n\nfn main() {\n    print(area(Circle(1.0)))\n}");
+        // A wildcard guard does not cover: without an unguarded fallback
+        // the match is non-exhaustive.
+        assert_eq!(
+            codes("enum Color { Red, Green }\n\nfn main() {\n    let c = Red\n    let s = match c {\n        Red if false => 1\n        _ if false => 0\n    }\n    print(s)\n}"),
+            vec!["E0224", "E0224"]
+        );
+        // Guards must be Bool.
+        assert_eq!(
+            codes("enum Color { Red, Green }\n\nfn main() {\n    let c = Red\n    let s = match c {\n        Red if 1 => 1\n        _ => 0\n    }\n    print(s)\n}"),
+            vec!["E0400"]
+        );
+        // Guard bindings are in scope and typed (a guarded single-variant
+        // match is also non-exhaustive).
+        assert_eq!(
+            codes("enum Shape { Circle(Float) }\n\nfn main() {\n    let s = Circle(1.0)\n    let x = match s {\n        Circle(r) if r + 1 => 1.0\n    }\n    print(x)\n}"),
+            vec!["E0400", "E0224"]
+        );
+        // A guarded duplicate variant arm is legal (first match wins).
+        ok("enum Color { Red, Green }\n\nfn main() {\n    let c = Red\n    let s = match c {\n        Red if false => 1\n        Red => 2\n        _ => 3\n    }\n    print(s)\n}");
     }
 
     #[test]

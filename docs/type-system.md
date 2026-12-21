@@ -85,7 +85,9 @@ on non-enum, E0226 unknown variant.
   arms must be exhaustive (`E0224`) and agree on the result type (`E0400`).
   Pattern-bound payload idents are immutable. A plain enum value is one
   `Int` (the tag) in the IR; payload enums get tag + payload slots laid out
-  in variant order, only the active variant's slots are read.
+  in variant order, only the active variant's slots are read. Guards
+  (`pattern if cond`) must be `Bool` (`E0400`) and do not count toward
+  exhaustiveness — an unguarded fallback is still required.
 
 ## Operators
 

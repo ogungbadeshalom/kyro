@@ -721,27 +721,56 @@ impl<'a> Interpreter<'a> {
                                 .unwrap_or(false)
                         }
                     };
-                    if matched {
-                        // Bind the active variant's payloads for the arm body.
-                        self.scopes.push(HashMap::new());
-                        if let Pattern::Variant { bindings, .. } = &arm.pattern {
-                            for ((binding_name, _), payload) in
-                                bindings.iter().zip(&payloads)
-                            {
-                                if let Some(scope) = self.scopes.last_mut() {
-                                    scope.insert(
-                                        binding_name.clone(),
-                                        Binding {
-                                            value: payload.clone(),
-                                            mutable: false,
-                                        },
-                                    );
-                                }
+                    if !matched {
+                        continue;
+                    }
+                    // Bind the active variant's payloads for the arm body
+                    // and guard.
+                    self.scopes.push(HashMap::new());
+                    if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                        for ((binding_name, _), payload) in
+                            bindings.iter().zip(&payloads)
+                        {
+                            if let Some(scope) = self.scopes.last_mut() {
+                                scope.insert(
+                                    binding_name.clone(),
+                                    Binding {
+                                        value: payload.clone(),
+                                        mutable: false,
+                                    },
+                                );
                             }
                         }
-                        let result = self.expression(&arm.body);
-                        self.scopes.pop();
-                        return result;
+                    }
+                    // A false guard falls through to the later arms.
+                    let guard_holds = match &arm.guard {
+                        None => Ok(true),
+                        Some(guard) => match self.expression(guard)? {
+                            Value::Bool(holds) => Ok(holds),
+                            other => Err(Diagnostic::error(
+                                "E0400",
+                                format!(
+                                    "`match` guard must be `Bool`, found `{}`",
+                                    other.type_name()
+                                ),
+                                guard.span(),
+                            )),
+                        },
+                    };
+                    match guard_holds {
+                        Ok(true) => {
+                            let result = self.expression(&arm.body);
+                            self.scopes.pop();
+                            return result;
+                        }
+                        Ok(false) => {
+                            self.scopes.pop();
+                            continue;
+                        }
+                        Err(diagnostic) => {
+                            self.scopes.pop();
+                            return Err(diagnostic);
+                        }
                     }
                 }
                 // Exhaustiveness is enforced statically; defensive only.

@@ -33,10 +33,14 @@ pub struct VariantDecl {
     pub span: Span,
 }
 
-/// One arm of a `match`: `Pattern => expression`.
+/// One arm of a `match`: `Pattern [if condition] => expression`. A guard
+/// makes the arm conditional: when the pattern matches but the guard is
+/// false, matching continues with the later arms.
 #[derive(Clone, Debug)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    /// `pattern if guard => body`; `None` when the arm has no guard.
+    pub guard: Option<Expr>,
     pub body: Expr,
 }
 

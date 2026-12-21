@@ -4,7 +4,7 @@ Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 10b — enum payloads: complete.**
+**Milestone 10.1 — match guards: complete.**
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -73,7 +73,11 @@ input.
   awareness. Payload enums (Milestone 10b): constructors `Circle(2.0)`
   build tag + payload slots at their layout positions; pattern bindings
   `Circle(r)` read the active variant's payload slots; enum params/args/
-  returns expand field-wise through the M8 multi-value machinery.
+  returns expand field-wise through the M8 multi-value machinery. Match
+  guards (Milestone 10.1): `pattern if condition => body` — guards are
+  `Bool` (`E0400`), run with pattern bindings in scope, and a false guard
+  continues matching with later arms; guarded arms do not count toward
+  exhaustiveness, so an unguarded fallback is still required.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -130,12 +134,12 @@ input.
 
 ## In-progress features
 
-None. Milestone 10b (enum payloads) is closed.
+None. Milestone 10.1 (match guards) is closed.
 
 ## Not implemented
 
 - References, heap allocation, drop order (no value owns heap memory yet).
-- Nested struct fields; struct methods; match guards.
+- Nested struct fields; struct methods.
 - Arrays, tuples, slices, modules,
   generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
@@ -144,7 +148,7 @@ None. Milestone 10b (enum payloads) is closed.
 
 ## Test results
 
-`cargo test --workspace` — **215 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **218 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -152,10 +156,10 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 23 |
-| kyro-semantics | 55 |
+| kyro-semantics | 56 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness + validator) | 37 |
-| kyro-codegen-llvm (native execution) | 11 |
+| kyro-ir (faithfulness + validator) | 38 |
+| kyro-codegen-llvm (native execution) | 12 |
 | kyro-codegen-llvm (unit) | 5 |
 | kyro-cli (integration) | 20 |
 

@@ -511,6 +511,38 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_match_guards() {
+    // Guards: `pattern if condition => body`. A false guard falls through
+    // to later arms; the interpreter, IR evaluator, and native code must
+    // all agree on which arm wins.
+    assert_same_output("\
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Point
+}
+
+fn area(s: Shape) -> Float {
+    return match s {
+        Circle(r) if r > 10.0 => 100.0
+        Circle(r) => 3.0 * r * r
+        Rect(w, h) if w == h => w * h
+        Rect(w, h) => w * h + 1.0
+        Point => 0.0
+    }
+}
+
+fn main() {
+    print(area(Circle(1.0)))
+    print(area(Circle(20.0)))
+    print(area(Rect(3.0, 3.0)))
+    print(area(Rect(3.0, 4.0)))
+    print(area(Point))
+}
+");
+}
+
+#[test]
 fn matches_integer_overflow_error() {
     let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
     assert_eq!(ast_code, "E0402");

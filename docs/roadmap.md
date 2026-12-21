@@ -226,6 +226,13 @@ Acceptance evidence:
       `Circle(r)` read the active variant's payload slots; enum params/
       args/returns expand field-wise through the M8 multi-value machinery;
       match-on-binding reads the tag from the binding's `$tag` slot).
+- [x] M10.1: match guards (`pattern if condition => body`) — guard must be
+      `Bool` (`E0400`), runs with pattern bindings in scope, and a false
+      guard continues matching with later arms. Conservative exhaustiveness:
+      guarded arms do not count as coverage, so an unguarded fallback is
+      still required (`E0224` otherwise); only unguarded duplicate arms are
+      `E0221`. Lowered as a plain branch (guard-false jumps to the next
+      arm), so validator/codegen are unchanged.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

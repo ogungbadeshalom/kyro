@@ -36,7 +36,7 @@ continue    = "continue" ;
 
 expr        = or ;
 match_expr  = "match" expr "{" NEWLINE* { match_arm } "}" ;
-match_arm   = pattern "=>" NEWLINE* expr NEWLINE* [ "," ] NEWLINE* ;
+match_arm   = pattern [ "if" expr ] "=>" NEWLINE* expr NEWLINE* [ "," ] NEWLINE* ;
 pattern     = IDENT [ "(" [ pattern_bindings ] ")" ] | "_" ;
 pattern_bindings = IDENT { "," NEWLINE* IDENT } [ "," ] NEWLINE* ;
 or          = and { "||" NEWLINE* and } ;
@@ -89,7 +89,8 @@ and `enum`/`match`/`=>`/`_` (Milestone 10) are now part of the language.
   to call results (`make(3, 4).x`, supported since Milestone 8).
 
 - Match arms are separated by newlines (commas optional after an arm);
-  `=>` separates pattern from body. `match` is parsed as a primary
+  `=>` separates pattern from body; an arm may carry a guard
+  (`pattern if condition => body`). `match` is parsed as a primary
   expression, so `return match c { ... }` works.
 - Pattern payload bindings (`Circle(x, y)`, M10b) are parsed; a bare
   `_` lexes as the wildcard token, and `_`-prefixed identifiers remain

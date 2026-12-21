@@ -449,10 +449,16 @@ impl<'a> Parser<'a> {
         while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
             let before = self.pos;
             let pattern = self.pattern()?;
+            // Optional guard: `pattern if condition => body`.
+            let guard = if self.eat(TokenKind::If).is_some() {
+                Some(self.expression()?)
+            } else {
+                None
+            };
             self.expect(TokenKind::FatArrow, "`=>`")?;
             self.skip_newlines();
             let body = self.expression()?;
-            arms.push(MatchArm { pattern, body });
+            arms.push(MatchArm { pattern, guard, body });
             self.skip_newlines();
             // Arms are comma- or newline-separated; a trailing comma is fine.
             self.eat(TokenKind::Comma);

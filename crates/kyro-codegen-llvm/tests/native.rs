@@ -273,6 +273,41 @@ fn main() {
 }
 
 #[test]
+fn builds_match_guards_native() {
+    let src = "\
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Point
+}
+
+fn area(s: Shape) -> Float {
+    return match s {
+        Circle(r) if r > 10.0 => 100.0
+        Circle(r) => 3.0 * r * r
+        Rect(w, h) if w == h => w * h
+        Rect(w, h) => w * h + 1.0
+        Point => 0.0
+    }
+}
+
+fn main() {
+    print(area(Circle(1.0)))
+    print(area(Circle(20.0)))
+    print(area(Rect(3.0, 3.0)))
+    print(area(Rect(3.0, 4.0)))
+    print(area(Point))
+}
+";
+    let expected = "3\n100\n9\n13\n0\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-guards.exe"), expected);
+    assert_eq!(
+        native_output(src, "kyro-native-guards.exe"),
+        interpreter_output(src)
+    );
+}
+
+#[test]
 fn builds_builtins_native() {    let src = "\
 fn main() {
     print(abs(-5))

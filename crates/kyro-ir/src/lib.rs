@@ -1227,6 +1227,26 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
+            // A guard splits the arm: pattern matched but guard false means
+            // matching continues with the later arms. The guard runs in the
+            // arm block (bindings in scope); the body lowers into its own
+            // block so the guard branch has somewhere to go.
+            let body_block = if arm.guard.is_some() {
+                let guard = match &arm.guard {
+                    Some(guard) => guard,
+                    None => unreachable!("checked above"),
+                };
+                let guard_value = self.lower_expr(guard);
+                let body_block = self.builder.new_block();
+                self.builder
+                    .branch(guard_value, body_block, next_block, guard.span());
+                Some(body_block)
+            } else {
+                None
+            };
+            if let Some(body_block) = body_block {
+                self.builder.switch_to(body_block);
+            }
             let value = self.lower_expr(&arm.body);
             if !self.builder.is_terminated() {
                 // The result slot is typed by the first stored arm value;

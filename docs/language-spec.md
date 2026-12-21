@@ -271,10 +271,20 @@ fn main() {
 - **Patterns**: a variant name, or `_` (wildcard, conventionally last). A
   pattern naming an unknown variant is `E0226`; matching on a non-enum value
   is `E0225`.
+- **Guards** (Milestone 10.1): an arm may add `pattern if condition => expr`.
+  The arm runs only when the pattern matches **and** the condition is `Bool`
+  true (`E0400` otherwise); guards see the arm's pattern bindings, and a
+  false guard makes matching continue with later arms. Guards are
+  conservative for exhaustiveness: a guarded arm does not count as covering
+  its variant — an unguarded fallback (`_` or an unguarded variant arm) is
+  still required, so `E0224` fires when only guarded arms cover a variant.
+  Only unguarded duplicate variant arms are `E0221`; a guarded arm followed
+  by an unguarded arm for the same variant is legal (first match wins).
 - **Exhaustiveness**: a match must cover every variant of the target's enum
-  (`E0224` names the first missing one). `_` covers everything.
+  (`E0224` names the first missing one). `_` covers everything (unless
+  guarded — see Guards).
 - **Pattern bindings**: pattern idents (payload binding, M10b) are
-  immutable and scoped to the arm body.
+  immutable and scoped to the arm body (guards included).
 - **Enums have value semantics**: they **move** exactly like structs
   (`E0900` on use after move, fresh assignment revives a `var`). In the IR a
   plain enum value is one `Int` slot holding the variant tag, so the
