@@ -175,6 +175,16 @@ input.
   `_` separators, E0103 on bare `0x`) for colors; `examples/paint`
   demonstrates the full draw surface — animated bouncing rects, text,
   lines, click counting, ~60 fps via `kd_frame_wait`.
+- Kyro Desktop Phases 3-5 (layout, components, styling/interaction):
+  `examples/layout` (box-in-box centered layout under resize),
+  `examples/button` (hover/press state machine), `examples/form` (text
+  input via polled key chars + `chr` appending, backspace, Submit with
+  hover/press/submitted states). String building across backends: mixed
+  `String`/`Char` concat (`+`), `chr(Int) -> Char` builtin, native
+  runtime helpers for concat and string comparison (`kyro_str_concat`,
+  `kyro_str_cmp` — previously native `Str + Str` would have added
+  pointers). Host-side (kyro-desktop repo): WM_CHAR queue, focus
+  tracking, and a red/blue-swapped framebuffer packing fixed.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -182,7 +192,8 @@ input.
 
 ## In-progress features
 
-Kyro Desktop Phase 3 (layout) — host-side, in the kyro-desktop repo.
+Kyro Desktop Phase 6 (native OS integration: file dialogs, clipboard,
+system colors) — host-side, in the kyro-desktop repo.
 
 ## Not implemented
 

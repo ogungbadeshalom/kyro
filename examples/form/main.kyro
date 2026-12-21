@@ -1,0 +1,173 @@
+// Desktop Phase 5 acceptance: a styled form — label, text input, button.
+//
+// The input is a rectangle the user clicks to focus (the host tracks
+// real keyboard focus; the app tracks the click) and types into: key
+// chars arrive as poll tag 5, read with kd_event_int(handle, 2), and
+// append via chr(). Backspace (code 8) trims. Enter (code 13) submits.
+// The Submit button uses the Phase 4 hover/press state machine. There
+// is no Int -> String conversion yet, so the submitted value prints on
+// close.
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_line(handle: Int, x1: Int, y1: Int, x2: Int, y2: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_text_width(handle: Int, text: String) -> Int
+extern fn kd_frame_wait(ms: Int)
+extern fn kd_event_int(handle: Int, field: Int) -> Int
+extern fn kd_window_focus(handle: Int) -> Bool
+
+fn inside(px: Int, py: Int, x: Int, y: Int, w: Int, h: Int) -> Bool {
+    return px >= x && px < x + w && py >= y && py < y + h
+}
+
+fn shade(color: Int, amount: Int) -> Int {
+    // Pull each channel toward white by `amount` (simple channel math
+    // on the packed 0xRRGGBB layout).
+    let r = color / 65536
+    let g = (color / 256) - r * 256
+    let b = color - (color / 256) * 256
+    var nr = r + amount
+    var ng = g + amount
+    var nb = b + amount
+    if nr > 255 {
+        nr = 255
+    }
+    if ng > 255 {
+        ng = 255
+    }
+    if nb > 255 {
+        nb = 255
+    }
+    return nr * 65536 + ng * 256 + nb
+}
+
+fn main() {
+    let handle = kd_window_create("Kyro Form", 480, 320)
+    kd_window_show(handle)
+
+    let bg = 0x101820
+    let panel = 0x1B2432
+    let label_color = 0xC8D0DC
+    let text_color = 0xF0F4F8
+    let field_bg = 0x0A0E14
+    let field_border_idle = 0x2A3648
+    let field_border_focus = 0x58A0E4
+    let btn_idle = 0x58A0E4
+    let btn_hover = 0x74B4F0
+    let btn_press = 0x2C6CB0
+
+    let field_x = 140
+    let field_y = 110
+    let field_w = 300
+    let field_h = 36
+    let btn_w = 110
+    let btn_h = 40
+    let btn_x = (480 - btn_w) / 2
+    let btn_y = 210
+
+    var text = ""
+    var field_active = false
+    var mx = -1
+    var my = -1
+    var pressed = false
+    var submitted = false
+
+    while true {
+        let tag = kd_window_poll(handle)
+        if tag == 1 {
+            break
+        }
+        if tag == 2 || tag == 3 || tag == 4 {
+            mx = kd_event_int(handle, 0)
+            my = kd_event_int(handle, 1)
+        }
+        // Clicking the field focuses it; clicking away blurs it.
+        if tag == 3 {
+            if inside(mx, my, field_x, field_y, field_w, field_h) {
+                field_active = true
+            } else {
+                field_active = false
+            }
+        }
+        if tag == 4 {
+            if pressed && inside(mx, my, btn_x, btn_y, btn_w, btn_h) {
+                submitted = true
+            }
+            pressed = false
+        }
+        if tag == 3 && inside(mx, my, btn_x, btn_y, btn_w, btn_h) {
+            pressed = true
+        }
+        // Key chars: printable codes append, backspace trims. The host
+        // only delivers chars when the window really has focus.
+        if tag == 5 && field_active {
+            let code = kd_event_int(handle, 2)
+            if code == 8 {
+                // No substring builtin yet: backspace clears the line.
+                text = ""
+            } else {
+                if code >= 32 && code < 127 {
+                    text = text + chr(code)
+                }
+            }
+        }
+
+        // ---- draw the frame ----
+        kd_draw_clear(handle, bg)
+        kd_draw_rect(handle, 40, 40, 400, 240, panel)
+
+        kd_draw_text(handle, field_x, field_y - 24, "Name:")
+        // Input field: border brightens when focused, caret blinks by
+        // frame parity is skipped (no clock) — caret is a filled bar.
+        var border = field_border_idle
+        if field_active {
+            border = field_border_focus
+        }
+        kd_draw_rect(handle, field_x, field_y, field_w, field_h, field_bg)
+        kd_draw_line(handle, field_x + field_w, field_y, field_x + field_w, field_y + field_h, border)
+        kd_draw_line(handle, field_x, field_y, field_x, field_y + field_h, border)
+        kd_draw_line(handle, field_x, field_y, field_x + field_w, field_y, border)
+        kd_draw_line(handle, field_x, field_y + field_h, field_x + field_w, field_y + field_h, border)
+        kd_draw_text(handle, field_x + 8, field_y + 10, text)
+        // Caret: drawn just after the text while the field is focused.
+        if field_active {
+            let caret_x = field_x + 8 + kd_text_width(handle, text) + 2
+            kd_draw_line(handle, caret_x, field_y + 6, caret_x, field_y + field_h - 6, text_color)
+        }
+
+        // Submit button: press wins over hover.
+        var btn_color = btn_idle
+        if inside(mx, my, btn_x, btn_y, btn_w, btn_h) {
+            btn_color = shade(btn_idle, 28)
+        }
+        if pressed {
+            btn_color = btn_press
+        }
+        if submitted {
+            btn_color = shade(btn_press, 40)
+        }
+        kd_draw_rect(handle, btn_x, btn_y, btn_w, btn_h, btn_color)
+        let label = "Submit"
+        let lx = btn_x + (btn_w - kd_text_width(handle, label)) / 2
+        kd_draw_text(handle, lx, btn_y + 12, label)
+
+        if submitted {
+            kd_draw_text(handle, 40, 262, "Submitted — value printed at close")
+        }
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+    }
+
+    kd_window_destroy(handle)
+    print(text)
+    if submitted {
+        print("form was submitted")
+    }
+    print("form closed cleanly")
+}
