@@ -419,7 +419,61 @@ fn main() {
 - `main` must exist exactly once, in the entry file (`E0500` otherwise).
 - Diagnostics from any file point at that file's name and source line.
 
-## 11. Execution model (current)
+## 11. Generics (Milestone 13)
+
+Kyro has minimal monomorphizing generics: generic functions, structs, and
+enums. There are no bounds or `where` clauses; a type parameter stands for
+exactly one concrete type per instantiation.
+
+```kyro
+fn id<T>(x: T) -> T {
+    return x
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+enum Option<T> {
+    Some(T),
+    None
+}
+```
+
+- **Syntax**: `<A, B>` after the name of a `fn`, `struct`, or `enum`
+  declaration. Empty `<>` is `E0200`; a duplicate parameter name is `E0952`.
+- **Inference only**: there is no type-argument syntax. Type arguments come
+  from call arguments (functions) and field/constructor expressions (structs
+  and enums): `id(41)` instantiates `id__Int`; `Pair { first: 1, second: "s" }`
+  instantiates `Pair__Int__Str`; `Some(5)` instantiates `Option__Int`.
+- **No generic types in annotations**: a type annotation is a bare
+  identifier, so `Option<T>` or `Pair<Int, String>` cannot be written
+  anywhere. Generic values flow by inference: construct them and match on
+  them in the same scope, or pass them to a generic function whose parameter
+  is a bare type parameter (`fn f<T>(x: T)`). A generic function also cannot
+  `match` on a bare `T` — the checker must know the type is an enum.
+- **Under-determined arguments** are `E0950` ("cannot infer type argument")
+  with help pointing at an annotation or argument that would determine them.
+- **Instantiation model**: the checker solves each call site's type arguments,
+  clones the generic body under the substitution, and checks the clone as a
+  concrete function (name-mangled `name__T1__T2`, the `Type__method`
+  convention). Generic structs and enums get one concrete copy per distinct
+  argument list in the struct/enum tables; their variants are renamed
+  `{Enum}__{Variant}` so variant names stay globally unique. Instantiations
+  are deduplicated — one `fib__Int` no matter how many call sites.
+- Bodies are checked per instantiation against concrete types; errors point
+  at the instantiation. The move rule (`E0900`) applies per instantiation.
+- **Scope**: type parameters are in scope only inside their declaration.
+  An unknown or out-of-scope type parameter is `E0953` (a single-capital
+  unknown name is also `E0953`; other unknown names stay `E0406`).
+- After checking, the program contains only concrete types; the interpreter,
+  IR, and native codegen see no generics.
+- Wrong type-argument count is `E0951` (internal consistency check).
+- Deferred: generic `impl` blocks, bounds/traits, const generics, explicit
+  turbofish syntax `f::<Int>(x)`.
+
+## 12. Execution model (current)
 
 `kyro run` runs the program through the full front end, then interprets it:
 
@@ -467,9 +521,9 @@ Notes:
 - A function call's result may be discarded; `Unit` results cannot be used as
   operands (`E0400`).
 
-## 12. Not implemented (planned)
+## 13. Not implemented (planned)
 
-arrays, slices, tuples, generics, traits, closures,
+arrays, slices, tuples, traits, closures,
 first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
 FFI. (Static type checking is implemented as of Milestone 2; `break`/
@@ -482,7 +536,8 @@ compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9;
 plain enums and the match expression as of Milestone 10a; enum payloads
 (constructors, pattern bindings) as of Milestone 10b; match guards as of
 Milestone 10.1; methods (`impl` blocks, desugared `Type__method`) as of
-Milestone 11; modules and imports as of Milestone 12. Not yet: selective
-imports, qualified names (`mod::item`), `pub`, packages.)
+Milestone 11; modules and imports as of Milestone 12; generics (functions,
+structs, enums; monomorphized at call sites) as of Milestone 13. Not yet:
+selective imports, qualified names (`mod::item`), `pub`, packages.)
 
 See [roadmap.md](roadmap.md).

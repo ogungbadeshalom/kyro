@@ -4,7 +4,7 @@ Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 12 — modules and imports: complete.**
+**Milestone 13 — generics: complete.**
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -85,7 +85,13 @@ input.
   and call-result receivers (`make().describe()`) work. Error codes
   E0240–E0245. Modules (Milestone 12): `import name` merges `name.kyro`
   into one program — transitive, diamond-safe, cycle-checked; spans carry
-  a file index; diagnostics render per file.
+  a file index; diagnostics render per file. Generics (Milestone 13):
+  `fn`/`struct`/`enum` type parameters `<A, B>`; type arguments inferred
+  from call arguments and field/constructor expressions (no type-argument
+  syntax; generic types cannot appear in annotations); the checker
+  materializes one deduplicated concrete copy per instantiation
+  (`Pair__Int__Str`, mangled enum variants) and rewrites call sites, so
+  interpreter/IR/codegen see only concrete types. Error codes E0950–E0953.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -103,7 +109,9 @@ input.
   the counter; `loop` lowers to a body block with a back edge.
 - IR validator: proves every slot/value/parameter is typed, every block has
   a terminator, jumps target existing blocks, operands match operator rules,
-  calls match signatures, and return types match declarations (E0700–E0711).
+  calls match signatures, and return types match declarations (E0701–E0711;
+  the former E0700 untyped-slot check was removed — Unit-typed mutable slots
+  are legal, and E0701/E0705 cover real type mismatches).
   Runs on every lowered module in tests and before every native build.
 - IR evaluator: a test oracle that executes IR and mirrors the AST
   interpreter (32 MiB thread, depth cap 512, same error codes), used by the
@@ -135,8 +143,9 @@ input.
   interpreter needs 0.4–4.1 s per suite; native `-O2` finishes in 18–25 ms
   (~25–200x by suite; output identical across all profiles).
 - Examples: `hello_world`, `variables`, `functions`, `control_flow`,
-  `modules`, each verified by CLI integration tests (the native codegen
-  tests cover the earlier four; `modules` is verified manually and by the
+  `modules`, `generics`, each verified by CLI integration tests (the native
+  codegen tests cover the earlier four; `modules` and `generics` are
+  verified manually and by the loader/IR tests).
   loader/IR tests).
 - Modules and imports (Milestone 12): multi-file programs. `import name`
   loads `name.kyro` from the importing file's directory, transitively and
@@ -145,13 +154,24 @@ input.
   cross-file duplicates are E0302-class checker errors. Spans carry a file
   index and diagnostics render against the right file. `kyro run/check/build`
   all accept multi-file programs.
-- Documentation: language spec, grammar, type system, memory model research,
+- Generics (Milestone 13): monomorphizing generics over functions, structs,
+  and enums. Type parameters `<T, U>` after a declaration's name; type
+  arguments are inferred from call arguments and field/constructor
+  expressions — there is no type-argument syntax, and a generic type cannot
+  appear in an annotation. The checker instantiates each call site (cloned,
+  re-checked body under the substitution, mangled `name__T1__T2`), dedups
+  per argument list, and materializes a fully concrete program for the
+  interpreter, IR, and codegen. Errors: E0950 (cannot infer), E0951
+  (wrong type-argument count), E0952 (duplicate type parameter), E0953
+  (unknown/out-of-scope type parameter).
+- Documentation: language spec (incl. Generics section), grammar, type
+  system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
   four ADRs (0001 amended for the backend pivot).
 
 ## In-progress features
 
-None. Milestone 12 (modules) is closed.
+None. Milestone 13 (generics) is closed.
 
 ## Not implemented
 
@@ -160,27 +180,29 @@ None. Milestone 12 (modules) is closed.
   (`self` is a field-wise copy); associated functions without a receiver;
   `Self` keyword.
 - Arrays, tuples, slices, selective imports, qualified names (`mod::item`),
-  `pub`, packages, generics, traits, closures, block comments.
+  `pub`, packages, generic bounds/traits and generic `impl` blocks,
+  closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP.
 - PGO profile (deferred — needs a two-phase driver and real programs).
 
 ## Test results
 
-`cargo test --workspace` — **240 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **276 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
 |-------|-------|
 | kyro-diagnostics | 9 |
 | kyro-lexer | 19 |
-| kyro-parser (lib) | 26 |
-| kyro-parser (loader) | 7 |
-| kyro-semantics | 57 |
+| kyro-parser (lib) | 30 |
+| kyro-parser (loader) | 9 |
+| kyro-semantics | 79 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness + validator + modules) | 41 |
-| kyro-codegen-llvm (native execution) | 13 |
-| kyro-codegen-llvm (unit) | 5 |
+| kyro-ir (faithfulness) | 39 |
+| kyro-ir (generics) | 5 |
+| kyro-ir (modules) | 2 |
+| kyro-codegen-llvm (native execution) | 14 |
 | kyro-cli (integration) | 24 |
 
 ## Performance measurements

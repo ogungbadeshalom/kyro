@@ -11,16 +11,17 @@ import_decl = "import" IDENT NEWLINE* ;
 impl_decl   = "impl" IDENT "{" NEWLINE* { method_decl } "}" NEWLINE* ;
 method_decl = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 
-struct_decl = "struct" IDENT "{" NEWLINE* [ fields ] "}" NEWLINE* ;
+struct_decl = "struct" IDENT [ type_params ] "{" NEWLINE* [ fields ] "}" NEWLINE* ;
 fields      = field { "," NEWLINE* field } [ "," ] NEWLINE* ;
 field       = IDENT ":" type ;
 
-enum_decl   = "enum" IDENT "{" NEWLINE* [ variants ] "}" NEWLINE* ;
+enum_decl   = "enum" IDENT [ type_params ] "{" NEWLINE* [ variants ] "}" NEWLINE* ;
 variants    = variant { "," NEWLINE* variant } [ "," ] NEWLINE* ;
 variant     = IDENT [ "(" [ types ] ")" ] ;
+type_params = "<" IDENT { "," NEWLINE* IDENT } [ "," ] ">" ;
 types       = type { "," NEWLINE* type } [ "," ] NEWLINE* ;
 
-function    = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
+function    = "fn" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ] block ;
 params      = param { "," NEWLINE* param } [ "," ] NEWLINE* ;
 param       = "self" | IDENT ":" type ;
 type        = IDENT ;

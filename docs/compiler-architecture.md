@@ -36,7 +36,7 @@ source -> load (imports) -> lexer -> parser -> kyro-semantics -> kyro-interprete
 | `kyro-parser` | recursive-descent statements, Pratt expressions, error recovery; multi-file loader (`load`) | ast, diagnostics, lexer |
 | `kyro-semantics` | name resolution, scopes, type checking, return-path analysis | ast, diagnostics |
 | `kyro-interpreter` | executable semantics (`kyro run`); shared `Value`/`ValueType`/`apply_binary`/`apply_unary` | ast, diagnostics |
-| `kyro-ir` | lowering, typed IR, validator (E0700–E0711), temporary IR evaluator | ast, diagnostics, interpreter |
+| `kyro-ir` | lowering, typed IR, validator (E0701–E0711), temporary IR evaluator | ast, diagnostics, interpreter |
 | `kyro-codegen-llvm` | validated Kyro IR -> textual LLVM IR -> clang -> native executable (E0800/E0801) | diagnostics, ir |
 | `kyro-cli` | `kyro run / build / check / new / version` | all of the above |
 
@@ -73,12 +73,18 @@ Planned crates (not created until they have a defined responsibility):
    E0250), and merges all files into one `Program`. Spans are stamped with a
    per-file index (`kyro_diagnostics::set_file`) so later diagnostics point
    at the right file.
-2. `kyro_semantics::check(&program)` — if any diagnostic, render it against
+2. `kyro_semantics::check_and_lower_program(&program)` — if any diagnostic,
+   render it against
    the span's file via `render_files` and stop. Name resolution, typing, and
    return-path errors are reported here; duplicate definitions across files
-   surface here as E0302-class errors.
-3. Hand the checked `Program` plus the `(path, source)` table to the next
-   stage (`kyro run`: interpreter; `kyro build`: Kyro IR lowering).
+   surface here as E0302-class errors. On success the checker also
+   *materializes* the program: generic declarations (M13) are replaced by
+   their deduplicated concrete instantiations (mangled `name__T1__T2`,
+   renamed enum variants) and call/literal/constructor/pattern sites are
+   rewritten to the mangled names, so every later stage sees only concrete
+   types.
+3. Hand the materialized `Program` plus the `(path, source)` table to the
+   next stage (`kyro run`: interpreter; `kyro build`: Kyro IR lowering).
 
 `kyro check` stops after step 2 and never executes the program. Because the
 checker runs before anything is interpreted, a program with a type error

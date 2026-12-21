@@ -1,0 +1,49 @@
+// Generic functions, structs, and enums (M13).
+//
+// Type arguments are inferred from call arguments and field/constructor
+// expressions — there is no `Pair<Int, String>` annotation syntax, and a
+// generic type cannot appear in a parameter annotation. Generic values flow
+// through generic functions (`fn f<T>(...)`) or straight to `match`.
+
+fn id<T>(x: T) -> T {
+    return x
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+enum Option<T> {
+    Some(T),
+    None
+}
+
+fn main() {
+    // One generic function, two instantiations.
+    print(id(41) + 1)
+    print(id("hi"))
+
+    // Generic structs instantiate at construction.
+    let p = Pair { first: 1, second: "s" }
+    print(p.first)
+    print(p.second)
+
+    // Instantiations are deduplicated: two `Pair` uses with the same
+    // argument types share one concrete type.
+    let q = Pair { first: 2, second: "t" }
+    print(q.first + p.first)
+
+    // Generic enums: constructors infer the payload type, and the value
+    // matches directly — a generic type cannot appear in an annotation.
+    let found = Some(5)
+    let missing = None
+    match found {
+        Some(v) => print(v)
+        None => print(-1)
+    }
+    match missing {
+        Some(v) => print(v)
+        None => print(-1)
+    }
+}

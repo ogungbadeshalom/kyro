@@ -1461,6 +1461,22 @@ impl<'a> Checker<'a> {
                             );
                             return Type::Unknown;
                         }
+                        // Materialization renames variants of instantiated
+                        // enums (`None` -> `Option__Int__None`); record the
+                        // rewrite even though the type is already concrete.
+                        if self.instantiated_enum_indices.contains(&enum_index) {
+                            let enum_name = self.enum_info(enum_index).name.clone();
+                            self.bare_variant_rewrites.push((
+                                self.current_function.clone(),
+                                *span,
+                                enum_index,
+                                variant_index,
+                            ));
+                            self.rewrites.insert(
+                                self.rewrite_key(span),
+                                format!("{enum_name}__{name}"),
+                            );
+                        }
                         return Type::Enum(enum_index);
                     }
                     // A bare zero-payload variant of a generic enum
@@ -4094,6 +4110,33 @@ fn main() {
     #[test]
     fn nongeneric_fn_cannot_name_t() {
         assert_eq!(codes("fn g(x: T) {\n}\nfn main() {\n}"), vec!["E0953"]);
+    }
+
+    #[test]
+    #[test]
+    fn bare_variant_after_instantiation_is_rewritten() {
+        // `Some(5)` instantiates Option__Int first; the later bare `None`
+        // hits find_variant against that instantiation and must still be
+        // rewritten to the mangled variant name for materialization.
+        let program = materialize(
+            "enum Option<T> {\nSome(T),\nNone\n}\nfn main() {\nlet found = Some(5)\nlet missing = None\nmatch found {\nSome(v) => print(v),\nNone => print(0)\n}\nmatch missing {\nSome(v) => print(v),\nNone => print(0)\n}\n}",
+        );
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .unwrap();
+        let text = format!("{main:?}");
+        assert!(
+            text.contains("Option__Int__None"),
+            "bare None not rewritten: {text}"
+        );
+        // The bare `let missing = None` ident itself must be rewritten:
+        // materialized enums carry only mangled variant names.
+        assert!(
+            !text.contains("name: \"None\""),
+            "unrewritten bare None ident survives: {text}"
+        );
     }
 
     #[test]

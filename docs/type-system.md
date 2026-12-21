@@ -131,9 +131,37 @@ round-trips; `NaN` and `inf` print as `NaN` and `inf`.
 - Values of different types are never comparable; that is `E0400`, not
   `false`.
 
+## Type parameters (Milestone 13 generics)
+
+A `fn`, `struct`, or `enum` may declare type parameters: `fn id<T>(x: T) ->
+T`, `struct Pair<A, B>`, `enum Option<T>`. A type parameter stands for one
+concrete type per instantiation.
+
+- **Resolution**: inside a generic declaration, an annotation name is
+  resolved in this order: (1) the declaration's own type parameters (the
+  active substitution during an instantiation), (2) concrete structs and
+  enums in the tables, (3) built-in type names. A name matching none of
+  these is `E0953` when it is a type parameter of some other declaration or
+  a single capital letter, else `E0406`.
+- **Instantiation**: type arguments are inferred, never written — from call
+  arguments for functions, and from field/constructor expressions for
+  structs and enums. Each distinct argument list produces one mangled
+  concrete type (`Pair__Int__Str`, `Option__Int`), deduplicated across call
+  sites. Generic enum variants are renamed `{Enum}__{Variant}` in the
+  concrete copy so variant names remain globally unique.
+- **Per-instantiation checking**: the generic body is re-checked for every
+  distinct instantiation under its substitution; return-path (`E0405`),
+  move (`E0900`), and operand rules all apply per instantiation, and errors
+  point at the instantiation site.
+- **Limits**: a generic type (`Option<T>`, `Pair<Int, String>`) cannot be
+  written in an annotation — annotations are bare identifiers. Generic
+  values flow through inference and bare type-parameter parameters. A
+  generic function cannot `match` on a bare type parameter, since only an
+  enum type may be matched.
+
 ## Planned (not implemented)
 
 Fixed-width integers (`I8`..`I128`, `U8`..`U128`), `F32`, arrays, slices,
-tuples, generics, traits, `Option`, `Result`, type inference
+tuples, generic bounds/traits, `Option`, `Result`, type inference
 for annotations of function signatures, explicit casts, nested struct
 fields, struct methods.

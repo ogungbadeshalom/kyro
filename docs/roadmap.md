@@ -259,5 +259,24 @@ Acceptance evidence:
       programs. Faithfulness tests cover interpreter vs IR on imported
       functions and imported structs with methods.
 
+- [x] M13: minimal monomorphizing generics (design:
+      `docs/superpowers/specs/2026-12-21-generics-design.md`). `fn`/`struct`/
+      `enum` declarations take `<A, B>` type parameters; type arguments are
+      inferred from call arguments and field/constructor expressions (no
+      type-argument syntax anywhere; generic types cannot appear in
+      annotations). The checker solves each call site, clones and re-checks
+      the body per instantiation under its substitution (mangled
+      `name__T1__T2`), appends one concrete copy per distinct argument list
+      for structs/enums (enum variants renamed `{Enum}__{Variant}`), and
+      rewrites call/literal/constructor/pattern sites so downstream stages
+      see only concrete types. Deduplicated per argument list. Errors:
+      E0950 cannot infer type argument, E0951 wrong type-argument count,
+      E0952 duplicate type parameter, E0953 unknown/out-of-scope type
+      parameter. E0405/E0900 apply per instantiation. Faithfulness tests
+      cover interpreter vs IR (identity, structs, Option match, recursion,
+      two instantiations of one generic enum) and native codegen.
+      `kyro-semantics::check_and_lower_program` is the pipeline entry that
+      returns the materialized concrete program.
+
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.
