@@ -42,6 +42,8 @@ pub struct ImplBlock {
 pub struct EnumDecl {
     pub name: String,
     pub name_span: Span,
+    /// Type parameters in declaration order (empty for non-generic).
+    pub type_params: Vec<String>,
     /// Variants in declaration order. Positional payloads (M10).
     pub variants: Vec<VariantDecl>,
     pub span: Span,
@@ -96,6 +98,8 @@ impl Pattern {
 pub struct StructDecl {
     pub name: String,
     pub name_span: Span,
+    /// Type parameters in declaration order (empty for non-generic).
+    pub type_params: Vec<String>,
     /// Fields in declaration order; each must be a base type.
     pub fields: Vec<StructField>,
     pub span: Span,
@@ -112,6 +116,8 @@ pub struct StructField {
 pub struct FnDecl {
     pub name: String,
     pub name_span: Span,
+    /// Type parameters in declaration order (empty for non-generic).
+    pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,
     pub body: Block,

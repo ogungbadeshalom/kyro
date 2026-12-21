@@ -327,6 +327,7 @@ impl<'a> Parser<'a> {
     fn enum_decl(&mut self) -> Option<EnumDecl> {
         let keyword = self.bump(); // `enum`
         let name = self.expect(TokenKind::Ident, "an enum name")?;
+        let type_params = self.type_params();
         self.expect(TokenKind::LBrace, "`{`")?;
         self.skip_newlines();
 
@@ -374,6 +375,7 @@ impl<'a> Parser<'a> {
         Some(EnumDecl {
             name: name.text,
             name_span: name.span,
+            type_params,
             variants,
             span: keyword
                 .span
@@ -384,6 +386,7 @@ impl<'a> Parser<'a> {
     fn struct_decl(&mut self) -> Option<StructDecl> {
         let keyword = self.bump(); // `struct`
         let name = self.expect(TokenKind::Ident, "a struct name")?;
+        let type_params = self.type_params();
         self.expect(TokenKind::LBrace, "`{`")?;
         self.skip_newlines();
 
@@ -416,6 +419,7 @@ impl<'a> Parser<'a> {
         Some(StructDecl {
             name: name.text,
             name_span: name.span,
+            type_params,
             fields,
             span: keyword.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span)),
         })
@@ -424,6 +428,7 @@ impl<'a> Parser<'a> {
     fn fn_decl(&mut self) -> Option<FnDecl> {
         let keyword = self.bump();
         let name = self.expect(TokenKind::Ident, "a function name")?;
+        let type_params = self.type_params();
         self.expect(TokenKind::LParen, "`(`")?;
         self.skip_newlines();
 
@@ -455,11 +460,47 @@ impl<'a> Parser<'a> {
         Some(FnDecl {
             name: name.text,
             name_span: name.span,
+            type_params,
             params,
             return_type,
             body,
             span,
         })
+    }
+
+    /// `<A, B, ...>` after a declaration name; empty when absent.
+    /// Empty `<>` is E0200.
+    fn type_params(&mut self) -> Vec<String> {
+        let less = match self.eat(TokenKind::Lt) {
+            Some(token) => token,
+            None => return Vec::new(),
+        };
+        self.skip_newlines();
+        let mut params = Vec::new();
+        while !self.at(TokenKind::Gt) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if let Some(ident) = self.expect(TokenKind::Ident, "a type parameter name") {
+                params.push(ident.text);
+            }
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        if params.is_empty() {
+            self.error(
+                "E0200",
+                "empty `<>`: type parameters cannot be empty",
+                less.span,
+            );
+        }
+        self.expect(TokenKind::Gt, "`>`");
+        params
     }
 
     fn param(&mut self) -> Option<Param> {
@@ -1264,6 +1305,39 @@ mod tests {
             program.functions[0].body.statements[0],
             Stmt::Loop { .. }
         ));
+    }
+
+    #[test]
+    fn parses_generic_function() {
+        let program = clean("fn id<T>(x: T) -> T { return x }\nfn main() {}\n");
+        let f = &program.functions[0];
+        assert_eq!(f.type_params, vec!["T"]);
+        assert_eq!(f.params[0].ty.name, "T");
+        assert_eq!(f.return_type.as_ref().unwrap().name, "T");
+        assert_eq!(program.functions[1].type_params, Vec::<String>::new());
+    }
+
+    #[test]
+    fn parses_generic_struct_and_enum() {
+        let program = clean(
+            "struct Pair<A, B> { first: A, second: B }\nenum Option<T> { Some(T), None }\nfn main() {}\n",
+        );
+        assert_eq!(program.structs[0].type_params, vec!["A", "B"]);
+        assert_eq!(program.enums[0].type_params, vec!["T"]);
+        assert_eq!(program.enums[0].variants[0].payload_types[0].name, "T");
+    }
+
+    #[test]
+    fn parses_multi_type_params() {
+        let program = clean("fn f<A,\n B,\n C>() {}\n");
+        assert_eq!(program.functions[0].type_params, vec!["A", "B", "C"]);
+    }
+
+    #[test]
+    fn empty_type_params_is_an_error() {
+        assert_eq!(codes("fn f<>() {}\n"), vec!["E0200"]);
+        assert_eq!(codes("struct S<> { a: Int }\n"), vec!["E0200"]);
+        assert_eq!(codes("enum E<> { A }\n"), vec!["E0200"]);
     }
 
     #[test]
