@@ -12,6 +12,8 @@ pub struct Program {
     /// `import name` declarations, in source order. Resolution to files
     /// happens in the loader, not the parser.
     pub imports: Vec<ImportDecl>,
+    /// `extern fn` declarations, in source order (Phase 0 FFI).
+    pub externs: Vec<ExternDecl>,
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
@@ -25,6 +27,20 @@ pub struct Program {
 pub struct ImportDecl {
     pub name: String,
     pub name_span: Span,
+}
+
+/// One `extern fn` declaration: a host function (C ABI) the compiled
+/// program calls at link time. No body — the symbol comes from a linked
+/// static library (e.g. `kd_*` from kyro-desktop).
+#[derive(Clone, Debug)]
+pub struct ExternDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// Parameters in order. `String` maps one-way to `const char*`.
+    pub params: Vec<Param>,
+    /// Return type; `None` means Unit (C `void`).
+    pub return_type: Option<TypeExpr>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]

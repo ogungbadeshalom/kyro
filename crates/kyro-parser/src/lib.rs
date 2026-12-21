@@ -7,8 +7,9 @@
 #![forbid(unsafe_code)]
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, EnumDecl, Expr, ExprKind, FnDecl, ImplBlock, ImportDecl, MatchArm,
-    Param, Pattern, Program, Stmt, StructDecl, StructField, TypeExpr, UnaryOp, VariantDecl,
+    BinaryOp, Block, ElseBranch, EnumDecl, ExternDecl, Expr, ExprKind, FnDecl, ImplBlock,
+    ImportDecl, MatchArm, Param, Pattern, Program, Stmt, StructDecl, StructField, TypeExpr,
+    UnaryOp, VariantDecl,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_lexer::{Token, TokenKind};
@@ -162,6 +163,7 @@ impl<'a> Parser<'a> {
     fn program(&mut self) -> Program {
         let start = self.peek().span;
         let mut imports = Vec::new();
+        let mut externs = Vec::new();
         let mut functions = Vec::new();
         let mut structs = Vec::new();
         let mut enums = Vec::new();
@@ -175,6 +177,12 @@ impl<'a> Parser<'a> {
                     self.synchronize_top();
                 } else if let Some(import) = self.import_decl() {
                     imports.push(import);
+                } else {
+                    self.synchronize_top();
+                }
+            } else if self.at(TokenKind::Extern) {
+                if let Some(extern_decl) = self.extern_decl() {
+                    externs.push(extern_decl);
                 } else {
                     self.synchronize_top();
                 }
@@ -213,6 +221,7 @@ impl<'a> Parser<'a> {
         }
         Program {
             imports,
+            externs,
             functions,
             structs,
             enums,
@@ -422,6 +431,65 @@ impl<'a> Parser<'a> {
             type_params,
             fields,
             span: keyword.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span)),
+        })
+    }
+
+    /// Parses `extern fn name(params) [-> type]` — a host function with no
+    /// body. Unlike `fn`, a `{` after the parameter list is E0200: extern
+    /// declarations are bodyless by definition.
+    fn extern_decl(&mut self) -> Option<ExternDecl> {
+        let keyword = self.bump();
+        self.expect(TokenKind::Fn, "`fn` after `extern`")?;
+        let name = self.expect(TokenKind::Ident, "a function name")?;
+        if self.at(TokenKind::Lt) {
+            self.error(
+                "E0200",
+                "`extern` functions cannot be generic",
+                self.peek().span,
+            );
+            return None;
+        }
+        self.expect(TokenKind::LParen, "`(`")?;
+        self.skip_newlines();
+
+        let mut params = Vec::new();
+        while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if let Some(param) = self.param() {
+                params.push(param);
+            }
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+            if self.pos == before {
+                break;
+            }
+        }
+
+        self.expect(TokenKind::RParen, "`)`");
+        let return_type = if self.eat(TokenKind::Arrow).is_some() {
+            self.type_expr()
+        } else {
+            None
+        };
+        if self.at(TokenKind::LBrace) {
+            self.error(
+                "E0200",
+                "`extern` functions have no body — the symbol comes from a linked library",
+                self.peek().span,
+            );
+            return None;
+        }
+        let span = keyword.span.merge(name.span);
+        Some(ExternDecl {
+            name: name.text,
+            name_span: name.span,
+            params,
+            return_type,
+            span,
         })
     }
 
@@ -1139,6 +1207,32 @@ mod tests {
             vec!["math_utils", "other"]
         );
         assert_eq!(program.functions.len(), 1);
+    }
+
+    #[test]
+    fn parses_extern_declarations() {
+        let program = clean(
+            "extern fn kd_version() -> Int\nextern fn kd_print(text: String)\nfn main() {}\n",
+        );
+        assert_eq!(program.externs.len(), 2);
+        let version = &program.externs[0];
+        assert_eq!(version.name, "kd_version");
+        assert_eq!(version.params.len(), 0);
+        assert_eq!(version.return_type.as_ref().map(|t| t.name.as_str()), Some("Int"));
+        let print = &program.externs[1];
+        assert_eq!(print.params.len(), 1);
+        assert_eq!(print.params[0].name, "text");
+        assert_eq!(print.params[0].ty.name, "String");
+        assert!(print.return_type.is_none());
+        assert_eq!(program.functions.len(), 1);
+    }
+
+    #[test]
+    fn extern_with_a_body_is_an_error() {
+        assert_eq!(
+            codes("extern fn kd_version() -> Int { return 1 }\n"),
+            vec!["E0200"]
+        );
     }
 
     #[test]

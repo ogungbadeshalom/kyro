@@ -124,6 +124,7 @@ impl Loader {
     fn merge(&mut self) -> Result<LoadOutput, Vec<Diagnostic>> {
         let mut merged = Program {
             imports: Vec::new(),
+            externs: Vec::new(),
             functions: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
@@ -133,6 +134,8 @@ impl Loader {
         let mut span: Option<Span> = None;
         let mut files = Vec::new();
         for (path, program, source) in self.files.drain(..) {
+            merged.imports.extend(program.imports);
+            merged.externs.extend(program.externs);
             merged.functions.extend(program.functions);
             merged.structs.extend(program.structs);
             merged.enums.extend(program.enums);
