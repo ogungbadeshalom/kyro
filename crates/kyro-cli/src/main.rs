@@ -77,16 +77,25 @@ fn frontend(path: &str) -> Option<(Program, Vec<(String, String)>)> {
     let outcome = kyro_parser::load_entry(Path::new(path), &entry_source);
     // Load-time diagnostics (missing module, cycles, parse errors in imported
     // files) name files by path in their message or help, so message-level
-    // rendering without source context covers them.
+    // rendering without source context covers them — except the entry file's
+    // own lex/parse errors, whose source is in hand and which render fully,
+    // exactly as they did before modules existed.
     let (program, files) = match outcome {
         Ok(outcome) => (outcome.program, outcome.files),
         Err(diagnostics) => {
             eprintln!();
             for diagnostic in &diagnostics {
-                eprintln!("error[{}]: {}", diagnostic.code, diagnostic.message);
-                if let Some(help) = &diagnostic.help {
-                    eprintln!();
-                    eprintln!("help: {help}");
+                // Only file-0 spans can be rendered against the entry source;
+                // diagnostics from other files (or without spans) have no
+                // source available at this point.
+                if matches!(diagnostic.span, Some(span) if span.file == 0) {
+                    eprint!("{}", render(diagnostic, path, &entry_source));
+                } else {
+                    eprintln!("error[{}]: {}", diagnostic.code, diagnostic.message);
+                    if let Some(help) = &diagnostic.help {
+                        eprintln!();
+                        eprintln!("help: {help}");
+                    }
                 }
             }
             return None;

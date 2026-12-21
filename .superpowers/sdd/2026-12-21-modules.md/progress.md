@@ -21,3 +21,5 @@ Task 4: complete (commits b089e31, tests: cargo test --workspace → 236/236)
 Ruling: Task 5 — an unreadable entry file keeps its long-standing "kyro: cannot read" CLI error (distinct from an import's E0250); load gained `load_entry(path, &source)` so the CLI pre-reads the entry file. Existing test `missing_file_is_reported` pins this.
 Ruling: Task 5 — load-time diagnostics (E0250/E0251/parse errors in imports) render message+help only, without source context, because the loader doesn't return sources on error; the messages carry file paths. Full span rendering stays for post-check diagnostics, which is where spans matter.
 Task 5: complete (commits 94bd635, tests: cargo test --workspace → 240/240)
+
+Task 6: complete (commits 2a9cc4d, tests: cargo test --workspace → 242/242)

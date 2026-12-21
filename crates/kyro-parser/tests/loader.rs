@@ -96,6 +96,28 @@ fn import_cycle_reports_e0251() {
 }
 
 #[test]
+fn self_import_is_a_cycle() {
+    let dir = fixture(&[
+        ("main.kyro", "import b\nfn main() {}\n"),
+        ("b.kyro", "import b\nfn bonly() -> Int {\n    return 1\n}\n"),
+    ]);
+    let errors = load(&dir.join("main.kyro")).expect_err("self cycle");
+    assert_eq!(codes(&errors), vec!["E0251"]);
+}
+
+#[test]
+fn cycle_not_through_the_entry_is_detected() {
+    // main -> b -> c -> b: the cycle never touches the entry file.
+    let dir = fixture(&[
+        ("main.kyro", "import b\nfn main() {}\n"),
+        ("b.kyro", "import c\nfn bonly() -> Int {\n    return 1\n}\n"),
+        ("c.kyro", "import b\nfn conly() -> Int {\n    return 2\n}\n"),
+    ]);
+    let errors = load(&dir.join("main.kyro")).expect_err("indirect cycle");
+    assert_eq!(codes(&errors), vec!["E0251"]);
+}
+
+#[test]
 fn duplicate_across_files_reaches_e0302() {
     let dir = fixture(&[
         (

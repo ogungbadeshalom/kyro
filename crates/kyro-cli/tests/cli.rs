@@ -127,6 +127,9 @@ fn check_reports_syntax_errors_without_running() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("error[E0200]"), "stderr: {}", stderr(&output));
+    // The source snippet and caret must survive the multi-file frontend.
+    assert!(stderr(&output).contains("bad.kyro:1"), "stderr: {}", stderr(&output));
+    assert!(stderr(&output).contains("fn main( {"), "stderr: {}", stderr(&output));
 }
 
 #[test]
