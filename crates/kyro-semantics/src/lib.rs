@@ -9,7 +9,8 @@
 use std::collections::HashMap;
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Program, Stmt, TypeExpr, UnaryOp,
+    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, MatchArm, Pattern, Program, Stmt,
+    TypeExpr, UnaryOp,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 
@@ -43,6 +44,8 @@ pub enum Type {
     /// A user-declared struct; the index points into the checker's struct
     /// table (build order), which is deterministic for a given program.
     Struct(usize),
+    /// A user-declared enum; the index points into the checker's enum table.
+    Enum(usize),
     /// Error recovery only: the type could not be determined because an error
     /// was already reported. Compatible with everything, suppresses cascades.
     Unknown,
@@ -70,6 +73,7 @@ impl Type {
             Type::Char => "Char",
             Type::Unit => "Unit",
             Type::Struct(_) => "struct",
+            Type::Enum(_) => "enum",
             Type::Unknown => "unknown",
         }
     }
@@ -99,6 +103,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         pending: Vec::new(),
         scopes: Vec::new(),
         struct_table: Vec::new(),
+        enum_table: Vec::new(),
         current_function: "",
         current_return: Type::Unit,
         loop_depth: 0,
@@ -133,12 +138,22 @@ struct StructInfo {
     fields: Vec<(String, Type)>,
 }
 
+#[derive(Clone)]
+struct EnumInfo {
+    name: String,
+    /// (variant name, payload types) in declaration order. Variant order is
+    /// the tag numbering used by the interpreter and the IR.
+    variants: Vec<(String, Vec<Type>)>,
+}
+
 struct Checker<'a> {
     functions: HashMap<&'a str, FnSig>,
     pending: Vec<&'a FnDecl>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Declared structs in source order; `Type::Struct(i)` indexes into this.
     struct_table: Vec<StructInfo>,
+    /// Declared enums in source order; `Type::Enum(i)` indexes into this.
+    enum_table: Vec<EnumInfo>,
     current_function: &'a str,
     current_return: Type,
     /// How many `while` bodies the checker is inside; `break`/`continue`
@@ -202,6 +217,67 @@ impl<'a> Checker<'a> {
             self.struct_table.push(StructInfo {
                 name: struct_decl.name.clone(),
                 fields,
+            });
+        }
+
+        // Pass 0b: enum declarations, so annotations and constructors can
+        // use them before their position in the file.
+        for enum_decl in &program.enums {
+            if self
+                .enum_table
+                .iter()
+                .any(|info| info.name == enum_decl.name)
+                || self.struct_table.iter().any(|s| s.name == enum_decl.name)
+                || self.functions.contains_key(enum_decl.name.as_str())
+                || builtin_signature(&enum_decl.name).is_some()
+                || enum_decl.name == "print"
+            {
+                self.error(
+                    "E0221",
+                    format!("enum `{}` is declared more than once", enum_decl.name),
+                    enum_decl.name_span,
+                );
+                continue;
+            }
+            let mut variants = Vec::new();
+            let mut seen: HashMap<&str, ()> = HashMap::new();
+            for variant in &enum_decl.variants {
+                if seen.insert(variant.name.as_str(), ()).is_some() {
+                    self.error(
+                        "E0221",
+                        format!(
+                            "variant `{}` of enum `{}` is declared more than once",
+                            variant.name, enum_decl.name
+                        ),
+                        variant.name_span,
+                    );
+                    continue;
+                }
+                // M10a: payload types must be base types (same rule as
+                // struct fields — no enum/struct nesting yet).
+                let mut payload_types = Vec::new();
+                for ty in &variant.payload_types {
+                    let resolved = match Type::from_name(&ty.name) {
+                        Some(ty) => ty,
+                        None => {
+                            self.error(
+                                "E0223",
+                                format!(
+                                    "unknown type `{}` for payload of variant `{}`",
+                                    ty.name, variant.name
+                                ),
+                                ty.span,
+                            );
+                            Type::Unknown
+                        }
+                    };
+                    payload_types.push(resolved);
+                }
+                variants.push((variant.name.clone(), payload_types));
+            }
+            self.enum_table.push(EnumInfo {
+                name: enum_decl.name.clone(),
+                variants,
             });
         }
 
@@ -342,6 +418,13 @@ impl<'a> Checker<'a> {
         {
             return Type::Struct(index);
         }
+        if let Some(index) = self
+            .enum_table
+            .iter()
+            .position(|info| info.name == annotated.name)
+        {
+            return Type::Enum(index);
+        }
         match Type::from_name(&annotated.name) {
             Some(ty) => ty,
             None => {
@@ -349,7 +432,7 @@ impl<'a> Checker<'a> {
                     "E0406",
                     format!("unknown type `{}`", annotated.name),
                     annotated.span,
-                    "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, or a declared struct name",
+                    "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, a declared struct name, or a declared enum name",
                 );
                 Type::Unknown
             }
@@ -358,6 +441,29 @@ impl<'a> Checker<'a> {
 
     fn struct_info(&self, index: usize) -> &StructInfo {
         &self.struct_table[index]
+    }
+
+    fn enum_info(&self, index: usize) -> &EnumInfo {
+        &self.enum_table[index]
+    }
+
+    /// Find a variant by name across all enums: `(enum index, variant
+    /// index)`. Variant names share one global namespace.
+    fn find_variant(&self, name: &str) -> Option<(usize, usize)> {
+        for (enum_index, info) in self.enum_table.iter().enumerate() {
+            if let Some(variant_index) =
+                info.variants.iter().position(|(variant, _)| variant == name)
+            {
+                return Some((enum_index, variant_index));
+            }
+        }
+        None
+    }
+
+    /// Variant names used in a pattern: (name, span, binding count).
+    /// Used to resolve pattern variants even before payloads land.
+    fn variant_payload_types(&self, enum_index: usize, variant_index: usize) -> &[Type] {
+        &self.enum_info(enum_index).variants[variant_index].1
     }
 
     fn check_block(&mut self, block: &Block) {
@@ -575,8 +681,10 @@ impl<'a> Checker<'a> {
                 self.check_block(body);
                 self.loop_depth -= 1;
             }
-            Stmt::Loop { body, .. } => {
-                self.loop_depth += 1;
+            Stmt::Match { target, arms, span } => {
+                self.check_match(target, arms, *span);
+            }
+            Stmt::Loop { body, .. } => {                self.loop_depth += 1;
                 self.check_block(body);
                 self.loop_depth -= 1;
             }
@@ -630,6 +738,22 @@ impl<'a> Checker<'a> {
                     binding.ty
                 }
                 None => {
+                    // A bare zero-payload variant is an enum value
+                    // (`match shape { Circle => ... }` style constructors).
+                    if let Some((enum_index, variant_index)) = self.find_variant(name) {
+                        if !self.variant_payload_types(enum_index, variant_index).is_empty() {
+                            self.error(
+                                "E0222",
+                                format!(
+                                    "variant `{name}` expects {} payload(s), found none — call it like a function",
+                                    self.variant_payload_types(enum_index, variant_index).len()
+                                ),
+                                *span,
+                            );
+                            return Type::Unknown;
+                        }
+                        return Type::Enum(enum_index);
+                    }
                     self.error_with_help(
                         "E0001",
                         format!("undefined variable `{name}`"),
@@ -701,7 +825,249 @@ impl<'a> Checker<'a> {
                 );
                 Type::Unit
             }
+            ExprKind::Match { target, arms, span } => self.check_match(target, arms, *span),
             ExprKind::Group { inner, .. } => self.check_expr(inner),
+            ExprKind::Constructor {
+                enum_name,
+                variant_name,
+                args,
+                span,
+                ..
+            } => self.check_constructor(enum_name, variant_name, args, *span),
+        }
+    }
+
+    /// `EnumName.Variant(args)` constructor call (M10b explicit form; the
+    /// bare `Variant(args)` form arrives as a Call and is resolved there).
+    fn check_constructor(
+        &mut self,
+        enum_name: &str,
+        variant_name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        let Some(enum_index) =
+            self.enum_table.iter().position(|info| info.name == enum_name)
+        else {
+            self.error("E0220", format!("unknown enum `{enum_name}`"), span);
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return Type::Unknown;
+        };
+        let Some(variant_index) = self
+            .enum_info(enum_index)
+            .variants
+            .iter()
+            .position(|(name, _)| name == variant_name)
+        else {
+            self.error(
+                "E0226",
+                format!("enum `{enum_name}` has no variant `{variant_name}`"),
+                span,
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return Type::Unknown;
+        };
+        self.check_constructor_payloads(enum_index, variant_index, args, span)
+    }
+
+    /// Shared payload checking for constructor forms (Call and Constructor).
+    fn check_constructor_payloads(
+        &mut self,
+        enum_index: usize,
+        variant_index: usize,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        let payload_types = self.variant_payload_types(enum_index, variant_index).to_vec();
+        if args.len() != payload_types.len() {
+            self.error(
+                "E0222",
+                format!(
+                    "variant `{}` expects {} payload(s), found {}",
+                    self.enum_info(enum_index).variants[variant_index].0,
+                    payload_types.len(),
+                    args.len()
+                ),
+                span,
+            );
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let arg_ty = self.check_expr(arg);
+            if let Some(expected) = payload_types.get(index) {
+                if !compatible(*expected, arg_ty) {
+                    self.error(
+                        "E0223",
+                        format!(
+                            "payload expects `{}`, found `{}`",
+                            expected.name(),
+                            arg_ty.name()
+                        ),
+                        arg.span(),
+                    );
+                }
+            }
+        }
+        Type::Enum(enum_index)
+    }
+
+    /// `match target { Pattern => body, ... }`: the target must be an enum,
+    /// every variant must be covered exactly once (`_` covers the rest),
+    /// pattern bindings get the payload types, and all arm bodies must
+    /// have the same type.
+    fn check_match(&mut self, target: &Expr, arms: &[MatchArm], span: Span) -> Type {
+        let target_ty = self.check_expr(target);
+        let enum_index = match target_ty {
+            Type::Enum(index) => index,
+            Type::Unknown => {
+                // Target's type is unknown (an earlier error); still check
+                // the arms for their own mistakes, without enum context.
+                for arm in arms {
+                    self.check_pattern(arm, None);
+                    self.check_expr(&arm.body);
+                }
+                return Type::Unknown;
+            }
+            other => {
+                self.error(
+                    "E0225",
+                    format!(
+                        "`match` target must be an enum value, found `{}`",
+                        other.name()
+                    ),
+                    target.span(),
+                );
+                for arm in arms {
+                    self.check_pattern(arm, None);
+                    self.check_expr(&arm.body);
+                }
+                return Type::Unknown;
+            }
+        };
+        let variant_names: Vec<String> = self
+            .enum_info(enum_index)
+            .variants
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        let mut covered: Vec<bool> = vec![false; variant_names.len()];
+        let mut seen_patterns: HashMap<&str, ()> = HashMap::new();
+        let mut result_ty: Option<Type> = None;
+        let mut has_wildcard = false;
+        for arm in arms {
+            self.check_pattern(arm, Some(enum_index));
+            match &arm.pattern {
+                Pattern::Wildcard { .. } => {
+                    has_wildcard = true;
+                    for flag in covered.iter_mut() {
+                        *flag = true;
+                    }
+                }
+                Pattern::Variant { name, name_span, .. } => {
+                    if seen_patterns.insert(name.as_str(), ()).is_some() {
+                        self.error(
+                            "E0221",
+                            format!("variant `{name}` is matched more than once"),
+                            *name_span,
+                        );
+                    }
+                    match variant_names.iter().position(|v| v == name) {
+                        Some(index) => covered[index] = true,
+                        None => {
+                            self.error(
+                                "E0226",
+                                format!(
+                                    "enum `{}` has no variant `{name}`",
+                                    self.enum_info(enum_index).name
+                                ),
+                                *name_span,
+                            );
+                        }
+                    }
+                }
+            }
+            let body_ty = self.check_expr(&arm.body);
+            match result_ty {
+                None => result_ty = Some(body_ty),
+                Some(prev) => {
+                    if !compatible(prev, body_ty) {
+                        self.error(
+                            "E0400",
+                            format!(
+                                "match arms have inconsistent types: `{}` and `{}`",
+                                prev.name(),
+                                body_ty.name()
+                            ),
+                            arm.body.span(),
+                        );
+                    }
+                }
+            }
+        }
+        for (name, flag) in variant_names.iter().zip(&covered) {
+            if !flag {
+                self.error(
+                    "E0224",
+                    format!(
+                        "`match` does not cover variant `{name}` of enum `{}`",
+                        self.enum_info(enum_index).name
+                    ),
+                    span,
+                );
+            }
+        }
+        let _ = has_wildcard;
+        // A match's type is the (unified) arm body type; Unknown suppresses
+        // cascades after an arm-type error.
+        result_ty.unwrap_or(Type::Unknown)
+    }
+
+    /// Type a pattern: variant must exist in the matched enum and its
+    /// binding count must match the payload count. Declares the bindings
+    /// in the current scope so the arm body can use them.
+    fn check_pattern(&mut self, arm: &MatchArm, enum_index: Option<usize>) {
+        match &arm.pattern {
+            Pattern::Wildcard { .. } => {}
+            Pattern::Variant { name, name_span, bindings, .. } => {
+                let Some(enum_index) = enum_index else {
+                    return;
+                };
+                let Some(variant_index) = self
+                    .enum_info(enum_index)
+                    .variants
+                    .iter()
+                    .position(|(variant, _)| variant == name)
+                else {
+                    return; // E0226 reported by check_match
+                };
+                let payload_types =
+                    self.variant_payload_types(enum_index, variant_index).to_vec();
+                if bindings.len() != payload_types.len() {
+                    self.error(
+                        "E0222",
+                        format!(
+                            "variant `{name}` has {} payload(s), pattern binds {}",
+                            payload_types.len(),
+                            bindings.len()
+                        ),
+                        *name_span,
+                    );
+                }
+                for (binding, ty) in bindings.iter().zip(&payload_types) {
+                    self.declare(
+                        &binding.0,
+                        Binding {
+                            ty: *ty,
+                            mutable: false,
+                            moved: false,
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -940,6 +1306,13 @@ impl<'a> Checker<'a> {
     fn check_call(&mut self, callee: &str, callee_span: Span, args: &[Expr]) -> Type {
         let arg_types: Vec<Type> = args.iter().map(|arg| self.check_expr(arg)).collect();
 
+        // A call to a variant name constructs an enum value (`Circle(2.0)`).
+        // Checked before functions: variant and function names cannot clash
+        // (E0221/E0302 both fire on duplicates of the same name).
+        if let Some((enum_index, variant_index)) = self.find_variant(callee) {
+            return self.check_constructor_payloads(enum_index, variant_index, args, callee_span);
+        }
+
         // Struct arguments move into the call (ADR-0005); copy-type
         // arguments do not. Marked after type checking so an argument
         // expression's own errors are reported first.
@@ -1054,10 +1427,10 @@ impl<'a> Checker<'a> {
             .find_map(|scope| scope.get_mut(name))
     }
 
-    /// Struct types move; the six built-in types copy. `Unknown` copies so
-    /// an earlier error does not cascade into spurious move errors.
+    /// Struct and enum types move; the six built-in types copy. `Unknown`
+    /// copies so an earlier error does not cascade into spurious move errors.
     fn moves(ty: Type) -> bool {
-        matches!(ty, Type::Struct(_))
+        matches!(ty, Type::Struct(_) | Type::Enum(_))
     }
 
     /// Record that `name`'s struct value moved away from here. Copy-type
@@ -1107,9 +1480,34 @@ fn block_always_returns(block: &Block) -> bool {
     block.statements.iter().any(statement_always_returns)
 }
 
+/// A `match` expression whose every arm body always returns ends control
+/// flow on every path, which the return-path analysis must recognize.
+fn expr_always_returns(expr: &Expr) -> bool {
+    match expr.kind.as_ref() {
+        ExprKind::Match { arms, .. } => {
+            !arms.is_empty()
+                && arms
+                    .iter()
+                    .all(|arm| block_always_returns(&arm_body_block(arm)))
+        }
+        ExprKind::Group { inner, .. } => expr_always_returns(inner),
+        _ => false,
+    }
+}
+
+/// Arm bodies are expressions; wrap them in a synthetic block for the
+/// statement-level `always_returns` walk.
+fn arm_body_block(arm: &MatchArm) -> Block {
+    Block {
+        statements: vec![Stmt::Expr(arm.body.clone())],
+        span: arm.body.span(),
+    }
+}
+
 fn statement_always_returns(statement: &Stmt) -> bool {
     match statement {
         Stmt::Return { .. } => true,
+        Stmt::Expr(expr) => expr_always_returns(expr),
         Stmt::If {
             then_block,
             else_branch: Some(branch),
@@ -1287,6 +1685,130 @@ mod tests {
 
         // Copy types never move: reuse is fine.
         ok("fn main() {\n    let n = 5\n    let m = n\n    print(n + m)\n}");
+    }
+
+    #[test]
+    fn enums_are_checked() {
+        // Legal plain-enum programs.
+        ok("\
+enum Color { Red, Green, Blue }
+
+fn name(c: Color) -> String {
+    return match c {
+        Red => \"red\"
+        Green => \"green\"
+        Blue => \"blue\"
+    }
+}
+
+fn main() {
+    print(name(Red))
+    print(name(Green))
+    print(name(Blue))
+}
+");
+        // Wildcard covers the rest.
+        ok("\
+enum Color { Red, Green, Blue }
+
+fn name(c: Color) -> String {
+    return match c {
+        Red => \"red\"
+        _ => \"other\"
+    }
+}
+
+fn main() {
+    print(name(Blue))
+}
+");
+        // Enum-typed annotation, return, and parameter all work.
+        ok("\
+enum Shape { Circle, Square }
+
+fn main() {
+    let s: Shape = Circle
+    print(0)
+}
+");
+
+        // Unknown enum in an annotation; `Red` is undefined with no enum
+        // declared, so both errors appear.
+        assert_eq!(
+            codes("fn main() {\n    let s: Missing = Red\n}"),
+            vec!["E0001", "E0406"]
+        );
+        // Duplicate enum and duplicate variant.
+        assert_eq!(
+            codes("enum Color { Red, Red }\n\nfn main() {}"),
+            vec!["E0221"]
+        );
+        assert_eq!(
+            codes("enum Color { Red }\n\nenum Color { Green }\n\nfn main() {}"),
+            vec!["E0221"]
+        );
+        // Unknown variant in a pattern.
+        assert_eq!(
+            codes("enum Color { Red }\n\nfn f(c: Color) -> Int {\n    return match c {\n        Red => 1\n        Green => 2\n    }\n}\n\nfn main() {}"),
+            vec!["E0226"]
+        );
+        // Non-exhaustive match.
+        assert_eq!(
+            codes("enum Color { Red, Green }\n\nfn f(c: Color) -> Int {\n    return match c {\n        Red => 1\n    }\n}\n\nfn main() {}"),
+            vec!["E0224"]
+        );
+        // Match on a non-enum.
+        assert_eq!(
+            codes("fn main() {\n    match 1 {\n        _ => 0\n    }\n}"),
+            vec!["E0225"]
+        );
+        // Arms disagree on type.
+        assert_eq!(
+            codes("enum Color { Red, Green }\n\nfn f(c: Color) -> Int {\n    return match c {\n        Red => 1\n        Green => \"green\"\n    }\n}\n\nfn main() {}"),
+            vec!["E0400"]
+        );
+        // Constructing a zero-payload variant with args.
+        assert_eq!(
+            codes("enum Color { Red, Green }\n\nfn main() {\n    let c = Red(1)\n    print(0)\n}"),
+            vec!["E0222"]
+        );
+        // Payload arity on a bare variant without call syntax.
+        assert_eq!(
+            codes("enum Color { Red(Int) }\n\nfn main() {\n    let c = Red\n    print(0)\n}"),
+            vec!["E0222"]
+        );
+    }
+
+    #[test]
+    fn enum_moves_are_enforced() {
+        // Enums move like structs: use after move is E0900.
+        assert_eq!(
+            codes("\
+enum Color { Red, Green }
+
+fn main() {
+    let c = Red
+    let d = c
+    print(match c {
+        Red => 1
+        Green => 2
+    })
+}"),
+            vec!["E0900"]
+        );
+        // Legal move: original not reused.
+        ok("\
+enum Color { Red, Green }
+
+fn main() {
+    let c = Red
+    let d = c
+    print(match d {
+        Red => 1
+        Green => 2
+    })
+}
+");
     }
 
     #[test]

@@ -424,6 +424,58 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_plain_enums() {
+    // Plain enums are Int tags in the IR: constructors, match arms in
+    // source order, wildcard, match in let position, enum params/returns.
+    assert_same_output("\
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Toggle {
+    On,
+    Off
+}
+
+fn name(c: Color) -> String {
+    return match c {
+        Red => \"red\"
+        Green => \"green\"
+        Blue => \"blue\"
+    }
+}
+
+fn flip(t: Toggle) -> Toggle {
+    return match t {
+        On => Off
+        Off => On
+    }
+}
+
+fn label(t: Toggle) -> String {
+    return match t {
+        On => \"on\"
+        _ => \"off\"
+    }
+}
+
+fn main() {
+    print(name(Red))
+    print(name(Green))
+    print(name(Blue))
+    let t = flip(On)
+    print(label(t))
+    print(label(flip(Off)))
+    print(label(On))
+    let c = Green
+    print(name(c))
+}
+");
+}
+
+#[test]
 fn matches_integer_overflow_error() {
     let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
     assert_eq!(ast_code, "E0402");

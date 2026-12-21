@@ -4,11 +4,16 @@ EBNF for the subset accepted by `kyro-parser`. Terminal tokens
 come from `kyro-lexer`.
 
 ```ebnf
-program     = { NEWLINE } { ( function | struct_decl ) { NEWLINE } } EOF ;
+program     = { NEWLINE } { ( function | struct_decl | enum_decl ) { NEWLINE } } EOF ;
 
 struct_decl = "struct" IDENT "{" NEWLINE* [ fields ] "}" NEWLINE* ;
 fields      = field { "," NEWLINE* field } [ "," ] NEWLINE* ;
 field       = IDENT ":" type ;
+
+enum_decl   = "enum" IDENT "{" NEWLINE* [ variants ] "}" NEWLINE* ;
+variants    = variant { "," NEWLINE* variant } [ "," ] NEWLINE* ;
+variant     = IDENT [ "(" [ types ] ")" ] ;
+types       = type { "," NEWLINE* type } [ "," ] NEWLINE* ;
 
 function    = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params      = param { "," NEWLINE* param } [ "," ] NEWLINE* ;
@@ -30,6 +35,10 @@ break       = "break" ;
 continue    = "continue" ;
 
 expr        = or ;
+match_expr  = "match" expr "{" NEWLINE* { match_arm } "}" ;
+match_arm   = pattern "=>" NEWLINE* expr NEWLINE* [ "," ] NEWLINE* ;
+pattern     = IDENT [ "(" [ pattern_bindings ] ")" ] | "_" ;
+pattern_bindings = IDENT { "," NEWLINE* IDENT } [ "," ] NEWLINE* ;
 or          = and { "||" NEWLINE* and } ;
 and         = equality { "&&" NEWLINE* equality } ;
 equality    = comparison { ( "==" | "!=" ) NEWLINE* comparison } ;
@@ -39,7 +48,8 @@ multiplicative = unary { ( "*" | "/" | "%" ) NEWLINE* unary } ;
 unary       = ( "-" | "!" ) unary | primary ;
 primary     = INT | FLOAT | STRING | CHAR | "true" | "false"
             | IDENT [ call_or_literal | { "." IDENT } ]
-            | "(" NEWLINE* expr NEWLINE* ")" ;
+            | "(" NEWLINE* expr NEWLINE* ")"
+            | match_expr ;
 call_or_literal = "(" NEWLINE* [ args ] ")" | "{" NEWLINE* [ struct_fields ] "}" ;
 struct_fields = IDENT ":" expr { "," NEWLINE* IDENT ":" expr } [ "," ] NEWLINE* ;
 args        = expr { "," NEWLINE* expr } [ "," ] NEWLINE* ;
@@ -57,11 +67,11 @@ args        = expr { "," NEWLINE* expr } [ "," ] NEWLINE* ;
 
 ## Reserved words
 
-`struct enum match import pub const` are lexed as
+`import pub const` are lexed as
 keywords and rejected by the parser with `E0202` ("reserved and not
 implemented yet"). They cannot be used as identifiers. `break`/`continue`
-(Milestone 3.5), `for`/`in`/`..` (Milestone 3.6), and `loop` (Milestone 5.5)
-are now part of the language.
+(Milestone 3.5), `for`/`in`/`..` (Milestone 3.6), `loop` (Milestone 5.5),
+and `enum`/`match`/`=>`/`_` (Milestone 10) are now part of the language.
 
 ## Notes on the implemented parser
 
@@ -78,7 +88,15 @@ are now part of the language.
   struct fields are not typeable yet — see language-spec.md) and applies
   to call results (`make(3, 4).x`, supported since Milestone 8).
 
-Not in the grammar yet: `enum`, `match`,
-`import`, `pub`, `const`, module paths, method calls, array and
+- Match arms are separated by newlines (commas optional after an arm);
+  `=>` separates pattern from body. `match` is parsed as a primary
+  expression, so `return match c { ... }` works.
+- Pattern payload bindings (`Circle(x, y)`, M10b) are parsed; a bare
+  `_` lexes as the wildcard token, and `_`-prefixed identifiers remain
+  ordinary identifiers.
+
+Not in the grammar yet: `import`, `pub`, `const`, module paths, method
+calls, array and
 tuple types, generic parameters. (`struct` declarations, struct
-literals, and field access joined the language in Milestone 7.)
+literals, and field access joined the language in Milestone 7; `enum`
+declarations and the `match` expression in Milestone 10.)

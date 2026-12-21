@@ -7,8 +7,8 @@
 #![forbid(unsafe_code)]
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Param, Program, Stmt, StructDecl,
-    StructField, TypeExpr, UnaryOp,
+    BinaryOp, Block, ElseBranch, EnumDecl, Expr, ExprKind, FnDecl, MatchArm, Param, Pattern,
+    Program, Stmt, StructDecl, StructField, TypeExpr, UnaryOp, VariantDecl,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_lexer::{Token, TokenKind};
@@ -160,6 +160,7 @@ impl<'a> Parser<'a> {
         let start = self.peek().span;
         let mut functions = Vec::new();
         let mut structs = Vec::new();
+        let mut enums = Vec::new();
         self.skip_newlines();
         while !self.at(TokenKind::Eof) {
             let before = self.pos;
@@ -175,8 +176,14 @@ impl<'a> Parser<'a> {
                 } else {
                     self.synchronize_top();
                 }
+            } else if self.at(TokenKind::Enum) {
+                if let Some(enum_decl) = self.enum_decl() {
+                    enums.push(enum_decl);
+                } else {
+                    self.synchronize_top();
+                }
             } else {
-                self.unexpected("`fn` or `struct`");
+                self.unexpected("`fn`, `struct`, or `enum`");
                 self.synchronize_top();
             }
             if self.pos == before {
@@ -187,8 +194,67 @@ impl<'a> Parser<'a> {
         Program {
             functions,
             structs,
+            enums,
             span: start.merge(self.peek().span),
         }
+    }
+
+    /// `enum Name { Variant, Variant(type, ...), ... }` (M10).
+    fn enum_decl(&mut self) -> Option<EnumDecl> {
+        let keyword = self.bump(); // `enum`
+        let name = self.expect(TokenKind::Ident, "an enum name")?;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+
+        let mut variants = Vec::new();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            let variant_name = self.expect(TokenKind::Ident, "a variant name")?;
+            let mut payload_types = Vec::new();
+            if self.eat(TokenKind::LParen).is_some() {
+                self.skip_newlines();
+                while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+                    let type_token = self.expect(TokenKind::Ident, "a type name")?;
+                    payload_types.push(TypeExpr {
+                        name: type_token.text,
+                        span: type_token.span,
+                    });
+                    self.skip_newlines();
+                    if self.eat(TokenKind::Comma).is_some() {
+                        self.skip_newlines();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen, "`)`")?;
+            }
+            let close = variant_name.span;
+            variants.push(VariantDecl {
+                name: variant_name.text,
+                name_span: variant_name.span,
+                payload_types,
+                span: close,
+            });
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, "`}`");
+        self.skip_newlines();
+        Some(EnumDecl {
+            name: name.text,
+            name_span: name.span,
+            variants,
+            span: keyword
+                .span
+                .merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span)),
+        })
     }
 
     fn struct_decl(&mut self) -> Option<StructDecl> {
@@ -352,6 +418,8 @@ impl<'a> Parser<'a> {
             {
                 self.field_assign_stmt()
             }
+            // `match` needs no statement arm: it is an expression (M10), so
+            // it arrives here through `expression()`.
             _ => self.expression().map(Stmt::Expr),
         };
 
@@ -365,6 +433,70 @@ impl<'a> Parser<'a> {
     fn simple_stmt(&mut self, build: impl FnOnce(Span) -> Stmt) -> Option<Stmt> {
         let keyword = self.bump();
         Some(build(keyword.span))
+    }
+
+    /// `match target { Pattern => expr, ... }` (M10). Arms are newline-
+    /// separated like statements; `=>` separates pattern from body.
+    /// A match is an expression; as a statement it evaluates and discards
+    /// the result through the generic expression-statement path.
+    fn match_expr(&mut self) -> Option<Expr> {
+        let keyword = self.bump(); // `match`
+        let target = self.expression()?;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+
+        let mut arms = Vec::new();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            let pattern = self.pattern()?;
+            self.expect(TokenKind::FatArrow, "`=>`")?;
+            self.skip_newlines();
+            let body = self.expression()?;
+            arms.push(MatchArm { pattern, body });
+            self.skip_newlines();
+            // Arms are comma- or newline-separated; a trailing comma is fine.
+            self.eat(TokenKind::Comma);
+            self.skip_newlines();
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, "`}`")?;
+        Some(Expr::new(ExprKind::Match {
+            target: Box::new(target),
+            arms,
+            span: keyword.span.merge(close.span),
+        }))
+    }
+
+    /// `VariantName`, `VariantName(a, b)`, or `_`.
+    fn pattern(&mut self) -> Option<Pattern> {
+        if self.at(TokenKind::Underscore) {
+            let token = self.bump();
+            return Some(Pattern::Wildcard { span: token.span });
+        }
+        let name = self.expect(TokenKind::Ident, "a variant name or `_`")?;
+        let mut bindings = Vec::new();
+        if self.eat(TokenKind::LParen).is_some() {
+            self.skip_newlines();
+            while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+                let binding = self.expect(TokenKind::Ident, "a binding name")?;
+                bindings.push((binding.text, binding.span));
+                self.skip_newlines();
+                if self.eat(TokenKind::Comma).is_some() {
+                    self.skip_newlines();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen, "`)`")?;
+        }
+        Some(Pattern::Variant {
+            span: name.span,
+            name: name.text,
+            name_span: name.span,
+            bindings,
+        })
     }
 
     fn end_statement(&mut self) {
@@ -621,6 +753,8 @@ impl<'a> Parser<'a> {
                 }))
             }
             TokenKind::Ident => self.ident_or_call(),
+            // `match` is an expression (M10): `match target { arms }`.
+            TokenKind::Match => self.match_expr(),
             TokenKind::LParen => {
                 let open = self.bump();
                 self.skip_newlines();
@@ -963,11 +1097,11 @@ mod tests {
 
     #[test]
     fn reserved_keywords_still_report_e0202() {
-        let out = parse_src("fn f() {\nstruct S {\n}\n}");
+        let out = parse_src("fn f() {\nimport x\n}");
         assert!(out
             .diagnostics
             .iter()
-            .any(|d| d.code == "E0202" && d.message.contains("`struct`")));
+            .any(|d| d.code == "E0202" && d.message.contains("`import`")));
     }
 
     #[test]
@@ -1007,7 +1141,7 @@ mod tests {
 
     #[test]
     fn reserved_keyword_is_reported() {
-        let out = parse_src("fn f() {\nmatch x {\n}\n}");
+        let out = parse_src("fn f() {\nimport x\n}");
         assert_eq!(
             out.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
             vec!["E0202"]

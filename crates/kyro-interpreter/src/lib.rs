@@ -9,7 +9,8 @@
 use std::collections::HashMap;
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Program, Stmt, TypeExpr, UnaryOp,
+    BinaryOp, Block, ElseBranch, Expr, ExprKind, FnDecl, Pattern, Program, Stmt, TypeExpr,
+    UnaryOp,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 
@@ -57,6 +58,10 @@ pub enum Value {
     Char(char),
     /// A struct value: field name -> value, in declaration order.
     Struct(Vec<(String, Value)>),
+    /// An enum value: (type index, variant index, active payload values).
+    /// The variant index follows declaration order; payloads hold only the
+    /// active variant's values.
+    Enum(usize, usize, Vec<Value>),
 }
 
 impl Value {
@@ -69,6 +74,7 @@ impl Value {
             Value::Str(_) => "String",
             Value::Char(_) => "Char",
             Value::Struct(_) => "struct",
+            Value::Enum(..) => "enum",
         }
     }
 
@@ -81,6 +87,7 @@ impl Value {
             Value::Str(v) => v.clone(),
             Value::Char(v) => v.to_string(),
             Value::Struct(_) => "()".to_string(),
+            Value::Enum(..) => "()".to_string(),
         }
     }
 }
@@ -111,6 +118,7 @@ impl ValueType {
             Value::Str(_) => ValueType::Str,
             Value::Char(_) => ValueType::Char,
             Value::Struct(_) => ValueType::Unit, // structs are flattened in IR
+            Value::Enum(..) => ValueType::Unit, // enums are flattened in IR
         }
     }
 
@@ -168,6 +176,8 @@ fn run_on_current_thread(program: &Program) -> RunOutput {
         functions: HashMap::new(),
         scopes: Vec::new(),
         struct_names: std::collections::HashSet::new(),
+        enums: Vec::new(),
+        variant_index: HashMap::new(),
         output: String::new(),
         depth: 0,
     };
@@ -200,6 +210,11 @@ struct Interpreter<'a> {
     scopes: Vec<HashMap<String, Binding>>,
     /// Declared struct names; annotations may reference them.
     struct_names: std::collections::HashSet<String>,
+    /// Declared enums in source order: name -> (variant name, payload count)
+    /// in declaration order. `Value::Enum`'s type index indexes this list.
+    enums: Vec<(String, Vec<(String, usize)>)>,
+    /// Variant name -> (enum index, variant index), globally unique.
+    variant_index: HashMap<String, (usize, usize)>,
     output: String,
     depth: usize,
 }
@@ -208,6 +223,17 @@ impl<'a> Interpreter<'a> {
     fn execute(&mut self, program: &'a Program) -> Result<(), Diagnostic> {
         for struct_decl in &program.structs {
             self.struct_names.insert(struct_decl.name.clone());
+        }
+        for enum_decl in &program.enums {
+            let mut variants = Vec::new();
+            for (variant_index, variant) in enum_decl.variants.iter().enumerate() {
+                variants.push((variant.name.clone(), variant.payload_types.len()));
+                self.variant_index.insert(
+                    variant.name.clone(),
+                    (self.enums.len(), variant_index),
+                );
+            }
+            self.enums.push((enum_decl.name.clone(), variants));
         }
         for function in &program.functions {
             if self.functions.insert(&function.name, function).is_some() {
@@ -484,6 +510,8 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            // Match is an expression (M10); the parser never emits this form.
+            Stmt::Match { .. } => Ok(Flow::Normal),
             Stmt::For {
                 name,
                 start,
@@ -541,13 +569,20 @@ impl<'a> Interpreter<'a> {
             ExprKind::Bool { value, .. } => Ok(Value::Bool(*value)),
             ExprKind::Str { value, .. } => Ok(Value::Str(value.clone())),
             ExprKind::Char { value, .. } => Ok(Value::Char(*value)),
-            ExprKind::Ident { name, span } => self
-                .lookup(name)
-                .map(|binding| binding.value.clone())
-                .ok_or_else(|| {
-                    Diagnostic::error("E0001", format!("undefined variable `{name}`"), *span)
-                        .with_help(format!("declare `{name}` with `let` before using it"))
-                }),
+            ExprKind::Ident { name, span } => {
+                // A bare zero-payload variant constructs an enum value.
+                if let Some(&(enum_type, variant_index)) = self.variant_index.get(name) {
+                    if self.enums[enum_type].1[variant_index].1 == 0 {
+                        return Ok(Value::Enum(enum_type, variant_index, Vec::new()));
+                    }
+                }
+                self.lookup(name)
+                    .map(|binding| binding.value.clone())
+                    .ok_or_else(|| {
+                        Diagnostic::error("E0001", format!("undefined variable `{name}`"), *span)
+                            .with_help(format!("declare `{name}` with `let` before using it"))
+                    })
+            }
             ExprKind::Unary { op, operand, span } => {
                 let value = self.expression(operand)?;
                 self.unary(*op, value, *span)
@@ -657,6 +692,72 @@ impl<'a> Interpreter<'a> {
                 }
             }
             ExprKind::Group { inner, .. } => self.expression(inner),
+            ExprKind::Match { target, arms, .. } => {
+                let value = self.expression(target)?;
+                let (enum_type, variant_index, payloads) = match value {
+                    Value::Enum(enum_type, variant_index, payloads) => {
+                        (enum_type, variant_index, payloads)
+                    }
+                    other => {
+                        return Err(Diagnostic::error(
+                            "E0225",
+                            format!(
+                                "`match` target must be an enum value, found `{}`",
+                                other.type_name()
+                            ),
+                            target.span(),
+                        ))
+                    }
+                };
+                for arm in arms {
+                    let matched = match &arm.pattern {
+                        Pattern::Wildcard { .. } => true,
+                        Pattern::Variant { name, .. } => {
+                            self.variant_index
+                                .get(name)
+                                .map(|(ty, variant)| {
+                                    *ty == enum_type && *variant == variant_index
+                                })
+                                .unwrap_or(false)
+                        }
+                    };
+                    if matched {
+                        // Bind the active variant's payloads for the arm body.
+                        self.scopes.push(HashMap::new());
+                        if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                            for ((binding_name, _), payload) in
+                                bindings.iter().zip(&payloads)
+                            {
+                                if let Some(scope) = self.scopes.last_mut() {
+                                    scope.insert(
+                                        binding_name.clone(),
+                                        Binding {
+                                            value: payload.clone(),
+                                            mutable: false,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        let result = self.expression(&arm.body);
+                        self.scopes.pop();
+                        return result;
+                    }
+                }
+                // Exhaustiveness is enforced statically; defensive only.
+                Err(Diagnostic::error(
+                    "E0224",
+                    "match is not exhaustive",
+                    target.span(),
+                ))
+            }
+            ExprKind::Constructor {
+                enum_name: _,
+                variant_name,
+                variant_span,
+                args,
+                ..
+            } => self.construct_variant(variant_name, *variant_span, args),
         }
     }
 
@@ -698,6 +799,26 @@ impl<'a> Interpreter<'a> {
         callee_span: Span,
         args: &[Expr],
     ) -> Result<Value, Diagnostic> {
+        // Variant constructors are called like functions: `Circle(2.0)`.
+        if let Some(&(enum_type, variant_index)) = self.variant_index.get(callee) {
+            let payload_count = self.enums[enum_type].1[variant_index].1;
+            if args.len() != payload_count {
+                return Err(Diagnostic::error(
+                    "E0222",
+                    format!(
+                        "variant `{callee}` expects {payload_count} payload(s), found {}",
+                        args.len()
+                    ),
+                    callee_span,
+                ));
+            }
+            let values = args
+                .iter()
+                .map(|arg| self.expression(arg))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Value::Enum(enum_type, variant_index, values));
+        }
+
         let values = args
             .iter()
             .map(|arg| self.expression(arg))
@@ -748,21 +869,30 @@ impl<'a> Interpreter<'a> {
         ty: &TypeExpr,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        if !is_known_type(&ty.name) && !self.struct_names.contains(&ty.name) {
+        let enum_names: std::collections::HashSet<&String> =
+            self.enums.iter().map(|(name, _)| name).collect();
+        if !is_known_type(&ty.name)
+            && !self.struct_names.contains(&ty.name)
+            && !enum_names.contains(&ty.name)
+        {
             return Err(Diagnostic::error(
                 "E0406",
                 format!("unknown type `{}`", ty.name),
                 ty.span,
             )
-            .with_help("Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, or a declared struct name"));
+            .with_help("Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, a declared struct name, or a declared enum name"));
         }
-        if value.type_name() != ty.name && !(self.struct_names.contains(&ty.name) && matches!(value, Value::Struct(_))) {
+        let type_matches = value.type_name() == ty.name
+            || (self.struct_names.contains(&ty.name) && matches!(value, Value::Struct(_)))
+            || (enum_names.contains(&ty.name) && matches!(value, Value::Enum(..)));
+        if !type_matches {
             return Err(Diagnostic::error(
                 "E0404",
                 format!("expected `{}`, found `{}`", ty.name, value.type_name()),
                 span,
             ));
-        }        Ok(())
+        }
+        Ok(())
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
@@ -777,6 +907,28 @@ impl<'a> Interpreter<'a> {
             .iter_mut()
             .rev()
             .find_map(|scope| scope.get_mut(name))
+    }
+
+    /// Build an enum value from an explicit Constructor node (M10b form;
+    /// the parser does not emit it yet).
+    fn construct_variant(
+        &mut self,
+        variant_name: &str,
+        variant_span: Span,
+        args: &[Expr],
+    ) -> Result<Value, Diagnostic> {
+        if let Some(&(enum_type, variant_index)) = self.variant_index.get(variant_name) {
+            let values = args
+                .iter()
+                .map(|arg| self.expression(arg))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Value::Enum(enum_type, variant_index, values));
+        }
+        Err(Diagnostic::error(
+            "E0226",
+            format!("unknown variant `{variant_name}`"),
+            variant_span,
+        ))
     }
 }
 

@@ -32,10 +32,11 @@ fn main() {
 - **Comments**: `//` to end of line. Block comments are not implemented.
 - **Identifiers**: ASCII letter or `_`, followed by ASCII letters, digits, or
   `_`.
-- **Keywords (implemented)**: `fn struct let var return if else while for in
-  break continue loop true false`.
-- **Keywords (reserved, rejected with `E0202`)**: `enum match import
-  pub const`.
+- **Keywords (implemented)**: `fn struct enum match let var return if else
+  while for in break continue loop true false`.
+- **Keywords (reserved, rejected with `E0202`)**: `import pub const`.
+- **New operators**: `=>` separates a match pattern from its arm body. The
+  bare `_` is the wildcard pattern (§6).
 - **Integer literals**: decimal digits with optional `_` separators, must fit
   in `Int` (signed 64-bit).
 - **Float literals**: `1.5`, `1e10`, `1.5e-3` — a `.` is part of the number
@@ -48,7 +49,7 @@ fn main() {
 
 See [type-system.md](type-system.md). The six built-in types are `Int`,
 `Float`, `Bool`, `String`, `Char`, `Unit`, plus user-defined `struct` types
-(Milestone 7).
+(Milestone 7) and `enum` types (Milestone 10).
 
 ## 4. Statements
 
@@ -218,7 +219,65 @@ fn main() {
   LLVM aggregate.
 - **Not supported yet**: nested struct fields, methods.
 
-## 6. Expressions
+## 6. Enums and match (Milestone 10a: plain enums)
+
+```kyro
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Toggle {
+    On,
+    Off
+}
+
+fn name(c: Color) -> String {
+    return match c {
+        Red => "red"
+        Green => "green"
+        Blue => "blue"
+    }
+}
+
+fn main() {
+    let c = Green
+    print(name(c))
+}
+```
+
+- **Declaration**: `enum Name { Variant, ... }` at top level, variants
+  comma-separated (trailing comma allowed). Variant names are unique within
+  one enum (`E0221`); a name colliding with another enum, struct, or
+  function is also `E0221`.
+- **Construction**: a bare variant name (`Red`) constructs the value. No
+  `::` qualifier — variant names live in one global namespace, so a variant
+  used in an annotation or pattern is resolved by name (`E0226` if no enum
+  declares it). Enum types are nominal: two enums with identical variant
+  lists are different types.
+- **Payloads** (planned for Milestone 10b, parsed already): a variant may
+  declare positional payload types — `Shape { Circle(Float), Rectangle(Float,
+  Float), Point }`. Constructing with the wrong arity is `E0222`, wrong
+  payload types `E0223`. Matching binds payloads to pattern idents.
+- **Match is an expression**: `match expr { pattern => expr ... }`. Arms are
+  newline-separated (commas optional); each arm body is an expression, and
+  all arms must have the same type (`E0400`). The match's value is the taken
+  arm's value. A match usually appears as `return match ...` — a bare
+  trailing match is not implicitly returned.
+- **Patterns**: a variant name, or `_` (wildcard, conventionally last). A
+  pattern naming an unknown variant is `E0226`; matching on a non-enum value
+  is `E0225`.
+- **Exhaustiveness**: a match must cover every variant of the target's enum
+  (`E0224` names the first missing one). `_` covers everything.
+- **Pattern bindings**: pattern idents (payload binding, M10b) are
+  immutable and scoped to the arm body.
+- **Enums have value semantics**: they **move** exactly like structs
+  (`E0900` on use after move, fresh assignment revives a `var`). In the IR a
+  plain enum value is one `Int` slot holding the variant tag, so the
+  validator and native codegen need no enum awareness.
+
+## 7. Expressions
 
 Precedence from lowest to highest:
 
@@ -239,7 +298,7 @@ Precedence from lowest to highest:
 - Calls take a function name, not an arbitrary expression. Functions are not
   first-class values yet.
 
-## 7. Built-in functions
+## 8. Built-in functions
 
 | Function | Semantics |
 |----------|-----------|
@@ -260,7 +319,7 @@ Values print as: `Int` in decimal; `Float` in shortest round-trip form without
 a forced `.0` (`1.0` prints as `1`); `Bool` as `true`/`false`; `String`
 verbatim; `Char` as itself; `Unit` as `()`.
 
-## 8. Execution model (current)
+## 9. Execution model (current)
 
 `kyro run` runs the program through the full front end, then interprets it:
 
@@ -306,9 +365,9 @@ Notes:
 - A function call's result may be discarded; `Unit` results cannot be used as
   operands (`E0400`).
 
-## 9. Not implemented (planned)
+## 10. Not implemented (planned)
 
-enums, pattern matching,
+enum payloads (parsed and checked, executing in Milestone 10b),
 arrays, slices, tuples, modules/imports, generics, traits, closures,
 methods, first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
@@ -318,6 +377,7 @@ FFI. (Static type checking is implemented as of Milestone 2; `break`/
 structs — declaration, literals, field access, field assignment, struct
 parameters and copies — as of Milestone 7; struct-returning functions as of
 Milestone 8; the move rule (structs have one owner; use-after-move is
-compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9.)
+compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9;
+plain enums and the match expression as of Milestone 10a.)
 
 See [roadmap.md](roadmap.md).

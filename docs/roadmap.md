@@ -16,7 +16,7 @@ records the evidence.
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
-| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); rest planned |
+| 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
 | 13 | Desktop framework | after foundation | out of scope |
@@ -195,6 +195,35 @@ Acceptance evidence:
 - Deferred from phase 9: destructors/drop order (nothing owns heap memory
   yet), positive/negative suites beyond the move rule (they arrive with the
   features they test).
+
+## Milestone 10a — Plain enums and match (done)
+
+- [x] Lexer/parser: `enum` declarations (variants with optional positional
+      payload types, parsed for M10b), the `match` expression, `=>`, and the
+      `_` wildcard token (bare `_` is no longer an identifier). `enum`/
+      `match` left the reserved list; reserved is now only `import pub const`.
+- [x] Semantics: enum table and nominal typing; zero-payload variant
+      construction through bare identifiers, payload constructors through
+      call syntax (`E0222` arity, `E0223` payload types); `match` checking —
+      target must be an enum (`E0225`), arms exhaustive (`E0224` names the
+      first missing variant), arm result types unified (`E0400`), unknown
+      pattern variants `E0226`, duplicate enum/variant `E0221`. Enums are
+      copy-free: they **move** under the M9 rule.
+- [x] Interpreter: `Value::Enum(type, variant, payloads)`; match evaluates
+      the target once and runs the first matching arm; payload bindings are
+      immutable and arm-scoped.
+- [x] IR: a plain enum value is one `Int` slot (the variant tag) — variant
+      names lower to tag constants, `match` lowers to a branch chain
+      comparing the tag against each variant in source order (`_` matches
+      unconditionally), arm results store into a shared slot loaded at the
+      merge block, and returning arms terminate without a merge jump. The
+      validator, IR evaluator, and native codegen need **no** enum awareness.
+- [x] Faithfulness tests: AST interpreter, IR evaluator, and native
+      executables agree on enums + match (exhaustive match returning
+      Strings, match returning variants, wildcard arms, move integration).
+- [ ] M10b (next): payload enums execute end-to-end (tag + payload slots,
+      pattern bindings, field-wise enum params/args/returns via the M8
+      multi-value machinery).
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

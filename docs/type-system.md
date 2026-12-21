@@ -19,12 +19,22 @@ errors.
 | `Char` | one Unicode scalar value | `u32` |
 | `Unit` | the type of "no value", written `()` | zero-sized |
 | `struct Name { ... }` | user-defined field tuple, all fields base types | flattened to one slot per field |
+| `enum Name { ... }` | user-defined sum type, variants with positional payloads | tag `Int` (plain enums); tag + payload slots (payload enums, M10b) |
 
 Struct types (Milestone 7) are names, not type constructors: two structs with
 identical field lists are still different types. A struct type is only
 usable where the six built-in types are: annotations, parameters, literals,
 field access, field assignment. Functions can return structs (one value
 per field through the IR; an LLVM aggregate in native code).
+
+Enum types (Milestone 10) are nominal too: two enums with identical variant
+lists are different types. A variant name constructs an enum value; `match`
+deconstructs it. Enums are usable wherever the built-ins and structs are
+(annotations, parameters, returns, match targets), and they **move** like
+structs under the M9 rule (`E0900` on use after move). Error codes:
+E0220 unknown enum, E0221 duplicate enum/variant, E0222 wrong payload
+arity, E0223 wrong payload type, E0224 non-exhaustive match, E0225 match
+on non-enum, E0226 unknown variant.
 
 ## Core rules
 
@@ -71,6 +81,10 @@ per field through the IR; an LLVM aggregate in native code).
   types (`Int`..`Unit`) never move.
 - Structs have no operator overloading: `==`, `+`, etc. on whole structs
   are `E0400`. Compare or combine fields instead.
+- Enum rules (Milestone 10): enums **move** exactly like structs; match
+  arms must be exhaustive (`E0224`) and agree on the result type (`E0400`).
+  Pattern-bound payload idents are immutable. A plain enum value is one
+  `Int` (the tag) in the IR; payload enums get tag + payload slots (M10b).
 
 ## Operators
 
@@ -114,6 +128,6 @@ round-trips; `NaN` and `inf` print as `NaN` and `inf`.
 ## Planned (not implemented)
 
 Fixed-width integers (`I8`..`I128`, `U8`..`U128`), `F32`, arrays, slices,
-tuples, enums, generics, traits, `Option`, `Result`, type inference
+tuples, generics, traits, `Option`, `Result`, type inference
 for annotations of function signatures, explicit casts, nested struct
 fields, struct methods.

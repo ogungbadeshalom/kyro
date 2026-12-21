@@ -21,10 +21,11 @@ pub enum TokenKind {
     In,
     True,
     False,
-    // Reserved for planned features. The parser rejects these with a clear message.
+    // Implemented language keywords.
     Struct,
     Enum,
     Match,
+    // Reserved for planned features. The parser rejects these with a clear message.
     Loop,
     Break,
     Continue,
@@ -63,6 +64,8 @@ pub enum TokenKind {
     Dot,
     DotDot,
     Arrow,
+    FatArrow,
+    Underscore,
     // Layout.
     Newline,
     Eof,
@@ -121,6 +124,8 @@ impl TokenKind {
             Dot => "`.`",
             DotDot => "`..`",
             Arrow => "`->`",
+            FatArrow => "`=>`",
+            Underscore => "`_`",
             Newline => "newline",
             Eof => "end of file",
         }
@@ -131,7 +136,7 @@ impl TokenKind {
         use TokenKind::*;
         matches!(
             self,
-            Struct | Enum | Match | Import | Pub | Const
+            Import | Pub | Const
         )
     }
 }
@@ -195,7 +200,9 @@ impl<'a> Lexer<'a> {
                         self.bump();
                     }
                 }
-                c if c.is_ascii_alphabetic() || c == '_' => self.identifier(),
+                c if c.is_ascii_alphabetic() || c == '_' => self.identifier_or_wildcard(),
+                // A bare `_` is the match wildcard; `_name` is an ordinary
+                // identifier.
                 c if c.is_ascii_digit() => self.number(),
                 '"' => self.string(),
                 '\'' => self.char_literal(),
@@ -240,7 +247,8 @@ impl<'a> Lexer<'a> {
         self.diagnostics.push(Diagnostic::error(code, message, span));
     }
 
-    fn identifier(&mut self) {
+    /// A `_` alone is the match wildcard; `_name` is an ordinary identifier.
+    fn identifier_or_wildcard(&mut self) {
         let start = self.pos;
         while let Some(c) = self.peek() {
             if c.is_ascii_alphanumeric() || c == '_' {
@@ -250,8 +258,12 @@ impl<'a> Lexer<'a> {
             }
         }
         let text = &self.src[start..self.pos];
-        let kind = keyword(text).unwrap_or(TokenKind::Ident);
-        self.push(kind, start, self.pos, text.to_string());
+        if text == "_" {
+            self.push(TokenKind::Underscore, start, self.pos, text.to_string());
+        } else {
+            let kind = keyword(text).unwrap_or(TokenKind::Ident);
+            self.push(kind, start, self.pos, text.to_string());
+        }
     }
 
     fn number(&mut self) {
@@ -459,6 +471,7 @@ impl<'a> Lexer<'a> {
         let two = self.rest().chars().take(2).collect::<String>();
         let (kind, width) = match two.as_str() {
             "->" => (TokenKind::Arrow, 2),
+            "=>" => (TokenKind::FatArrow, 2),
             "==" => (TokenKind::EqEq, 2),
             "!=" => (TokenKind::NotEq, 2),
             "<=" => (TokenKind::Le, 2),

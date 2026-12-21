@@ -11,7 +11,58 @@ use kyro_diagnostics::Span;
 pub struct Program {
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
+    pub enums: Vec<EnumDecl>,
     pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// Variants in declaration order. Positional payloads (M10).
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct VariantDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// Payload types in order; empty for a plain variant.
+    pub payload_types: Vec<TypeExpr>,
+    pub span: Span,
+}
+
+/// One arm of a `match`: `Pattern => expression`.
+#[derive(Clone, Debug)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    /// `VariantName` (zero-payload) or `VariantName(a, b)`.
+    Variant {
+        name: String,
+        name_span: Span,
+        /// Pattern idents for the payload, in order.
+        bindings: Vec<(String, Span)>,
+        span: Span,
+    },
+    /// `_` catch-all.
+    Wildcard {
+        span: Span,
+    },
+}
+
+impl Pattern {
+    pub fn span(&self) -> Span {
+        match self {
+            Pattern::Variant { span, .. } => *span,
+            Pattern::Wildcard { span } => *span,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +142,14 @@ pub enum Stmt {
         fields: Vec<(String, Span, Expr)>,
         span: Span,
     },
+    /// Pattern-match statement/expression: `match s { ... }`.
+    /// (M10: match is an expression; this statement form is unused and
+    /// was replaced by ExprKind::Match.)
+    Match {
+        target: Expr,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
     Expr(Expr),
     Return {
         value: Option<Expr>,
@@ -136,6 +195,7 @@ impl Stmt {
             Stmt::Let { span, .. }
             | Stmt::Assign { span, .. }
             | Stmt::StructLiteral { span, .. }
+            | Stmt::Match { span, .. }
             | Stmt::Return { span, .. }
             | Stmt::If { span, .. }
             | Stmt::While { span, .. }
@@ -263,6 +323,22 @@ pub enum ExprKind {
         fields: Vec<(String, Span, Expr)>,
         span: Span,
     },
+    /// Construct an enum variant: `Circle(2.0)` or bare `Point`.
+    Constructor {
+        enum_name: String,
+        enum_span: Span,
+        variant_name: String,
+        variant_span: Span,
+        /// Payload expressions in order.
+        args: Vec<Expr>,
+        span: Span,
+    },
+    /// Pattern-match expression: `match target { Pattern => expr, ... }`.
+    Match {
+        target: Box<Expr>,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
     /// Field write: `p.x = 3` as a statement.
     FieldAssign {
         target_name: String,
@@ -304,6 +380,8 @@ impl ExprKind {
             | ExprKind::Call { span, .. }
             | ExprKind::Field { span, .. }
             | ExprKind::StructLiteral { span, .. }
+            | ExprKind::Constructor { span, .. }
+            | ExprKind::Match { span, .. }
             | ExprKind::Group { span, .. } => *span,
             ExprKind::FieldAssign { span, .. } => *span,
         }

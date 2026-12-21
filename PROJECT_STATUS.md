@@ -4,9 +4,9 @@ Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 5 — profile matrix and reproducible benchmarks: complete.**
-Next: further memory-model slices (drop order once values own heap memory),
-standard library growth, or enums; further work needs design input.
+**Milestone 10a — plain enums and match: complete.**
+Next: M10b payload enums, then further memory-model slices (drop order once
+values own heap memory) or standard library growth.
 
 ## Completed features
 
@@ -20,7 +20,8 @@ standard library growth, or enums; further work needs design input.
   optional annotations, assignment, field assignment (`c.x = v`), `return`,
   `if`/`else if`/`else`, `while`, `for ... in` integer ranges, `break`,
   `continue`, calls, struct declarations, struct literals, postfix field
-  access, grouping, unary and binary operators with precedence, newline
+  access, enum declarations, the `match` expression with `=>` and the `_`
+  wildcard, grouping, unary and binary operators with precedence, newline
   handling, and brace-aware error recovery (E0200–E0203).
 - Diagnostics: coded errors with file:line:column, source line, caret span,
   and `help:` lines; rendered by the CLI.
@@ -58,7 +59,17 @@ standard library growth, or enums; further work needs design input.
   is the compile-time error `E0900` with a help line. Field reads/assignment
   do not move; copy types never move; fresh assignment to a `var` revives
   the binding. Verified by positive and negative tests, and by the CLI
-  (`kyro check` renders E0900 with source location and caret).
+  (`kyro check` renders E0900 with source location and caret). Enums move
+  under the same rule (Milestone 10).
+- Enums and match (Milestone 10a): `enum` declarations with variants
+  (payload types parsed for M10b), bare-variant construction, and the
+  `match` expression — target evaluated once, arms in source order, `_`
+  wildcard, exhaustiveness enforced statically (`E0224` names the first
+  missing variant), arm result types unified (`E0400`), error codes
+  E0220–E0226. Enum values are `Value::Enum(type, variant, payloads)` in
+  the interpreter; in the IR a plain enum is one `Int` slot (the variant
+  tag), so the validator, IR evaluator, and native codegen need no enum
+  awareness. Payload enums execute in Milestone 10b.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -115,13 +126,15 @@ standard library growth, or enums; further work needs design input.
 
 ## In-progress features
 
-None. Milestone 5 (profiles + benchmarks) is closed.
+None. Milestone 10a (plain enums + match) is closed; M10b (payload enums)
+is next.
 
 ## Not implemented
 
 - References, heap allocation, drop order (no value owns heap memory yet).
-- Nested struct fields; struct methods.
-- Enums, pattern matching, arrays, tuples, slices, modules,
+- Enum payloads executing (parsed and checked; M10b), nested struct fields;
+  struct methods; match guards.
+- Arrays, tuples, slices, modules,
   generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP.
@@ -129,7 +142,7 @@ None. Milestone 5 (profiles + benchmarks) is closed.
 
 ## Test results
 
-`cargo test --workspace` — **209 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **213 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -137,10 +150,10 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 23 |
-| kyro-semantics | 53 |
+| kyro-semantics | 55 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness + validator) | 35 |
-| kyro-codegen-llvm (native execution) | 9 |
+| kyro-ir (faithfulness + validator) | 36 |
+| kyro-codegen-llvm (native execution) | 10 |
 | kyro-codegen-llvm (unit) | 5 |
 | kyro-cli (integration) | 20 |
 

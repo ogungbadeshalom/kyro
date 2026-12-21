@@ -184,6 +184,57 @@ fn main() {
 }
 
 #[test]
+fn builds_enums_native() {
+    let src = "\
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Toggle {
+    On,
+    Off
+}
+
+fn name(c: Color) -> String {
+    return match c {
+        Red => \"red\"
+        Green => \"green\"
+        Blue => \"blue\"
+    }
+}
+
+fn flip(t: Toggle) -> Toggle {
+    return match t {
+        On => Off
+        Off => On
+    }
+}
+
+fn label(t: Toggle) -> String {
+    return match t {
+        On => \"on\"
+        _ => \"off\"
+    }
+}
+
+fn main() {
+    print(name(Red))
+    print(name(Green))
+    print(name(Blue))
+    let t = flip(On)
+    print(label(t))
+    print(label(flip(Off)))
+    print(label(On))
+}
+";
+    let expected = "red\ngreen\nblue\noff\non\non\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-enums.exe"), expected);
+    assert_eq!(native_output(src, "kyro-native-enums.exe"), interpreter_output(src));
+}
+
+#[test]
 fn builds_builtins_native() {    let src = "\
 fn main() {
     print(abs(-5))

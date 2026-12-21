@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use kyro_ast::{
-    BinaryOp, Block as AstBlock, ElseBranch, Expr, ExprKind, FnDecl, Program, Stmt, TypeExpr,
-    UnaryOp,
+    BinaryOp, Block as AstBlock, ElseBranch, Expr, ExprKind, FnDecl, MatchArm, Pattern, Program,
+    Stmt, TypeExpr, UnaryOp,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_interpreter::Value;
@@ -365,6 +365,15 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
     let structs = struct_table(program);
+    // Enum values flatten to one Int slot holding the variant tag (the
+    // variant's index in declaration order). Variant names share one global
+    // namespace, mirroring the checker's `find_variant`.
+    let mut variants: HashMap<String, usize> = HashMap::new();
+    for enum_decl in &program.enums {
+        for (index, variant) in enum_decl.variants.iter().enumerate() {
+            variants.insert(variant.name.clone(), index);
+        }
+    }
     for function in &program.functions {
         let rets = match function.return_type.as_ref().and_then(|t| structs.get(&t.name)) {
             // Struct return: one value per field, in field order.
@@ -372,7 +381,14 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             None => vec![function
                 .return_type
                 .as_ref()
-                .and_then(|t| ValueType::from_name(&t.name))
+                .map(|t| {
+                    if program.enums.iter().any(|e| e.name == t.name) {
+                        // Enum return: the tag, as an Int.
+                        ValueType::Int
+                    } else {
+                        ValueType::from_name(&t.name).unwrap_or(ValueType::Unit)
+                    }
+                })
                 .unwrap_or(ValueType::Unit)],
         };
         signatures.insert(function.name.clone(), rets);
@@ -408,6 +424,7 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             function,
             &signatures,
             &structs,
+            &variants,
             &fn_params,
             &ret_structs,
         ));
@@ -456,6 +473,7 @@ fn lower_function(
     function: &FnDecl,
     signatures: &HashMap<String, Vec<ValueType>>,
     structs: &HashMap<String, Vec<(String, ValueType)>>,
+    variants: &HashMap<String, usize>,
     fn_params: &HashMap<String, Vec<ParamKind>>,
     ret_structs: &HashMap<String, String>,
 ) -> Function {
@@ -467,6 +485,7 @@ fn lower_function(
         builder: FunctionBuilder::new(&function.name, function.name_span, rets),
         signatures,
         structs,
+        variants,
         fn_params,
         struct_scopes: vec![HashMap::new()],
         scopes: vec![HashMap::new()],
@@ -502,7 +521,12 @@ fn lower_function(
                 .unwrap()
                 .insert(param.name.clone(), param.ty.name.clone());
         } else {
-            let ty = ValueType::from_name(&param.ty.name).unwrap_or(ValueType::Unit);
+            // A type that is neither a built-in ValueType nor a struct is an
+            // enum; its value is the variant tag, carried as an Int.
+            let ty = match ValueType::from_name(&param.ty.name) {
+                Some(ty) => ty,
+                None => ValueType::Int,
+            };
             let slot = lowerer
                 .builder
                 .add_slot(&param.name, ty, false, param.name_span);
@@ -527,6 +551,8 @@ struct Lowerer<'a> {
     builder: FunctionBuilder,
     signatures: &'a HashMap<String, Vec<ValueType>>,
     structs: &'a HashMap<String, Vec<(String, ValueType)>>,
+    /// Variant name -> tag (index in declaration order), global namespace.
+    variants: &'a HashMap<String, usize>,
     fn_params: &'a HashMap<String, Vec<ParamKind>>,
     /// Bindings that hold flattened structs, per scope: name -> struct name.
     struct_scopes: Vec<HashMap<String, String>>,
@@ -744,6 +770,9 @@ impl<'a> Lowerer<'a> {
             Stmt::Expr(expr) => {
                 self.lower_expr(expr);
             }
+            // The parser produces `match` as an expression (Stmt::Expr); a
+            // bare Stmt::Match never reaches the IR.
+            Stmt::Match { .. } => {}
             Stmt::StructLiteral { fields, .. } => {
                 // A bare struct literal as a statement: evaluate for effects.
                 for (_, _, value) in fields {
@@ -1035,6 +1064,78 @@ impl<'a> Lowerer<'a> {
         self.builder.binary(op, lhs_id, rhs_id, span)
     }
 
+    /// Lower `match target { ... }` as an expression. Plain-enum values are
+    /// Int tags, so the whole construct becomes a branch chain: one compare
+    /// per variant arm in source order (`_` needs no compare), each arm body
+    /// storing its result into a shared slot that the merge block loads.
+    fn lower_match(&mut self, target: &Expr, arms: &[MatchArm]) -> ValueId {
+        let span = target.span();
+        let tag = self.lower_expr(target);
+        let merge_block = self.builder.new_block();
+        let mut result_slot: Option<SlotId> = None;
+        let mut matched = false;
+
+        for arm in arms {
+            if matched {
+                continue;
+            }
+            let arm_block = self.builder.new_block();
+            let next_block = self.builder.new_block();
+            match &arm.pattern {
+                Pattern::Wildcard { .. } => {
+                    // Catch-all: no comparison, always enters.
+                    self.builder.jump(arm_block);
+                    matched = true;
+                }
+                Pattern::Variant {
+                    name, name_span, ..
+                } => {
+                    let tag_const = self.builder.constant(
+                        Constant::Int(
+                            self.variants.get(name).copied().unwrap_or(0) as i64
+                        ),
+                        *name_span,
+                    );
+                    let is_variant =
+                        self.builder.binary(BinaryOp::Eq, tag, tag_const, *name_span);
+                    self.builder
+                        .branch(is_variant, arm_block, next_block, *name_span);
+                }
+            }
+
+            self.builder.switch_to(arm_block);
+            let value = self.lower_expr(&arm.body);
+            if !self.builder.is_terminated() {
+                // The result slot is typed by the first stored arm value;
+                // the checker guarantees all arms share one type.
+                let slot = match result_slot {
+                    Some(slot) => slot,
+                    None => {
+                        let ty = self.builder.value_type(value);
+                        let slot = self
+                            .builder
+                            .add_slot("%match", ty, true, span);
+                        result_slot = Some(slot);
+                        slot
+                    }
+                };
+                self.builder.store(slot, value, span);
+                self.builder.jump(merge_block);
+            }
+            // A returning arm propagates like an if-arm: no merge jump.
+            self.builder.switch_to(next_block);
+        }
+
+        self.builder.jump(merge_block);
+        self.builder.switch_to(merge_block);
+        match result_slot {
+            Some(slot) => self.builder.load(slot, span),
+            // Every arm returned; the merge is unreachable but still needs a
+            // well-formed terminator path.
+            None => self.builder.constant(Constant::Unit, span),
+        }
+    }
+
     fn lower_expr(&mut self, expr: &Expr) -> ValueId {
         match expr.kind.as_ref() {
             ExprKind::Int { value, span } => self.builder.constant(Constant::Int(*value), *span),
@@ -1044,17 +1145,25 @@ impl<'a> Lowerer<'a> {
                 self.builder.constant(Constant::Str(value.clone()), *span)
             }
             ExprKind::Char { value, span } => self.builder.constant(Constant::Char(*value), *span),
-            ExprKind::Ident { name, span } => match self.lookup(name) {
-                Some(slot) => self.builder.load(slot, *span),
-                None => {
-                    self.error(
-                        "E0704",
-                        format!("read of unknown slot `{name}`"),
-                        *span,
-                    );
-                    self.builder.constant(Constant::Unit, *span)
+            ExprKind::Ident { name, span } => {
+                // A zero-payload variant name is an enum constant: its tag.
+                if let Some(index) = self.variants.get(name) {
+                    return self
+                        .builder
+                        .constant(Constant::Int(*index as i64), *span);
                 }
-            },
+                match self.lookup(name) {
+                    Some(slot) => self.builder.load(slot, *span),
+                    None => {
+                        self.error(
+                            "E0704",
+                            format!("read of unknown slot `{name}`"),
+                            *span,
+                        );
+                        self.builder.constant(Constant::Unit, *span)
+                    }
+                }
+            }
             ExprKind::Unary { op, operand, span } => {
                 let operand_id = self.lower_expr(operand);
                 self.builder.unary(*op, operand_id, *span)
@@ -1168,6 +1277,17 @@ impl<'a> Lowerer<'a> {
                 value_id
             }
             ExprKind::Group { inner, .. } => self.lower_expr(inner),
+            // Variant constructors come through Ident/Call for plain enums;
+            // the dedicated Constructor node is reserved for M10b payloads.
+            ExprKind::Constructor { enum_name, .. } => {
+                self.error(
+                    "E0704",
+                    format!("constructor for `{enum_name}` is not supported by the IR yet"),
+                    expr.span(),
+                );
+                self.builder.constant(Constant::Unit, expr.span())
+            }
+            ExprKind::Match { target, arms, .. } => self.lower_match(target, arms),
         }
     }
 
