@@ -101,7 +101,7 @@ fn frontend(path: &str) -> Option<(Program, Vec<(String, String)>)> {
             return None;
         }
     };
-    let diagnostics = kyro_semantics::check(&program);
+    let (diagnostics, program) = kyro_semantics::check_and_lower_program(&program);
     if !diagnostics.is_empty() {
         eprintln!();
         for diagnostic in &diagnostics {

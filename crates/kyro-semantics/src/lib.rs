@@ -135,10 +135,14 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         generic_structs: HashMap::new(),
         generic_enums: HashMap::new(),
         declared_type_params: HashMap::new(),
-        instantiated_fns: HashMap::new(),
+        instantiated_fns: Vec::new(),
+        instantiated_struct_indices: Vec::new(),
+        instantiated_enum_indices: Vec::new(),
         instantiated_types: HashMap::new(),
         pending_instantiations: Vec::new(),
         substitution: HashMap::new(),
+        rewrites: HashMap::new(),
+        bare_variant_rewrites: Vec::new(),
         current_function: String::new(),
         current_return: Type::Unit,
         loop_depth: 0,
@@ -280,8 +284,12 @@ struct Checker<'a> {
     generic_enums: HashMap<String, Vec<(String, Vec<String>)>>,
     /// Declared type-param lists by generic base name (structs, enums, fns).
     declared_type_params: HashMap<String, Vec<String>>,
-    /// Mangled names of instantiations already checked (dedup).
-    instantiated_fns: HashMap<String, ()>,
+    /// Mangled names of instantiations already checked (dedup):
+    /// (mangled name, base generic name, substitution) in creation order.
+    instantiated_fns: Vec<(String, String, HashMap<String, Type>)>,
+    /// Table indices of instantiated structs/enums, in creation order.
+    instantiated_struct_indices: Vec<usize>,
+    instantiated_enum_indices: Vec<usize>,
     /// Mangled type names -> concrete table index (dedup).
     instantiated_types: HashMap<String, usize>,
     /// Instantiations queued during a call, drained after concrete checking.
@@ -289,6 +297,18 @@ struct Checker<'a> {
     /// Type-param name -> concrete type, active while checking one
     /// instantiation's body.
     substitution: HashMap<String, Type>,
+    /// Source sites rewritten during materialization, keyed by the
+    /// enclosing function's name plus (start, end, file): generic call
+    /// callees, generic struct-literal names, and instantiated-enum
+    /// pattern/constructor names -> the instantiation's mangled name.
+    /// The function key separates cloned instantiation bodies that share
+    /// source spans with the generic declaration.
+    rewrites: HashMap<(String, usize, usize, u32), String>,
+    /// Instantiated generic enums that were built by a bare zero-payload
+    /// variant (`let o = None`): (enclosing fn, site span, enum index,
+    /// variant index). Materialization rewrites these idents to the
+    /// instantiation's mangled variant name.
+    bare_variant_rewrites: Vec<(String, Span, usize, usize)>,
     current_function: String,
     current_return: Type,
     /// How many `while` bodies the checker is inside; `break`/`continue`
@@ -308,6 +328,16 @@ impl<'a> Checker<'a> {
                     .insert(struct_decl.name.clone(), symbolic_fields(&struct_decl.fields));
                 self.declared_type_params
                     .insert(struct_decl.name.clone(), struct_decl.type_params.clone());
+                // E0953 scan: field annotations must be the struct's own
+                // type params or known types.
+                let own = struct_decl.type_params.clone();
+                self.check_type_annotation_names(
+                    struct_decl
+                        .fields
+                        .iter()
+                        .map(|f| (f.ty.name.clone(), f.ty.span)),
+                    &own,
+                );
                 continue;
             }
             if self
@@ -372,6 +402,20 @@ impl<'a> Checker<'a> {
                     .insert(enum_decl.name.clone(), symbolic_variants(&enum_decl.variants));
                 self.declared_type_params
                     .insert(enum_decl.name.clone(), enum_decl.type_params.clone());
+                // E0953 scan: payload annotations must be the enum's own
+                // type params or known types.
+                let own = enum_decl.type_params.clone();
+                self.check_type_annotation_names(
+                    enum_decl
+                        .variants
+                        .iter()
+                        .flat_map(|v| {
+                            v.payload_types
+                                .iter()
+                                .map(|ty| (ty.name.clone(), ty.span))
+                        }),
+                    &own,
+                );
                 continue;
             }
             if self
@@ -465,6 +509,17 @@ impl<'a> Checker<'a> {
                 );
                 self.declared_type_params
                     .insert(function.name.clone(), function.type_params.clone());
+                // E0953 scan: param and return annotations must be the
+                // fn's own type params or known types.
+                let own = function.type_params.clone();
+                let param_names = function.params.iter().map(|p| {
+                    (p.ty.name.clone(), p.ty.span)
+                });
+                let return_names = function
+                    .return_type
+                    .iter()
+                    .map(|ty| (ty.name.clone(), ty.span));
+                self.check_type_annotation_names(param_names.chain(return_names), &own);
                 continue;
             }
 
@@ -770,15 +825,35 @@ impl<'a> Checker<'a> {
         };
         self.substitution = saved;
 
-        if !self.instantiated_fns.contains_key(&mangled) {
-            self.instantiated_fns.insert(mangled.clone(), ());
+        if !self.instantiated_fns.iter().any(|(name, _, _)| name == &mangled) {
+            self.instantiated_fns.push((
+                mangled.clone(),
+                callee.to_string(),
+                substitution.clone(),
+            ));
             self.pending_instantiations.push(PendingInstantiation {
                 base: callee.to_string(),
-                mangled,
+                mangled: mangled.clone(),
                 substitution,
             });
         }
+        // Materialization rewrites this call site's callee to the mangled
+        // name (even for a deduped instantiation — the site still needs it).
+        self.rewrites
+            .insert(self.rewrite_key(&callee_span), mangled);
         ret
+    }
+
+    /// Key a materialization rewrite by the enclosing function's name plus
+    /// the site span, so cloned instantiation bodies (which share source
+    /// spans with their generic declaration) never collide.
+    fn rewrite_key(&self, span: &Span) -> (String, usize, usize, u32) {
+        (
+            self.current_function.clone(),
+            span.start,
+            span.end,
+            span.file,
+        )
     }
 
     fn check_function(&mut self, function: &'a FnDecl) {
@@ -837,14 +912,86 @@ impl<'a> Checker<'a> {
         match Type::from_name(&annotated.name) {
             Some(ty) => ty,
             None => {
-                self.error_with_help(
-                    "E0406",
-                    format!("unknown type `{}`", annotated.name),
-                    annotated.span,
-                    "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, a declared struct name, or a declared enum name",
-                );
+                // A name that IS a declared type param (used outside its
+                // generic) or a single-capital-letter name that matches no
+                // known type is a scoping error, not an unknown type.
+                let out_of_scope = self
+                    .declared_type_params
+                    .values()
+                    .any(|params| params.iter().any(|p| p == &annotated.name));
+                let single_capital = annotated.name.len() == 1
+                    && annotated
+                        .name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_uppercase());
+                if out_of_scope || single_capital {
+                    self.error_with_help(
+                        "E0953",
+                        format!("unknown type parameter `{}`", annotated.name),
+                        annotated.span,
+                        "type parameters are only in scope inside the declaration that declares them",
+                    );
+                } else {
+                    self.error_with_help(
+                        "E0406",
+                        format!("unknown type `{}`", annotated.name),
+                        annotated.span,
+                        "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, a declared struct name, or a declared enum name",
+                    );
+                }
                 Type::Unknown
             }
+        }
+    }
+
+    /// Classify an unknown annotation name (E0953 vs E0406) without going
+    /// through `resolve_type`: used by the generic-declaration scan, where
+    /// the name was not resolved by the normal paths.
+    fn report_unknown_annotation(&mut self, name: &str, span: Span) {
+        let out_of_scope = self
+            .declared_type_params
+            .values()
+            .any(|params| params.iter().any(|p| p == name));
+        let single_capital = name.len() == 1
+            && name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        if out_of_scope || single_capital {
+            self.error_with_help(
+                "E0953",
+                format!("unknown type parameter `{name}`"),
+                span,
+                "type parameters are only in scope inside the declaration that declares them",
+            );
+        } else {
+            self.error_with_help(
+                "E0406",
+                format!("unknown type `{name}`"),
+                span,
+                "Kyro types are `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`, a declared struct name, or a declared enum name",
+            );
+        }
+    }
+
+    /// Scan a generic declaration's annotation names: each must be one of
+    /// the declaration's own type params or a known type. Covers
+    /// never-called/instantiated generics, whose bodies are otherwise
+    /// never resolved.
+    fn check_type_annotation_names(
+        &mut self,
+        names: impl Iterator<Item = (String, Span)>,
+        own_params: &[String],
+    ) {
+        for (name, span) in names {
+            if own_params.iter().any(|p| p == &name) {
+                continue;
+            }
+            if Type::from_name(&name).is_some()
+                || self.struct_table.iter().any(|s| s.name == name)
+                || self.enum_table.iter().any(|e| e.name == name)
+            {
+                continue;
+            }
+            self.report_unknown_annotation(&name, span);
         }
     }
 
@@ -911,6 +1058,7 @@ impl<'a> Checker<'a> {
             fields,
         });
         self.instantiated_types.insert(mangled, index);
+        self.instantiated_struct_indices.push(index);
         Type::Struct(index)
     }
 
@@ -973,6 +1121,7 @@ impl<'a> Checker<'a> {
             variants,
         });
         self.instantiated_types.insert(mangled, index);
+        self.instantiated_enum_indices.push(index);
         Type::Enum(index)
     }
 
@@ -1314,6 +1463,34 @@ impl<'a> Checker<'a> {
                         }
                         return Type::Enum(enum_index);
                     }
+                    // A bare zero-payload variant of a generic enum
+                    // (`let o = None`): nothing infers the params, so each
+                    // falls back to Unit — `Option__Unit`.
+                    if let Some((base, variant_index)) = self.find_generic_variant(name) {
+                        let params = self.generic_param_names(&base);
+                        let arg_list: Vec<Type> =
+                            params.iter().map(|_| Type::Unit).collect();
+                        let instantiated = self.instantiate_enum(&base, &arg_list);
+                        if let Type::Enum(new_index) = instantiated {
+                            let payload_types =
+                                self.variant_payload_types(new_index, variant_index).to_vec();
+                            if !payload_types.is_empty() {
+                                self.error(
+                                    "E0222",
+                                    format!(
+                                        "variant `{name}` expects {} payload(s), found none — call it like a function",
+                                        payload_types.len()
+                                    ),
+                                    *span,
+                                );
+                            }
+                            // Materialization rewrites this ident to the
+                            // instantiation's mangled variant name.
+                            self.bare_variant_rewrites
+                                .push((self.current_function.clone(), *span, new_index, variant_index));
+                            return Type::Enum(new_index);
+                        }
+                    }
                     self.error_with_help(
                         "E0001",
                         format!("undefined variable `{name}`"),
@@ -1561,6 +1738,12 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // Materialization rewrites this constructor call's callee (the bare
+        // variant name) to the instantiation's mangled variant name.
+        let enum_name = self.enum_info(new_index).name.clone();
+        let variant_name = self.enum_info(new_index).variants[variant_index].0.clone();
+        self.rewrites
+            .insert(self.rewrite_key(&span), format!("{enum_name}__{variant_name}"));
         Type::Enum(new_index)
     }
 
@@ -1717,6 +1900,16 @@ impl<'a> Checker<'a> {
                 else {
                     return; // E0226 reported by check_match
                 };
+                // A pattern on an instantiated generic enum names the base
+                // variant; materialization rewrites it to the mangled
+                // variant name (same convention as the constructor call).
+                let enum_name = self.enum_info(enum_index).name.clone();
+                if self.instantiated_enum_indices.contains(&enum_index) {
+                    self.rewrites.insert(
+                        self.rewrite_key(name_span),
+                        format!("{enum_name}__{name}"),
+                    );
+                }
                 let payload_types =
                     self.variant_payload_types(enum_index, variant_index).to_vec();
                 if bindings.len() != payload_types.len() {
@@ -1910,6 +2103,11 @@ impl<'a> Checker<'a> {
             Type::Struct(index) => index,
             _ => return Type::Unknown,
         };
+        // Materialization rewrites this literal's struct name to the
+        // instantiation's mangled name.
+        let mangled = self.struct_info(index).name.clone();
+        self.rewrites
+            .insert(self.rewrite_key(&struct_span), mangled);
 
         // Same field checks as the concrete path, against the instantiation.
         let declared = self.struct_info(index).fields.clone();
@@ -2137,6 +2335,24 @@ impl<'a> Checker<'a> {
                     params,
                     enum_index,
                     variant_index,
+                    args,
+                    callee_span,
+                );
+            }
+            // An instantiation of a generic enum shares the variant's
+            // global name with every other instantiation and with the
+            // generic declaration itself. The generic path re-solves the
+            // type params from the payloads and dedups the instantiation,
+            // so routing there keeps `Some(5)`/`Some("s")` in one program
+            // from pinning each other's payload types (E0223).
+            if self.find_generic_variant(callee).is_some() {
+                let (base, generic_variant_index) = self.find_generic_variant(callee).unwrap();
+                let params = self.declared_type_params[&base].clone();
+                return self.check_generic_enum_constructor(
+                    base,
+                    params,
+                    usize::MAX,
+                    generic_variant_index,
                     args,
                     callee_span,
                 );
@@ -2453,6 +2669,435 @@ fn statement_always_returns(statement: &Stmt) -> bool {
         }
         _ => false,
     }
+}
+
+/// Type-name string for a concrete type, as written in Kyro source
+/// (`Int`, `String`, or the struct/enum's own name) — the round-trip form
+/// `TypeExpr` needs for materialized declarations.
+fn type_expr_name(ty: Type, tables: (&[StructInfo], &[EnumInfo])) -> String {
+    match ty {
+        Type::Struct(index) => tables.0[index].name.clone(),
+        Type::Enum(index) => tables.1[index].name.clone(),
+        _ => ty.name().to_string(),
+    }
+}
+
+impl Checker<'_> {
+    /// Apply a recorded rewrite to a call callee, struct-literal name, or
+    /// pattern/constructor name, keyed by the enclosing function plus span.
+    fn rewrite_at(&self, context: &str, span: &Span) -> Option<&String> {
+        let key = (context.to_string(), span.start, span.end, span.file);
+        self.rewrites.get(&key)
+    }
+
+    /// Rewrite a body owned by `context`: all call callees, struct-literal
+    /// names, and pattern/constructor names recorded for this context's
+    /// spans. Used for concrete function bodies (context = source fn name);
+    /// instantiation bodies are rewritten at build time instead.
+    fn rewrite_body(&self, block: &mut Block, context: &str) {
+        for statement in &mut block.statements {
+            self.rewrite_statement(statement, context);
+        }
+    }
+
+    fn rewrite_statement(&self, statement: &mut Stmt, context: &str) {
+        match statement {
+            Stmt::Let { value, .. } => self.rewrite_expr(value, context),
+            Stmt::Assign { value, .. } => self.rewrite_expr(value, context),
+            Stmt::StructLiteral { struct_name, fields, span, .. } => {
+                if let Some(rewritten) = self.rewrite_at(context, span) {
+                    struct_name.clone_from(rewritten);
+                }
+                for (_, _, value) in fields {
+                    self.rewrite_expr(value, context);
+                }
+            }
+            Stmt::Expr(expr) => self.rewrite_expr(expr, context),
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.rewrite_expr(value, context);
+                }
+            }
+            Stmt::If {
+                condition,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.rewrite_expr(condition, context);
+                self.rewrite_body(then_block, context);
+                if let Some(branch) = else_branch {
+                    match branch {
+                        ElseBranch::Block(block) => self.rewrite_body(block, context),
+                        ElseBranch::If(nested) => self.rewrite_statement(nested, context),
+                    }
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                self.rewrite_expr(condition, context);
+                self.rewrite_body(body, context);
+            }
+            Stmt::For {
+                start, end, body, ..
+            } => {
+                self.rewrite_expr(start, context);
+                self.rewrite_expr(end, context);
+                self.rewrite_body(body, context);
+            }
+            Stmt::Loop { body, .. } => self.rewrite_body(body, context),
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::Match { .. } => {}
+        }
+    }
+
+    fn rewrite_expr(&self, expr: &mut Expr, context: &str) {
+        match expr.kind.as_mut() {
+            ExprKind::Int { .. }
+            | ExprKind::Float { .. }
+            | ExprKind::Bool { .. }
+            | ExprKind::Str { .. }
+            | ExprKind::Char { .. }
+            | ExprKind::Ident { .. }
+            | ExprKind::FieldAssign { .. } => {}
+            ExprKind::Unary { operand, .. } => self.rewrite_expr(operand, context),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.rewrite_expr(lhs, context);
+                self.rewrite_expr(rhs, context);
+            }
+            ExprKind::Call { callee, callee_span, args, .. } => {
+                if let Some(rewritten) = self.rewrite_at(context, callee_span) {
+                    callee.clone_from(rewritten);
+                }
+                for arg in args {
+                    self.rewrite_expr(arg, context);
+                }
+            }
+            ExprKind::Field { target, .. } => self.rewrite_expr(target, context),
+            ExprKind::StructLiteral { struct_name, struct_span, fields, .. } => {
+                if let Some(rewritten) = self.rewrite_at(context, struct_span) {
+                    struct_name.clone_from(rewritten);
+                }
+                for (_, _, value) in fields {
+                    self.rewrite_expr(value, context);
+                }
+            }
+            ExprKind::Constructor { args, .. } => {
+                for arg in args {
+                    self.rewrite_expr(arg, context);
+                }
+            }
+            ExprKind::Match { target, arms, .. } => {
+                self.rewrite_expr(target, context);
+                for arm in arms {
+                    if let Pattern::Variant { name, name_span, .. } = &mut arm.pattern {
+                        if let Some(rewritten) = self.rewrite_at(context, name_span) {
+                            name.clone_from(rewritten);
+                        }
+                    }
+                    if let Some(guard) = &mut arm.guard {
+                        self.rewrite_expr(guard, context);
+                    }
+                    self.rewrite_expr(&mut arm.body, context);
+                }
+            }
+            ExprKind::MethodCall { receiver, args, .. } => {
+                self.rewrite_expr(receiver, context);
+                for arg in args {
+                    self.rewrite_expr(arg, context);
+                }
+            }
+            ExprKind::Group { inner, .. } => self.rewrite_expr(inner, context),
+        }
+    }
+
+    /// Substitute a materialized declaration's annotation name: a type
+    /// parameter becomes the substituted type's source name.
+    fn rewrite_type_expr_name(&self, ty: &mut TypeExpr, substitution: &HashMap<String, Type>) {
+        if let Some(concrete) = substitution.get(&ty.name) {
+            ty.name = type_expr_name(*concrete, (&self.struct_table, &self.enum_table));
+        }
+    }
+
+    /// Build the concrete program the rest of the pipeline consumes:
+    /// generic declarations dropped, instantiations appended under their
+    /// mangled names, and every generic call site, struct literal, and
+    /// enum pattern/constructor rewritten. Call only when checking is
+    /// clean.
+    fn materialize(&self, program: &Program) -> Program {
+        let mut materialized = program.clone();
+        materialized.functions = Vec::new();
+        materialized.structs = Vec::new();
+        materialized.enums = Vec::new();
+
+        // Concrete declarations pass through (bodies rewritten below).
+        for function in &program.functions {
+            if function.type_params.is_empty() {
+                materialized.functions.push(function.clone());
+            }
+        }
+        for struct_decl in &program.structs {
+            if struct_decl.type_params.is_empty() {
+                materialized.structs.push(struct_decl.clone());
+            }
+        }
+        for enum_decl in &program.enums {
+            if enum_decl.type_params.is_empty() {
+                materialized.enums.push(enum_decl.clone());
+            }
+        }
+
+        // Instantiated structs/enums: rebuild declarations from the tables.
+        for index in &self.instantiated_struct_indices {
+            let info = self.struct_info(*index);
+            materialized.structs.push(kyro_ast::StructDecl {
+                name: info.name.clone(),
+                name_span: Span::default(),
+                type_params: Vec::new(),
+                fields: info
+                    .fields
+                    .iter()
+                    .map(|(name, ty)| kyro_ast::StructField {
+                        name: name.clone(),
+                        name_span: Span::default(),
+                        ty: TypeExpr {
+                            name: type_expr_name(*ty, (&self.struct_table, &self.enum_table)),
+                            span: Span::default(),
+                        },
+                    })
+                    .collect(),
+                span: Span::default(),
+            });
+        }
+        for index in &self.instantiated_enum_indices {
+            let info = self.enum_info(*index);
+            materialized.enums.push(kyro_ast::EnumDecl {
+                name: info.name.clone(),
+                name_span: Span::default(),
+                type_params: Vec::new(),
+                variants: info
+                    .variants
+                    .iter()
+                    .map(|(variant_name, payload_types)| kyro_ast::VariantDecl {
+                        name: format!("{enum}__{variant_name}", enum = info.name),
+                        name_span: Span::default(),
+                        payload_types: payload_types
+                            .iter()
+                            .map(|ty| TypeExpr {
+                                name: type_expr_name(*ty, (&self.struct_table, &self.enum_table)),
+                                span: Span::default(),
+                            })
+                            .collect(),
+                        span: Span::default(),
+                    })
+                    .collect(),
+                span: Span::default(),
+            });
+        }
+
+        // Instantiated functions: clone the generic decl under the
+        // substitution, rename to the mangled name, substitute annotation
+        // names, and rewrite its body's generic sites under its own
+        // context (the mangled name) — spans are shared with the generic
+        // declaration, so the mangled context keeps instantiations apart.
+        for (mangled, base, substitution) in &self.instantiated_fns {
+            let Some(generic) = self.generics.get(base) else {
+                continue;
+            };
+            let mut decl = generic.decl.clone();
+            decl.name = mangled.clone();
+            decl.type_params = Vec::new();
+            for param in &mut decl.params {
+                self.rewrite_type_expr_name(&mut param.ty, substitution);
+            }
+            if let Some(return_type) = &mut decl.return_type {
+                self.rewrite_type_expr_name(return_type, substitution);
+            }
+            self.rewrite_body(&mut decl.body, mangled);
+            materialized.functions.push(decl);
+        }
+
+        // Concrete bodies: rewrites were recorded with the source fn name
+        // as context. Instantiated bodies were already rewritten above; the
+        // mangled context never matches a concrete fn name, so a second
+        // pass over everything is safe.
+        for function in &mut materialized.functions {
+            self.rewrite_body(&mut function.body, &function.name);
+        }
+
+        // Bare generic variants (`let o = None`): the ident's span maps to
+        // the instantiation's mangled variant name.
+        for (context, span, enum_index, variant_index) in &self.bare_variant_rewrites {
+            let enum_name = self.enum_info(*enum_index).name.clone();
+            let variant_name = self.enum_info(*enum_index).variants[*variant_index].0.clone();
+            let mangled = format!("{enum_name}__{variant_name}");
+            if let Some(function) = materialized
+                .functions
+                .iter_mut()
+                .find(|f| f.name == *context)
+            {
+                rewrite_ident_at(&mut function.body, span, &mangled);
+            }
+        }
+
+        materialized
+    }
+}
+
+/// Rewrite the single bare-variant ident at `span` inside `block`.
+fn rewrite_ident_at(block: &mut Block, span: &Span, mangled: &str) {
+    for statement in &mut block.statements {
+        if rewrite_ident_in_statement(statement, span, mangled) {
+            return;
+        }
+    }
+}
+
+fn rewrite_ident_in_statement(statement: &mut Stmt, span: &Span, mangled: &str) -> bool {
+    match statement {
+        Stmt::Let { value, .. } => rewrite_ident_in_expr(value, span, mangled),
+        Stmt::Assign { value, .. } => rewrite_ident_in_expr(value, span, mangled),
+        Stmt::StructLiteral { fields, .. } => {
+            fields
+                .iter_mut()
+                .any(|(_, _, value)| rewrite_ident_in_expr(value, span, mangled))
+        }
+        Stmt::Expr(expr) => rewrite_ident_in_expr(expr, span, mangled),
+        Stmt::Return { value, .. } => value
+            .as_mut()
+            .is_some_and(|value| rewrite_ident_in_expr(value, span, mangled)),
+        Stmt::If {
+            condition,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            rewrite_ident_in_expr(condition, span, mangled)
+                || rewrite_ident_in_block(then_block, span, mangled)
+                || else_branch.as_mut().is_some_and(|branch| match branch {
+                    ElseBranch::Block(block) => {
+                        rewrite_ident_in_block(block, span, mangled)
+                    }
+                    ElseBranch::If(nested) => {
+                        rewrite_ident_in_statement(nested, span, mangled)
+                    }
+                })
+        }
+        Stmt::While {
+            condition, body, ..
+        } => {
+            rewrite_ident_in_expr(condition, span, mangled)
+                || rewrite_ident_in_block(body, span, mangled)
+        }
+        Stmt::For {
+            start, end, body, ..
+        } => {
+            rewrite_ident_in_expr(start, span, mangled)
+                || rewrite_ident_in_expr(end, span, mangled)
+                || rewrite_ident_in_block(body, span, mangled)
+        }
+        Stmt::Loop { body, .. } => rewrite_ident_in_block(body, span, mangled),
+        Stmt::Break { .. } | Stmt::Continue { .. } => false,
+        Stmt::Match { .. } => false,
+    }
+}
+
+fn rewrite_ident_in_block(block: &mut Block, span: &Span, mangled: &str) -> bool {
+    block
+        .statements
+        .iter_mut()
+        .any(|statement| rewrite_ident_in_statement(statement, span, mangled))
+}
+
+fn rewrite_ident_in_expr(expr: &mut Expr, span: &Span, mangled: &str) -> bool {
+    match expr.kind.as_mut() {
+        ExprKind::Ident { name, span: ident_span } => {
+            if ident_span.start == span.start
+                && ident_span.end == span.end
+                && ident_span.file == span.file
+            {
+                name.clone_from(&mangled.to_string());
+                true
+            } else {
+                false
+            }
+        }
+        ExprKind::Unary { operand, .. } => rewrite_ident_in_expr(operand, span, mangled),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            rewrite_ident_in_expr(lhs, span, mangled)
+                || rewrite_ident_in_expr(rhs, span, mangled)
+        }
+        ExprKind::Call { args, .. } => args
+            .iter_mut()
+            .any(|arg| rewrite_ident_in_expr(arg, span, mangled)),
+        ExprKind::Field { target, .. } => rewrite_ident_in_expr(target, span, mangled),
+        ExprKind::StructLiteral { fields, .. } => fields
+            .iter_mut()
+            .any(|(_, _, value)| rewrite_ident_in_expr(value, span, mangled)),
+        ExprKind::Constructor { args, .. } => args
+            .iter_mut()
+            .any(|arg| rewrite_ident_in_expr(arg, span, mangled)),
+        ExprKind::Match { target, arms, .. } => {
+            rewrite_ident_in_expr(target, span, mangled)
+                || arms.iter_mut().any(|arm| {
+                    arm.guard.as_mut().is_some_and(|guard| {
+                        rewrite_ident_in_expr(guard, span, mangled)
+                    }) || rewrite_ident_in_expr(&mut arm.body, span, mangled)
+                })
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            rewrite_ident_in_expr(receiver, span, mangled)
+                || args.iter_mut().any(|arg| rewrite_ident_in_expr(arg, span, mangled))
+        }
+        ExprKind::Group { inner, .. } => rewrite_ident_in_expr(inner, span, mangled),
+        _ => false,
+    }
+}
+
+/// Check a program and, when clean, return the fully concrete program the
+/// rest of the pipeline (interpreter, IR, native codegen) consumes: generic
+/// declarations dropped, instantiations appended under mangled names, and
+/// every generic call site, struct literal, enum constructor, and pattern
+/// rewritten. With diagnostics, the returned program is the unchanged input.
+pub fn check_and_lower_program(program: &Program) -> (Vec<Diagnostic>, Program) {
+    let mut checker = Checker {
+        functions: HashMap::new(),
+        pending: Vec::new(),
+        scopes: Vec::new(),
+        struct_table: Vec::new(),
+        enum_table: Vec::new(),
+        generics: HashMap::new(),
+        generic_structs: HashMap::new(),
+        generic_enums: HashMap::new(),
+        declared_type_params: HashMap::new(),
+        instantiated_fns: Vec::new(),
+        instantiated_struct_indices: Vec::new(),
+        instantiated_enum_indices: Vec::new(),
+        instantiated_types: HashMap::new(),
+        pending_instantiations: Vec::new(),
+        substitution: HashMap::new(),
+        rewrites: HashMap::new(),
+        bare_variant_rewrites: Vec::new(),
+        current_function: String::new(),
+        current_return: Type::Unit,
+        loop_depth: 0,
+        diagnostics: Vec::new(),
+    };
+    checker.run(program);
+    loop {
+        let pending = std::mem::take(&mut checker.pending_instantiations);
+        if pending.is_empty() {
+            break;
+        }
+        for instantiation in pending {
+            checker.check_instantiated(instantiation);
+        }
+    }
+    if !checker.diagnostics.is_empty() {
+        return (checker.diagnostics, program.clone());
+    }
+    (Vec::new(), checker.materialize(program))
 }
 
 #[cfg(test)]
@@ -3426,5 +4071,145 @@ fn main() {
             codes("struct Inner {\nx: Int\n}\nstruct Box<A> {\ninner: A\n}\nfn main() {\nlet i = Inner { x: 1 }\nlet b = Box { inner: i }\nlet c = b\nprint(b.inner.x)\nprint(c.inner.x)\n}"),
             vec!["E0900"]
         );
+    }
+
+    #[test]
+    fn unknown_type_param_reports_e0953() {
+        // `U` is not a declared type param of `f`.
+        assert_eq!(
+            codes("fn f<T>(x: U) {\n}\nfn main() {\n}"),
+            vec!["E0953"]
+        );
+    }
+
+    #[test]
+    fn type_param_out_of_scope() {
+        // `T` is declared on `id` but not in scope inside `g`.
+        assert_eq!(
+            codes("fn id<T>(x: T) -> T {\nreturn x\n}\nfn g(x: T) {\n}\nfn main() {\n}"),
+            vec!["E0953"]
+        );
+    }
+
+    #[test]
+    fn nongeneric_fn_cannot_name_t() {
+        assert_eq!(codes("fn g(x: T) {\n}\nfn main() {\n}"), vec!["E0953"]);
+    }
+
+    #[test]
+    fn bare_none_variant_of_generic_enum_constructs() {
+        // A bare zero-payload variant (`let o = None`) instantiates the
+        // generic enum: with no payload to infer from, every param falls
+        // back to Unit (Option__Unit).
+        ok(
+            "enum Option<T> {\nSome(T),\nNone\n}\nfn main() {\nlet o = None\nmatch o {\nSome(v) => print(v),\nNone => print(0)\n}\n}",
+        );
+    }
+
+    /// Parse, check-and-materialize, and return the concrete program.
+    fn materialize(src: &str) -> kyro_ast::Program {
+        let lexed = kyro_lexer::lex(src);
+        assert!(
+            lexed.diagnostics.is_empty(),
+            "lexer: {:?}",
+            lexed.diagnostics
+        );
+        let parsed = kyro_parser::parse(&lexed.tokens);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "parser: {:?}",
+            parsed.diagnostics
+        );
+        let (diagnostics, program) = check_and_lower_program(&parsed.program);
+        assert!(
+            diagnostics.is_empty(),
+            "unexpected diagnostics: {diagnostics:?}"
+        );
+        program
+    }
+
+    fn fn_names(program: &kyro_ast::Program) -> Vec<String> {
+        program.functions.iter().map(|f| f.name.clone()).collect()
+    }
+
+    fn param_tys(program: &kyro_ast::Program, name: &str) -> Vec<String> {
+        program
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.params.iter().map(|p| p.ty.name.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn materializes_generic_fn_call_sites_and_drops_generic_decls() {
+        let program = materialize(
+            "fn id<T>(x: T) -> T {\nreturn x\n}\nfn main() {\nprint(id(41))\n}",
+        );
+        // The generic decl is gone; the instantiation is appended.
+        assert_eq!(
+            fn_names(&program),
+            vec!["main".to_string(), "id__Int".to_string()]
+        );
+        assert_eq!(param_tys(&program, "id__Int"), vec!["Int".to_string()]);
+    }
+
+    #[test]
+    fn materializes_generic_struct_literals() {
+        let program = materialize(
+            "struct Pair<A, B> { first: A, second: B }\nfn main() {\nlet p = Pair { first: 1, second: \"s\" }\nprint(p.first)\n}",
+        );
+        // The generic decl is dropped; the instantiation is appended with
+        // concrete field types, and the literal's name is rewritten.
+        assert!(program.structs.iter().all(|s| s.type_params.is_empty()));
+        let names: Vec<String> = program.structs.iter().map(|s| s.name.clone()).collect();
+        assert!(names.contains(&"Pair__Int__Str".to_string()), "structs: {names:?}");
+        let pair = program
+            .structs
+            .iter()
+            .find(|s| s.name == "Pair__Int__Str")
+            .unwrap();
+        let tys: Vec<String> = pair.fields.iter().map(|f| f.ty.name.clone()).collect();
+        assert_eq!(tys, vec!["Int".to_string(), "String".to_string()]);
+        // The literal site now names the instantiation.
+        let literal = program.functions.iter()
+            .find(|f| f.name == "main")
+            .and_then(|f| f.body.statements.iter().find_map(|s| match s {
+                kyro_ast::Stmt::Let { value, .. } => match value.kind.as_ref() {
+                    kyro_ast::ExprKind::StructLiteral { struct_name, .. } => {
+                        Some(struct_name.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }))
+            .unwrap();
+        assert_eq!(literal, "Pair__Int__Str");
+    }
+
+    #[test]
+    fn materializes_generic_enum_with_unique_variants() {
+        let program = materialize(
+            "enum Option<T> {\nSome(T),\nNone\n}\nfn main() {\nlet o = Some(5)\nmatch o {\nSome(v) => print(v),\nNone => print(0)\n}\n}",
+        );
+        // The generic decl is gone; the instantiation is appended with
+        // mangled variant names so variant namespaces stay global-unique.
+        assert!(program.enums.iter().all(|e| e.type_params.is_empty()));
+        let option = program
+            .enums
+            .iter()
+            .find(|e| e.name == "Option__Int")
+            .unwrap();
+        let variants: Vec<String> = option.variants.iter().map(|v| v.name.clone()).collect();
+        assert_eq!(
+            variants,
+            vec!["Option__Int__Some".to_string(), "Option__Int__None".to_string()]
+        );
+        // The constructor call and match patterns are rewritten to the
+        // mangled variant names.
+        let main = program.functions.iter().find(|f| f.name == "main").unwrap();
+        let printed = format!("{:?}", main.body);
+        assert!(printed.contains("Option__Int__Some"), "body: {printed}");
+        assert!(printed.contains("Option__Int__None"), "body: {printed}");
     }
 }

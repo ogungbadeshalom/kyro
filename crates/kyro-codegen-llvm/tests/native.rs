@@ -6,9 +6,9 @@ use kyro_codegen_llvm::compile;
 fn source_to_module(src: &str) -> kyro_ir::Module {
     let lexed = kyro_lexer::lex(src);
     let parsed = kyro_parser::parse(&lexed.tokens);
-    let diagnostics = kyro_semantics::check(&parsed.program);
+    let (diagnostics, program) = kyro_semantics::check_and_lower_program(&parsed.program);
     assert!(diagnostics.is_empty(), "semantics: {diagnostics:?}");
-    kyro_ir::lower(&parsed.program).expect("lowering failed")
+    kyro_ir::lower(&program).expect("lowering failed")
 }
 
 fn native_output(src: &str, name: &str) -> String {
@@ -25,7 +25,8 @@ fn native_output(src: &str, name: &str) -> String {
 fn interpreter_output(src: &str) -> String {
     let lexed = kyro_lexer::lex(src);
     let parsed = kyro_parser::parse(&lexed.tokens);
-    kyro_interpreter::run(&parsed.program).output
+    let (_, program) = kyro_semantics::check_and_lower_program(&parsed.program);
+    kyro_interpreter::run(&program).output
 }
 
 #[test]
@@ -382,6 +383,37 @@ fn main() {
     );
     assert_eq!(
         native_output(src, "kyro-native-builtins.exe"),
+        interpreter_output(src)
+    );
+}
+
+#[test]
+fn builds_generics_native() {
+    let src = "\
+fn id<T>(x: T) -> T {
+    return x
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+fn main() {
+    print(id(41) + 1)
+    print(id(\"hi\"))
+    let p = Pair { first: 1, second: \"s\" }
+    print(p.first)
+    print(p.second)
+    let q = Pair { first: \"a\", second: 2 }
+    print(q.first)
+    print(q.second)
+}
+";
+    let expected = "42\nhi\n1\ns\na\n2\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-generics.exe"), expected);
+    assert_eq!(
+        native_output(src, "kyro-native-generics.exe"),
         interpreter_output(src)
     );
 }

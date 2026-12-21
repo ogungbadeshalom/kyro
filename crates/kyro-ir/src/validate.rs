@@ -59,17 +59,6 @@ fn validate_function(
         signatures,
     };
 
-    // Slots must be within bounds and have known types.
-    for slot in &function.slots {
-        if slot.ty == ValueType::Unit && slot.mutable {
-            diagnostics.push(Diagnostic::error(
-                "E0700",
-                format!("slot `{}` has no type", slot.name),
-                slot.span,
-            ));
-        }
-    }
-
     // Parameters must reference valid slots with matching types.
     for param in &function.params {
         match function.slots.get(param.slot.0) {
