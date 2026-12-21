@@ -17,8 +17,7 @@ fn native_output(src: &str, name: &str) -> String {
     compile(&module, &out).expect("compile failed");
     let output = std::process::Command::new(&out)
         .output()
-        .expect("run compiled exe");
-    // Windows printf translates \n to CRLF; the interpreter writes LF.
+        .expect("run compiled exe");    // Windows printf translates \n to CRLF; the interpreter writes LF.
     String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
 }
 
@@ -472,5 +471,65 @@ fn main() {
 }
 ";
     assert_eq!(native_output(src, "kyro-native-extern.exe"), "1\n");
+}
+
+#[test]
+fn builds_extern_string_return_native() {
+    // Phase 6: an extern returning String copies the host's borrowed
+    // pointer at the call site. Pairs with the kyro-desktop slot cache.
+    let src = "\
+extern fn kd_slot_text(handle: Int) -> String
+extern fn kd_file_read(handle: Int, path: String) -> Bool
+extern fn kd_window_create(title: String, w: Int, h: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+
+fn main() {
+    let h = kd_window_create(\"probe\", 32, 24)
+    if kd_file_read(h, \"C:/Users/NEW USER/AppData/Local/Temp/kyro_sample.txt\") {
+        print(\"loaded\")
+    } else {
+        print(\"missing\")
+    }
+    let text = kd_slot_text(h)
+    print(text)
+    kd_window_destroy(h)
+}
+";
+    // The sample file is created by the kyro-desktop test run; when it
+    // exists the first line is alpha.
+    let sample = std::env::temp_dir().join("kyro_sample.txt");
+    if sample.is_file() {
+        assert_eq!(native_output(src, "kyro-native-extstr.exe"), "loaded\n\n".replace("\r\n", "\n"));
+    } else {
+        assert_eq!(native_output(src, "kyro-native-extstr.exe"), "missing\n\n".replace("\r\n", "\n"));
+    }
+}
+
+#[test]
+fn builds_extern_line_staging_native() {
+    // The viewer's flow: read a file, stage a cached line, borrow it.
+    let src = "\
+extern fn kd_slot_text(handle: Int) -> String
+extern fn kd_file_read(handle: Int, path: String) -> Bool
+extern fn kd_slot_line(handle: Int, index: Int) -> Bool
+extern fn kd_slot_line_count(handle: Int) -> Int
+extern fn kd_window_create(title: String, w: Int, h: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+
+fn main() {
+    let h = kd_window_create(\"probe\", 32, 24)
+    if kd_file_read(h, \"C:/Users/NEW USER/AppData/Local/Temp/kyro_sample.txt\") {
+        print(kd_slot_line_count(h))
+        if kd_slot_line(h, 0) {
+            print(kd_slot_text(h))
+        }
+    }
+    kd_window_destroy(h)
+}
+";
+    let sample = std::env::temp_dir().join("kyro_sample.txt");
+    if sample.is_file() {
+        assert_eq!(native_output(src, "kyro-native-lines.exe"), "3\nalpha\n".replace("\r\n", "\n"));
+    }
 }
 

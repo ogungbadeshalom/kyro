@@ -662,12 +662,15 @@ impl<'a> Checker<'a> {
             let ret = match &extern_decl.return_type {
                 None => Type::Unit,
                 Some(ty) => match Type::from_name(&ty.name) {
-                    Some(ty @ (Type::Int | Type::Float | Type::Bool)) => ty,
+                    // String returns are allowed since Phase 6: the host
+                    // returns a borrowed NUL-terminated pointer and the
+                    // native call site copies it (kyro_str_copy).
+                    Some(ty @ (Type::Int | Type::Float | Type::Bool | Type::String)) => ty,
                     _ => {
                         self.error(
                             "E0954",
                             format!(
-                                "extern function `{}` returns `{}`, which cannot cross the C boundary — use Int, Float, or Bool",
+                                "extern function `{}` returns `{}`, which cannot cross the C boundary — use Int, Float, Bool, or String",
                                 extern_decl.name, ty.name
                             ),
                             ty.span,
@@ -3957,16 +3960,13 @@ fn main() {
         ok("extern fn kd_version() -> Int\nfn main() {\nlet v = kd_version()\nprint(v)\n}");
         // One-way strings: a String parameter is legal on an extern.
         ok("extern fn kd_print(text: String, n: Int)\nfn main() {\nkd_print(\"hi\", 2)\n}");
+        // Host-returned strings: the host hands back a borrowed pointer;
+        // the compiler copies it at the call site (Phase 6 dialogs/files).
+        ok("extern fn kd_slot_text(handle: Int) -> String\nfn main() {\nlet t = kd_slot_text(1)\nprint(t)\n}");
     }
 
     #[test]
     fn extern_rejects_unsafe_types() {
-        // A String return crosses the boundary as a pointer the host owns;
-        // Phase 0 forbids it.
-        assert_eq!(
-            codes("extern fn kd_name() -> String\nfn main() {\n}"),
-            vec!["E0954"]
-        );
         // Struct/enum types have no ABI representation yet.
         assert_eq!(
             codes("struct P {\nx: Int\n}\nextern fn kd_take(p: P)\nfn main() {\n}"),

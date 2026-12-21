@@ -185,6 +185,17 @@ input.
   `kyro_str_cmp` — previously native `Str + Str` would have added
   pointers). Host-side (kyro-desktop repo): WM_CHAR queue, focus
   tracking, and a red/blue-swapped framebuffer packing fixed.
+- Kyro Desktop Phase 6 (native OS integration): `extern fn ... -> String`
+  is now legal — the host returns a borrowed `const char*` and the
+  native call site copies it immediately (`kyro_str_copy`), so Kyro
+  never holds host memory. Host functions (kyro-desktop repo): native
+  open-file dialog (`kd_file_open`), file reading with host-side line
+  splitting (`kd_file_read`/`kd_slot_line`/`kd_slot_line_count`),
+  borrowed-string fetch (`kd_slot_text`), clipboard
+  (`kd_clipboard_has_text/read/write`), system colors (`kd_system_color`),
+  message boxes (`kd_alert`). `examples/viewer` — the exit-criterion
+  app — opens a real file dialog and renders the chosen file line by
+  line (verified end-to-end with synthetic-message automation).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -192,8 +203,9 @@ input.
 
 ## In-progress features
 
-Kyro Desktop Phase 6 (native OS integration: file dialogs, clipboard,
-system colors) — host-side, in the kyro-desktop repo.
+Kyro Desktop Phase 7 (performance and stability: profiling harness,
+benchmarks vs Electron/Tauri, leak tests) — host-side, in the
+kyro-desktop repo.
 
 ## Not implemented
 

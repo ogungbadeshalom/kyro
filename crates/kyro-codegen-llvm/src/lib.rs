@@ -333,6 +333,16 @@ define ptr @kyro_char_str(i32 %code) {
   ret ptr %buf
 }
 
+; Copy a borrowed host-returned string (e.g. a dialog path) into a
+; fresh Kyro-owned buffer. Kyro never frees host memory directly.
+define ptr @kyro_str_copy(ptr %src) {
+  %len = call i64 @strlen(ptr %src)
+  %buf_len = add i64 %len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %src, i64 %buf_len, i1 false)
+  ret ptr %buf
+}
+
 ; Three-way compare: strcmp semantics (-1/0/1).
 define i32 @kyro_str_cmp(ptr %a, ptr %b) {
   %la = call i64 @strlen(ptr %a)
@@ -994,7 +1004,6 @@ fn emit_call(
         .get(target.0)
         .copied()
         .unwrap_or(kyro_ir::ValueType::Unit);
-    let ret = type_name(function_ty);
     let args_text: Vec<String> = args
         .iter()
         .map(|arg| {
@@ -1011,6 +1020,21 @@ fn emit_call(
     } else {
         format!("kyro_{callee}")
     };
+    // An extern that returns a Str hands back a borrowed, host-owned
+    // NUL-terminated pointer; copy it immediately so Kyro owns the
+    // bytes (the borrow lives only for this call).
+    if extern_names.iter().any(|name| name == callee) && function_ty == kyro_ir::ValueType::Str {
+        let raw = format!("%rawstr{}", target.0);
+        let _ = writeln!(
+            out,
+            "  {raw} = call ptr @{}({})",
+            symbol,
+            args_text.join(", ")
+        );
+        let _ = writeln!(out, "  {target_str} = call ptr @kyro_str_copy(ptr {raw})");
+        return;
+    }
+    let ret = type_name(function_ty);
     let _ = writeln!(
         out,
         "  {} = call {} @{}({})",

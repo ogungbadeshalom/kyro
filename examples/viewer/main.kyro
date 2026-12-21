@@ -1,0 +1,131 @@
+// Desktop Phase 6 acceptance: a text viewer fed by a native open-file
+// dialog.
+//
+// The Open button pops a real GetOpenFileName dialog. The host reads the
+// chosen file and splits it into lines (Kyro has no substring yet), the
+// viewer draws them with a clickable Open button and Escape as an
+// alternate close path. Picking a file draws its contents line by line.
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_should_close(handle: Int) -> Bool
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_text_width(handle: Int, text: String) -> Int
+extern fn kd_frame_wait(ms: Int)
+extern fn kd_event_int(handle: Int, field: Int) -> Int
+extern fn kd_file_open(handle: Int) -> Bool
+extern fn kd_file_read(handle: Int, path: String) -> Bool
+extern fn kd_slot_text(handle: Int) -> String
+extern fn kd_slot_line(handle: Int, index: Int) -> Bool
+extern fn kd_slot_line_count(handle: Int) -> Int
+extern fn kd_system_color(index: Int) -> Int
+
+fn inside(px: Int, py: Int, x: Int, y: Int, w: Int, h: Int) -> Bool {
+    return px >= x && px < x + w && py >= y && py < y + h
+}
+
+fn shade(color: Int, amount: Int) -> Int {
+    let r = color / 65536
+    let g = (color / 256) - r * 256
+    let b = color - (color / 256) * 256
+    var nr = r + amount
+    var ng = g + amount
+    var nb = b + amount
+    if nr > 255 {
+        nr = 255
+    }
+    if ng > 255 {
+        ng = 255
+    }
+    if nb > 255 {
+        nb = 255
+    }
+    return nr * 65536 + ng * 256 + nb
+}
+
+fn main() {
+    let handle = kd_window_create("Kyro Viewer", 640, 480)
+    kd_window_show(handle)
+
+    // Theme from the system: document background, text, hover accent.
+    let bg = kd_system_color(1)
+    let fg = kd_system_color(5)
+    let accent = kd_system_color(4)
+
+    // Open button: 16..112 x 16..52.
+    let bx = 16
+    let by = 16
+    let bw = 96
+    let bh = 36
+
+    var lines = 0
+    var mx = 0
+    var my = 0
+    var pressed = false
+
+    while !kd_window_should_close(handle) {
+        let tag = kd_window_poll(handle)
+        if tag == 1 {
+            break
+        }
+        if tag == 3 {
+            mx = kd_event_int(handle, 0)
+            my = kd_event_int(handle, 1)
+            pressed = inside(mx, my, bx, by, bw, bh)
+        }
+        if tag == 4 {
+            let up_x = kd_event_int(handle, 0)
+            let up_y = kd_event_int(handle, 1)
+            if pressed && inside(up_x, up_y, bx, by, bw, bh) {
+                if kd_file_open(handle) {
+                    let path = kd_slot_text(handle)
+                    if kd_file_read(handle, path) {
+                        lines = kd_slot_line_count(handle)
+                    }
+                }
+            }
+            pressed = false
+        }
+
+        kd_draw_clear(handle, bg)
+
+        // Button with hover/press states.
+        var fill = 0x58A0E4
+        if pressed && inside(mx, my, bx, by, bw, bh) {
+            fill = 0x2C6CB0
+        } else if inside(mx, my, bx, by, bw, bh) {
+            fill = shade(0x58A0E4, 28)
+        }
+        kd_draw_rect(handle, bx, by, bw, bh, fill)
+        let label = "Open"
+        let lw = kd_text_width(handle, label)
+        kd_draw_text(handle, bx + (bw - lw) / 2, by + 10, label)
+
+        // The document: cached lines from the last kd_file_read.
+        let doc_x = 16
+        var doc_y = 76
+        var index = 0
+        while index < lines && index < 20 {
+            if kd_slot_line(handle, index) {
+                kd_draw_text(handle, doc_x, doc_y, kd_slot_text(handle))
+            }
+            doc_y = doc_y + 20
+            index = index + 1
+        }
+
+        if lines == 0 {
+            kd_draw_text(handle, doc_x, doc_y, "Open a text file to view it")
+        }
+
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+    }
+
+    kd_window_destroy(handle)
+    print(lines)
+}
