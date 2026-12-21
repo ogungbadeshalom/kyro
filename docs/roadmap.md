@@ -277,6 +277,16 @@ Acceptance evidence:
       two instantiations of one generic enum) and native codegen.
       `kyro-semantics::check_and_lower_program` is the pipeline entry that
       returns the materialized concrete program.
+- [x] Desktop Phase 0 (FFI): `extern fn name(params) -> type` declarations
+      (no body — the symbol comes from a linked host library, e.g. the
+      kyro-desktop staticlib's `kd_*` C ABI). Checker registers the
+      signature and enforces FFI-safe types (`E0954`: params Int/Float/
+      Bool/String one-way; returns Int/Float/Bool only); duplicates are
+      `E0302`. The IR lowers extern signatures and validates extern calls;
+      codegen emits LLVM `declare` and links the host library
+      (`kyro_desktop.lib`, path auto-discovered or `KYRO_DESKTOP_LIB`;
+      `E0802` when missing). `kyro run` on an extern program fails cleanly
+      with `E0954` — externs require `kyro build`.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

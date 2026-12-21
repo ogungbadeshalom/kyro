@@ -122,7 +122,8 @@ input.
   runtime prints each value type through `printf`. `print` dispatches on the
   argument's type at codegen time. String literals are interned as module
   globals. Codegen diagnostics: E0800 (compile/link failure with clang
-  stderr), E0801 (clang not found).
+  stderr), E0801 (clang not found), E0802 (host library for extern calls
+  not found — build kyro-desktop or set `KYRO_DESKTOP_LIB`).
 - CLI: `kyro run`, `kyro check` (lex + parse + static semantics),
   `kyro build [--release] [--profile=P]` (IR -> LLVM IR -> clang -> native
   executable next to the source file), `kyro new`, `kyro version`,
@@ -164,6 +165,12 @@ input.
   interpreter, IR, and codegen. Errors: E0950 (cannot infer), E0951
   (wrong type-argument count), E0952 (duplicate type parameter), E0953
   (unknown/out-of-scope type parameter).
+- Kyro Desktop Phase 0 (FFI): `extern fn` declarations call host C-ABI
+  functions from a linked static library (the separate `kyro-desktop`
+  repo provides `kd_*`). Checker validation `E0954`, codegen `declare` +
+  host-library link (`E0802` when missing), `kyro run` refuses extern
+  programs cleanly. End-to-end proven: a Kyro program printing
+  `kd_version()` builds natively and runs.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -171,7 +178,7 @@ input.
 
 ## In-progress features
 
-None. Milestone 13 (generics) is closed.
+Kyro Desktop Phase 1 (native window) — host-side, in the kyro-desktop repo.
 
 ## Not implemented
 
