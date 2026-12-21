@@ -89,6 +89,33 @@ impl Type {
     fn is_value(self) -> bool {
         !matches!(self, Type::Unit | Type::Unknown)
     }
+
+    /// Name used in mangled symbol names (`Type__method` style). Compound
+    /// types carry their table name, resolved by the caller that owns the
+    /// tables.
+    fn mangled(self, tables: (&[StructInfo], &[EnumInfo])) -> String {
+        match self {
+            Type::Int => "Int".to_string(),
+            Type::Float => "Float".to_string(),
+            Type::Bool => "Bool".to_string(),
+            Type::String => "Str".to_string(),
+            Type::Char => "Char".to_string(),
+            Type::Unit => "Unit".to_string(),
+            Type::Struct(i) => tables.0[i].name.clone(),
+            Type::Enum(i) => tables.1[i].name.clone(),            Type::Unknown => "Unknown".to_string(),
+        }
+    }
+}
+
+/// Mangled name for an instantiated declaration: `base__Arg1__Arg2`, the
+/// same `{Type}__{method}` convention impl methods already use.
+fn mangled_name(base: &str, args: &[Type], tables: (&[StructInfo], &[EnumInfo])) -> String {
+    let mut name = base.to_string();
+    for arg in args {
+        name.push_str("__");
+        name.push_str(&arg.mangled(tables));
+    }
+    name
 }
 
 fn compatible(expected: Type, actual: Type) -> bool {
@@ -104,13 +131,81 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         scopes: Vec::new(),
         struct_table: Vec::new(),
         enum_table: Vec::new(),
+        generics: HashMap::new(),
+        generic_structs: HashMap::new(),
+        generic_enums: HashMap::new(),
+        instantiated_fns: HashMap::new(),
+        instantiated_types: HashMap::new(),
+        pending_instantiations: Vec::new(),
+        substitution: HashMap::new(),
         current_function: "",
         current_return: Type::Unit,
         loop_depth: 0,
         diagnostics: Vec::new(),
     };
     checker.run(program);
+    loop {
+        let pending = std::mem::take(&mut checker.pending_instantiations);
+        if pending.is_empty() {
+            break;
+        }
+        for instantiation in pending {
+            checker.check_instantiated(instantiation);
+        }
+    }
     checker.diagnostics
+}
+
+/// Validate a type-param list: duplicates are E0952.
+fn validate_type_params(type_params: &[String], name_span: Span, out: &mut Vec<Diagnostic>) {
+    let mut seen: HashMap<&str, ()> = HashMap::new();
+    for param in type_params {
+        if seen.insert(param.as_str(), ()).is_some() {
+            out.push(
+                Diagnostic::error(
+                    "E0952",
+                    format!("type parameter `{param}` is declared more than once"),
+                    name_span,
+                )
+                .with_help("use each type parameter name only once"),
+            );
+        }
+    }
+}
+
+/// Fields/variants with symbolic types (type-param names), as declared.
+type GenericFields = Vec<(String, String)>;
+
+fn symbolic_fields(fields: &[kyro_ast::StructField]) -> GenericFields {
+    fields
+        .iter()
+        .map(|field| (field.name.clone(), field.ty.name.clone()))
+        .collect()
+}
+
+fn symbolic_variants(variants: &[kyro_ast::VariantDecl]) -> Vec<(String, Vec<String>)> {
+    variants
+        .iter()
+        .map(|variant| {
+            (
+                variant.name.clone(),
+                variant
+                    .payload_types
+                    .iter()
+                    .map(|ty| ty.name.clone())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+#[derive(Clone)]
+struct GenericFn {
+    /// The generic declaration's type params, in order.
+    type_params: Vec<String>,
+    /// The original declaration; its types resolve per instantiation
+    /// through `substitution`.
+    decl: FnDecl,
 }
 
 #[derive(Clone)]
@@ -119,6 +214,14 @@ struct FnSig {
     ret: Type,
     name_span: Span,
     ret_span: Option<Span>,
+}
+
+/// A queued instantiation: the mangled fn name to register and the concrete
+/// substitution that produced it, checked after the whole concrete program.
+#[derive(Clone)]
+struct PendingInstantiation {
+    mangled: String,
+    substitution: HashMap<String, Type>,
 }
 
 #[derive(Clone, Copy)]
@@ -154,6 +257,21 @@ struct Checker<'a> {
     struct_table: Vec<StructInfo>,
     /// Declared enums in source order; `Type::Enum(i)` indexes into this.
     enum_table: Vec<EnumInfo>,
+    /// Generic function declarations by base name; never in `functions`.
+    generics: HashMap<String, GenericFn>,
+    /// Generic struct declarations by base name (fields with symbolic types).
+    generic_structs: HashMap<String, Vec<(String, String)>>,
+    /// Generic enum declarations by base name (variants with symbolic types).
+    generic_enums: HashMap<String, Vec<(String, Vec<String>)>>,
+    /// Mangled names of instantiations already checked (dedup).
+    instantiated_fns: HashMap<String, ()>,
+    /// Mangled type names -> concrete table index (dedup).
+    instantiated_types: HashMap<String, usize>,
+    /// Instantiations queued during a call, drained after concrete checking.
+    pending_instantiations: Vec<PendingInstantiation>,
+    /// Type-param name -> concrete type, active while checking one
+    /// instantiation's body.
+    substitution: HashMap<String, Type>,
     current_function: &'a str,
     current_return: Type,
     /// How many `while` bodies the checker is inside; `break`/`continue`
@@ -167,6 +285,12 @@ impl<'a> Checker<'a> {
         // Pass 0: struct declarations, so annotations and literals can use
         // them before their position in the file.
         for struct_decl in &program.structs {
+            validate_type_params(&struct_decl.type_params, struct_decl.name_span, &mut self.diagnostics);
+            if !struct_decl.type_params.is_empty() {
+                self.generic_structs
+                    .insert(struct_decl.name.clone(), symbolic_fields(&struct_decl.fields));
+                continue;
+            }
             if self
                 .struct_table
                 .iter()
@@ -223,6 +347,12 @@ impl<'a> Checker<'a> {
         // Pass 0b: enum declarations, so annotations and constructors can
         // use them before their position in the file.
         for enum_decl in &program.enums {
+            validate_type_params(&enum_decl.type_params, enum_decl.name_span, &mut self.diagnostics);
+            if !enum_decl.type_params.is_empty() {
+                self.generic_enums
+                    .insert(enum_decl.name.clone(), symbolic_variants(&enum_decl.variants));
+                continue;
+            }
             if self
                 .enum_table
                 .iter()
@@ -300,6 +430,17 @@ impl<'a> Checker<'a> {
                     format!("function `{}` is defined more than once", function.name),
                     function.name_span,
                     "rename one of the definitions",
+                );
+                continue;
+            }
+            validate_type_params(&function.type_params, function.name_span, &mut self.diagnostics);
+            if !function.type_params.is_empty() {
+                self.generics.insert(
+                    function.name.clone(),
+                    GenericFn {
+                        type_params: function.type_params.clone(),
+                        decl: function.clone(),
+                    },
                 );
                 continue;
             }
@@ -453,6 +594,10 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Check one queued instantiation: register the mangled signature and
+    /// check the body under the substitution (Task 3 fills this in).
+    fn check_instantiated(&mut self, _pending: PendingInstantiation) {}
+
     fn check_function(&mut self, function: &'a FnDecl) {
         let Some(signature) = self.functions.get(function.name.as_str()).cloned() else {
             return;
@@ -489,6 +634,9 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_type(&mut self, annotated: &TypeExpr) -> Type {
+        if let Some(concrete) = self.substitution.get(annotated.name.as_str()) {
+            return *concrete;
+        }
         if let Some(index) = self
             .struct_table
             .iter()
@@ -2565,6 +2713,28 @@ fn main() {
         assert_eq!(
             codes("fn main() {\nif true {\nbreak\n}\n}"),
             vec!["E0202"]
+        );
+    }
+
+    #[test]
+    fn generic_fn_registers_not_concrete() {
+        // A declared generic is legal even when never called.
+        ok("fn id<T>(x: T) -> T {\nreturn x\n}\nfn main() {}");
+    }
+
+    #[test]
+    fn duplicate_type_params_rejected() {
+        assert_eq!(
+            codes("fn f<T, T>() {\n}\nfn main() {}"),
+            vec!["E0952"]
+        );
+        assert_eq!(
+            codes("struct S<T, T> {\nx: T\n}\nfn main() {}"),
+            vec!["E0952"]
+        );
+        assert_eq!(
+            codes("enum E<T, T> {\nV(T)\n}\nfn main() {}"),
+            vec!["E0952"]
         );
     }
 }
