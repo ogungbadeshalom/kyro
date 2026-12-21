@@ -308,6 +308,61 @@ fn main() {
 }
 
 #[test]
+fn builds_methods_native() {
+    let src = "\
+struct Rect {
+    w: Float,
+    h: Float
+}
+
+impl Rect {
+    fn area(self) -> Float {
+        return self.w * self.h
+    }
+
+    fn widen(self, amount: Float) -> Float {
+        return (self.w + amount) * self.h
+    }
+}
+
+enum Shape {
+    Circle(Float),
+    Point
+}
+
+impl Shape {
+    fn describe(self) -> String {
+        return match self {
+            Circle(_) => \"circle\"
+            Point => \"point\"
+        }
+    }
+}
+
+fn make() -> Shape {
+    return Circle(2.0)
+}
+
+fn main() {
+    let r = Rect { w: 3.0, h: 4.0 }
+    print(r.area())
+    print(r.area())
+    print(r.widen(1.0))
+    print(make().describe())
+    let s = Point
+    print(s.describe())
+}
+";
+    // 3*4=12 (twice), (3+1)*4=16, circle, point.
+    let expected = "12\n12\n16\ncircle\npoint\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-methods.exe"), expected);
+    assert_eq!(
+        native_output(src, "kyro-native-methods.exe"),
+        interpreter_output(src)
+    );
+}
+
+#[test]
 fn builds_builtins_native() {    let src = "\
 fn main() {
     print(abs(-5))

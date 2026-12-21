@@ -25,6 +25,7 @@ pub enum TokenKind {
     Struct,
     Enum,
     Match,
+    Impl,
     // Reserved for planned features. The parser rejects these with a clear message.
     Loop,
     Break,
@@ -89,6 +90,7 @@ impl TokenKind {
             Struct => "`struct`",
             Enum => "`enum`",
             Match => "`match`",
+            Impl => "`impl`",
             Loop => "`loop`",
             Break => "`break`",
             Continue => "`continue`",
@@ -542,6 +544,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "struct" => Struct,
         "enum" => Enum,
         "match" => Match,
+        "impl" => Impl,
         "loop" => Loop,
         "break" => Break,
         "continue" => Continue,

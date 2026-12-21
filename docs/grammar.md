@@ -4,7 +4,10 @@ EBNF for the subset accepted by `kyro-parser`. Terminal tokens
 come from `kyro-lexer`.
 
 ```ebnf
-program     = { NEWLINE } { ( function | struct_decl | enum_decl ) { NEWLINE } } EOF ;
+program     = { NEWLINE } { ( function | struct_decl | enum_decl | impl_decl ) { NEWLINE } } EOF ;
+
+impl_decl   = "impl" IDENT "{" NEWLINE* { method_decl } "}" NEWLINE* ;
+method_decl = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 
 struct_decl = "struct" IDENT "{" NEWLINE* [ fields ] "}" NEWLINE* ;
 fields      = field { "," NEWLINE* field } [ "," ] NEWLINE* ;
@@ -17,7 +20,7 @@ types       = type { "," NEWLINE* type } [ "," ] NEWLINE* ;
 
 function    = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params      = param { "," NEWLINE* param } [ "," ] NEWLINE* ;
-param       = IDENT ":" type ;
+param       = "self" | IDENT ":" type ;
 type        = IDENT ;
 
 block       = "{" NEWLINE* { statement NEWLINE* } "}" ;
@@ -87,6 +90,10 @@ and `enum`/`match`/`=>`/`_` (Milestone 10) are now part of the language.
 - Postfix field access (`p.x`) chains (`p.x.y` is parsed, though nested
   struct fields are not typeable yet — see language-spec.md) and applies
   to call results (`make(3, 4).x`, supported since Milestone 8).
+- A postfix `.` IDENT followed by `(` is a method call
+  (`recv.method(args)`, Milestone 11); followed by anything else it is
+  field access. In `impl` blocks the first parameter may be the bare
+  keyword-free `self` (no `: Type`).
 
 - Match arms are separated by newlines (commas optional after an arm);
   `=>` separates pattern from body; an arm may carry a guard

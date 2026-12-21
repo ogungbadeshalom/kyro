@@ -4,7 +4,7 @@ Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 10.1 — match guards: complete.**
+**Milestone 11 — methods: complete.**
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -77,7 +77,13 @@ input.
   guards (Milestone 10.1): `pattern if condition => body` — guards are
   `Bool` (`E0400`), run with pattern bindings in scope, and a false guard
   continues matching with later arms; guarded arms do not count toward
-  exhaustiveness, so an unguarded fallback is still required.
+  exhaustiveness, so an unguarded fallback is still required. Methods
+  (Milestone 11): `impl Type { fn method(self, ...) -> T { ... } }` blocks;
+  `Type.method` desugars to a free function `Type__method` with the
+  receiver's flattened field list as first parameter, `recv.method(args)`
+  passes the receiver field-wise (a copy — the receiver is never moved),
+  and call-result receivers (`make().describe()`) work. Error codes
+  E0240–E0245.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -134,12 +140,14 @@ input.
 
 ## In-progress features
 
-None. Milestone 10.1 (match guards) is closed.
+None. Milestone 11 (methods) is closed.
 
 ## Not implemented
 
 - References, heap allocation, drop order (no value owns heap memory yet).
-- Nested struct fields; struct methods.
+- Nested struct fields; struct methods that mutate through `self`
+  (`self` is a field-wise copy); associated functions without a receiver;
+  `Self` keyword.
 - Arrays, tuples, slices, modules,
   generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
@@ -148,7 +156,7 @@ None. Milestone 10.1 (match guards) is closed.
 
 ## Test results
 
-`cargo test --workspace` — **218 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **221 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -156,10 +164,10 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-diagnostics | 5 |
 | kyro-lexer | 18 |
 | kyro-parser | 23 |
-| kyro-semantics | 56 |
+| kyro-semantics | 57 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness + validator) | 38 |
-| kyro-codegen-llvm (native execution) | 12 |
+| kyro-ir (faithfulness + validator) | 39 |
+| kyro-codegen-llvm (native execution) | 13 |
 | kyro-codegen-llvm (unit) | 5 |
 | kyro-cli (integration) | 20 |
 

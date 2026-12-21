@@ -543,6 +543,56 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_methods() {
+    // Methods desugar to `Type__method`; the receiver passes field-wise
+    // (a copy — the binding stays owned by the caller).
+    assert_same_output("\
+struct Rect {
+    w: Float,
+    h: Float
+}
+
+impl Rect {
+    fn area(self) -> Float {
+        return self.w * self.h
+    }
+
+    fn widen(self, amount: Float) -> Float {
+        return (self.w + amount) * self.h
+    }
+}
+
+enum Shape {
+    Circle(Float),
+    Point
+}
+
+impl Shape {
+    fn describe(self) -> String {
+        return match self {
+            Circle(_) => \"circle\"
+            Point => \"point\"
+        }
+    }
+}
+
+fn make() -> Shape {
+    return Circle(2.0)
+}
+
+fn main() {
+    let r = Rect { w: 3.0, h: 4.0 }
+    print(r.area())
+    print(r.area())
+    print(r.widen(1.0))
+    print(make().describe())
+    let s = Point
+    print(s.describe())
+}
+");
+}
+
+#[test]
 fn matches_integer_overflow_error() {
     let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
     assert_eq!(ast_code, "E0402");

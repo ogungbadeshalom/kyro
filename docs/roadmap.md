@@ -233,6 +233,19 @@ Acceptance evidence:
       still required (`E0224` otherwise); only unguarded duplicate arms are
       `E0221`. Lowered as a plain branch (guard-false jumps to the next
       arm), so validator/codegen are unchanged.
+- [x] M11: methods — `impl Type { fn method(self, ...) -> T { ... } }`
+      (design: `docs/superpowers/specs/2026-12-21-methods-design.md`).
+      `Type.method` desugars to a free function `Type__method` whose first
+      parameter is the receiver's flattened field list (M7 struct layout /
+      M10 enum tag+payload layout); `recv.method(args)` lowers to that call
+      with receiver fields prepended. The receiver passes field-wise — a
+      copy, never moved (ADR-0005). Works on structs, payload enums, and
+      plain enums, including call-result receivers (`make().describe()`).
+      Error codes: E0240 unknown method, E0241 method on non-compound,
+      E0242 wrong arity, E0243 duplicate method in one impl, E0244
+      desugared-name clash, E0245 unknown impl type. Codegen unchanged
+      (methods are plain functions after desugaring). Faithfulness tests
+      cover interpreter vs IR vs native.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

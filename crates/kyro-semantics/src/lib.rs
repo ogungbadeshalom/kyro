@@ -147,7 +147,7 @@ struct EnumInfo {
 }
 
 struct Checker<'a> {
-    functions: HashMap<&'a str, FnSig>,
+    functions: HashMap<String, FnSig>,
     pending: Vec<&'a FnDecl>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Declared structs in source order; `Type::Struct(i)` indexes into this.
@@ -324,7 +324,7 @@ impl<'a> Checker<'a> {
             };
 
             self.functions.insert(
-                function.name.as_str(),
+                function.name.as_str().to_string(),
                 FnSig {
                     params,
                     ret,
@@ -333,6 +333,84 @@ impl<'a> Checker<'a> {
                 },
             );
             self.pending.push(function);
+        }
+
+        // Pass 1b: impl methods as desugared free functions `Type__method`.
+        // The parser injects the implicit `self` receiver as parameter 0
+        // typed with the impl's type name.
+        for impl_block in &program.impls {
+            let type_known = self
+                .struct_table
+                .iter()
+                .any(|info| info.name == impl_block.type_name)
+                || self
+                    .enum_table
+                    .iter()
+                    .any(|info| info.name == impl_block.type_name);
+            if !type_known {
+                self.error_with_help(
+                    "E0245",
+                    format!(
+                        "`impl` names unknown type `{}`",
+                        impl_block.type_name
+                    ),
+                    impl_block.type_span,
+                    "declare it with `struct` or `enum` before the impl block",
+                );
+            }
+            let mut seen_methods: HashMap<&str, ()> = HashMap::new();
+            for method in &impl_block.methods {
+                if seen_methods
+                    .insert(method.name.as_str(), ())
+                    .is_some()
+                {
+                    self.error(
+                        "E0243",
+                        format!(
+                            "method `{}` is defined more than once for `{}`",
+                            method.name, impl_block.type_name
+                        ),
+                        method.name_span,
+                    );
+                    continue;
+                }
+                let desugared = format!("{}__{}", impl_block.type_name, method.name);
+                if self.functions.contains_key(desugared.as_str()) {
+                    self.error(
+                        "E0244",
+                        format!("`{desugared}` is defined more than once"),
+                        method.name_span,
+                    );
+                    continue;
+                }
+                let mut params = Vec::new();
+                let mut seen: HashMap<&str, ()> = HashMap::new();
+                for param in &method.params {
+                    if seen.insert(param.name.as_str(), ()).is_some() {
+                        self.error(
+                            "E0303",
+                            format!("parameter `{}` is declared more than once", param.name),
+                            param.name_span,
+                        );
+                    }
+                    let ty = self.resolve_type(&param.ty);
+                    params.push((param.name.clone(), ty));
+                }
+                let ret = match &method.return_type {
+                    Some(ty) => self.resolve_type(ty),
+                    None => Type::Unit,
+                };
+                self.functions.insert(
+                    desugared.clone(),
+                    FnSig {
+                        params,
+                        ret,
+                        name_span: method.name_span,
+                        ret_span: method.return_type.as_ref().map(|t| t.span),
+                    },
+                );
+                self.pending.push(method);
+            }
         }
 
         // Pass 2: entry point.
@@ -826,6 +904,13 @@ impl<'a> Checker<'a> {
                 Type::Unit
             }
             ExprKind::Match { target, arms, span } => self.check_match(target, arms, *span),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                method_span,
+                args,
+                span,
+            } => self.check_method_call(receiver, method, *method_span, args, *span),
             ExprKind::Group { inner, .. } => self.check_expr(inner),
             ExprKind::Constructor {
                 enum_name,
@@ -1081,6 +1166,10 @@ impl<'a> Checker<'a> {
                     );
                 }
                 for (binding, ty) in bindings.iter().zip(&payload_types) {
+                    // `_` ignores the payload (no binding declared).
+                    if binding.0 == "_" {
+                        continue;
+                    }
                     self.declare(
                         &binding.0,
                         Binding {
@@ -1426,6 +1515,92 @@ impl<'a> Checker<'a> {
             }
         }
 
+        signature.ret
+    }
+
+    /// `recv.method(args)`: the receiver must be a struct or enum, the
+    /// method must exist on its type, and the args must match the method's
+    /// declared parameters. The receiver's fields are copied in (ADR-0005);
+    /// the receiver is never moved.
+    fn check_method_call(
+        &mut self,
+        receiver: &Expr,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        let receiver_ty = self.check_expr(receiver);
+        let type_name = match receiver_ty {
+            Type::Struct(index) => self.struct_info(index).name.clone(),
+            Type::Enum(index) => self.enum_info(index).name.clone(),
+            Type::Unknown => {
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return Type::Unknown;
+            }
+            other => {
+                self.error(
+                    "E0241",
+                    format!("`{}` has no methods; only structs and enums do", other.name()),
+                    span,
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return Type::Unknown;
+            }
+        };
+
+        let desugared = format!("{}__{}", type_name, method);
+        let signature = match self.functions.get(desugared.as_str()).cloned() {
+            Some(signature) => signature,
+            None => {
+                self.error_with_help(
+                    "E0240",
+                    format!("type `{type_name}` has no method `{method}`"),
+                    method_span,
+                    format!("define it in `impl {type_name} {{ ... }}`"),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return Type::Unknown;
+            }
+        };
+
+        // Parameters after the implicit receiver.
+        let declared = &signature.params[1..];
+        if args.len() != declared.len() {
+            self.error(
+                "E0242",
+                format!(
+                    "`{type_name}.{method}` expects {} argument(s), found {}",
+                    declared.len(),
+                    args.len()
+                ),
+                method_span,
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return signature.ret;
+        }
+        for (arg, (_, param_ty)) in args.iter().zip(declared) {
+            let arg_ty = self.check_expr(arg);
+            if !compatible(*param_ty, arg_ty) {
+                self.error(
+                    "E0404",
+                    format!(
+                        "argument of `{type_name}.{method}` expects `{}`, found `{}`",
+                        param_ty.name(),
+                        arg_ty.name()
+                    ),
+                    arg.span(),
+                );
+            }
+        }
         signature.ret
     }
 
@@ -1832,6 +2007,93 @@ fn main() {
     })
 }
 ");
+    }
+
+    #[test]
+    fn methods_are_checked() {
+        // Legal: struct method, enum method, method on a call result,
+        // receiver is a field-wise copy (never moved).
+        ok("\
+struct Rect { w: Float, h: Float }
+
+impl Rect {
+    fn area(self) -> Float {
+        return self.w * self.h
+    }
+}
+
+fn main() {
+    let r = Rect { w: 3.0, h: 4.0 }
+    print(r.area())
+    print(r.area())
+}");
+        ok("\
+enum Shape { Circle(Float), Point }
+
+impl Shape {
+    fn describe(self) -> String {
+        return match self {
+            Circle(_) => \"circle\"
+            Point => \"point\"
+        }
+    }
+}
+
+fn make() -> Shape {
+    return Circle(2.0)
+}
+
+fn main() {
+    print(make().describe())
+    let s = Point
+    print(s.describe())
+}");
+        // A method taking extra arguments; arity and argument types checked.
+        ok("\
+struct Counter { n: Int }
+
+impl Counter {
+    fn add(self, amount: Int) -> Int {
+        return self.n + amount
+    }
+}
+
+fn main() {
+    let c = Counter { n: 1 }
+    print(c.add(2))
+}");
+
+        // Error cases.
+        assert_eq!(
+            codes("struct R { w: Float }\n\nfn main() {\n    let r = R { w: 1.0 }\n    print(r.missing())\n}"),
+            vec!["E0240"]
+        );
+        assert_eq!(
+            codes("struct R { w: Float }\n\nimpl R {\n    fn area(self) -> Float {\n        return self.w\n    }\n}\n\nfn main() {\n    let r = R { w: 1.0 }\n    print(r.area(1.0))\n}"),
+            vec!["E0242"]
+        );
+        assert_eq!(
+            codes("fn main() {\n    let n = 3\n    print(n.thing())\n}"),
+            vec!["E0241"]
+        );
+        assert_eq!(
+            codes("struct R { w: Float }\n\nimpl R {\n    fn area(self) -> Float {\n        return self.w\n    }\n    fn area(self) -> Float {\n        return self.w\n    }\n}\n\nfn main() {}"),
+            vec!["E0243"]
+        );
+        // Method clashing with a free function of the same desugared name.
+        assert_eq!(
+            codes("struct R { w: Float }\n\nfn R__area(self: R) -> Float {\n    return self.w\n}\n\nimpl R {\n    fn area(self) -> Float {\n        return self.w\n    }\n}\n\nfn main() {}"),
+            vec!["E0244"]
+        );
+        assert_eq!(
+            codes("impl Missing {\n    fn go(self) -> Int {\n        return 1\n    }\n}\n\nfn main() {}"),
+            vec!["E0245", "E0406"]
+        );
+        // Wrong argument type.
+        assert_eq!(
+            codes("struct R { w: Float }\n\nimpl R {\n    fn area(self, extra: Int) -> Float {\n        return self.w\n    }\n}\n\nfn main() {\n    let r = R { w: 1.0 }\n    print(r.area(1.5))\n}"),
+            vec!["E0404"]
+        );
     }
 
     #[test]

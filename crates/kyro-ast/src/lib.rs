@@ -12,6 +12,19 @@ pub struct Program {
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    /// `impl` blocks (M11): methods attached to a struct or enum type.
+    pub impls: Vec<ImplBlock>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImplBlock {
+    /// The struct or enum the methods attach to.
+    pub type_name: String,
+    pub type_span: Span,
+    /// Methods in declaration order. The first parameter of each is the
+    /// implicit `self` receiver.
+    pub methods: Vec<FnDecl>,
     pub span: Span,
 }
 
@@ -343,6 +356,14 @@ pub enum ExprKind {
         arms: Vec<MatchArm>,
         span: Span,
     },
+    /// Method call: `receiver.method(args)` (M11).
+    MethodCall {
+        receiver: Box<Expr>,
+        method: String,
+        method_span: Span,
+        args: Vec<Expr>,
+        span: Span,
+    },
     /// Field write: `p.x = 3` as a statement.
     FieldAssign {
         target_name: String,
@@ -386,6 +407,7 @@ impl ExprKind {
             | ExprKind::StructLiteral { span, .. }
             | ExprKind::Constructor { span, .. }
             | ExprKind::Match { span, .. }
+            | ExprKind::MethodCall { span, .. }
             | ExprKind::Group { span, .. } => *span,
             ExprKind::FieldAssign { span, .. } => *span,
         }

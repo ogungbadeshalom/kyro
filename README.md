@@ -3,9 +3,8 @@
 Kyro is a performance-first, statically typed programming language compiled
 ahead of time to native machine code through LLVM.
 
-**Status: native compiler with structs, enums with payloads, and
-value-semantics
-enforcement (milestone 10).** The
+**Status: native compiler with structs, enums, methods, and value-semantics
+enforcement (milestone 11).** The
 front end —
 lexer, parser, static type checker — works, programs run on a tree-walking
 interpreter, every program lowers to a validated typed IR that is proven to
@@ -16,8 +15,8 @@ and `debug`). The language has `while`, `for ... in` ranges,
 and `loop` with `break`/`continue`, built-in functions (`abs`, `min`, `max`,
 `sqrt`, `floor`, `ceil`, `len`), structs (declarations, literals, field
 access and assignment, struct parameters and struct-returning functions),
-enums with payloads and an exhaustive `match` expression, and one-owner move
-semantics —
+enums with payloads, an exhaustive `match` expression with guards, methods
+(`impl` blocks), and one-owner move semantics —
 use-after-move is a compile-time error.
 There is no
 memory-safety guarantee yet.

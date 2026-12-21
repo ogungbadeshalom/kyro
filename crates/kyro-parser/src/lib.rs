@@ -7,8 +7,8 @@
 #![forbid(unsafe_code)]
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, EnumDecl, Expr, ExprKind, FnDecl, MatchArm, Param, Pattern,
-    Program, Stmt, StructDecl, StructField, TypeExpr, UnaryOp, VariantDecl,
+    BinaryOp, Block, ElseBranch, EnumDecl, Expr, ExprKind, FnDecl, ImplBlock, MatchArm, Param,
+    Pattern, Program, Stmt, StructDecl, StructField, TypeExpr, UnaryOp, VariantDecl,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_lexer::{Token, TokenKind};
@@ -161,6 +161,7 @@ impl<'a> Parser<'a> {
         let mut functions = Vec::new();
         let mut structs = Vec::new();
         let mut enums = Vec::new();
+        let mut impls = Vec::new();
         self.skip_newlines();
         while !self.at(TokenKind::Eof) {
             let before = self.pos;
@@ -182,8 +183,14 @@ impl<'a> Parser<'a> {
                 } else {
                     self.synchronize_top();
                 }
+            } else if self.at(TokenKind::Impl) {
+                if let Some(impl_block) = self.impl_decl() {
+                    impls.push(impl_block);
+                } else {
+                    self.synchronize_top();
+                }
             } else {
-                self.unexpected("`fn`, `struct`, or `enum`");
+                self.unexpected("`fn`, `struct`, `enum`, or `impl`");
                 self.synchronize_top();
             }
             if self.pos == before {
@@ -195,8 +202,96 @@ impl<'a> Parser<'a> {
             functions,
             structs,
             enums,
+            impls,
             span: start.merge(self.peek().span),
         }
+    }
+
+    /// Parses `( args )` after an opening parenthesis has been peeked but
+    /// not consumed. Used by plain calls and method calls alike.
+    fn call_args(&mut self) -> Option<Vec<Expr>> {
+        self.expect(TokenKind::LParen, "`(`")?;
+        self.skip_newlines();
+        let mut args = Vec::new();
+        while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            match self.expression() {
+                Some(arg) => args.push(arg),
+                None => {
+                    if self.pos == before {
+                        self.bump();
+                    }
+                    break;
+                }
+            }
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RParen, "`)`");
+        close?;
+        Some(args)
+    }
+
+    /// Span of the most recently consumed token (or the current one at the
+    /// start of input).
+    fn prev_span(&self) -> Span {
+        if self.pos == 0 {
+            self.peek().span
+        } else {
+            self.tokens[self.pos - 1].span
+        }
+    }
+
+    /// `impl Type { fn method(self, ...) -> T { ... } ... }` (M11). Methods
+    /// are ordinary function declarations; the implicit `self` receiver is
+    /// injected as the first parameter here.
+    fn impl_decl(&mut self) -> Option<ImplBlock> {
+        let keyword = self.bump(); // `impl`
+        let type_name = self.expect(TokenKind::Ident, "a type name")?;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+
+        let mut methods = Vec::new();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if self.at(TokenKind::Fn) {
+                if let Some(mut function) = self.fn_decl() {
+                    // The parser parsed the bare `self` receiver; give it
+                    // the impl block's type.
+                    let self_ty = TypeExpr {
+                        name: type_name.text.clone(),
+                        span: type_name.span,
+                    };
+                    if let Some(first) = function.params.first_mut() {
+                        if first.name == "self" {
+                            first.ty = self_ty;
+                        }
+                    }
+                    methods.push(function);
+                } else {
+                    self.synchronize();
+                }
+            } else {
+                self.unexpected("`fn`");
+                self.synchronize();
+            }
+            if self.pos == before {
+                self.bump();
+            }
+            self.skip_newlines();
+        }
+        let close = self.expect(TokenKind::RBrace, "`}`");
+        self.skip_newlines();
+        Some(ImplBlock {
+            type_name: type_name.text,
+            type_span: type_name.span,
+            methods,
+            span: keyword.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span)),
+        })
     }
 
     /// `enum Name { Variant, Variant(type, ...), ... }` (M10).
@@ -340,6 +435,19 @@ impl<'a> Parser<'a> {
 
     fn param(&mut self) -> Option<Param> {
         let name = self.expect(TokenKind::Ident, "a parameter name")?;
+        // A bare `self` is the implicit method receiver: its type is
+        // supplied by the enclosing `impl` block.
+        if name.text == "self" && !self.at(TokenKind::Colon) {
+            return Some(Param {
+                name: name.text,
+                name_span: name.span,
+                span: name.span,
+                ty: TypeExpr {
+                    name: String::new(),
+                    span: name.span,
+                },
+            });
+        }
         self.expect(TokenKind::Colon, "`:` after the parameter name")?;
         let ty = self.type_expr()?;
         Some(Param {
@@ -486,8 +594,15 @@ impl<'a> Parser<'a> {
         if self.eat(TokenKind::LParen).is_some() {
             self.skip_newlines();
             while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
-                let binding = self.expect(TokenKind::Ident, "a binding name")?;
-                bindings.push((binding.text, binding.span));
+                // `_` in a binding position ignores the payload.
+                let binding = if self.at(TokenKind::Underscore) {
+                    let token = self.bump();
+                    ("_".to_string(), token.span)
+                } else {
+                    let binding = self.expect(TokenKind::Ident, "a binding name")?;
+                    (binding.text, binding.span)
+                };
+                bindings.push(binding);
                 self.skip_newlines();
                 if self.eat(TokenKind::Comma).is_some() {
                     self.skip_newlines();
@@ -797,29 +912,9 @@ impl<'a> Parser<'a> {
                 span: name.span,
             })
         } else {
-            self.bump(); // `(`
-            self.skip_newlines();
-            let mut args = Vec::new();
-            while !self.at(TokenKind::RParen) && !self.at(TokenKind::Eof) {
-                let before = self.pos;
-                match self.expression() {
-                    Some(arg) => args.push(arg),
-                    None => {
-                        if self.pos == before {
-                            self.bump();
-                        }
-                        break;
-                    }
-                }
-                self.skip_newlines();
-                if self.eat(TokenKind::Comma).is_some() {
-                    self.skip_newlines();
-                } else {
-                    break;
-                }
-            }
-            let close = self.expect(TokenKind::RParen, "`)`");
-            let span = name.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+            // `call_args` consumes the opening paren itself.
+            let args = self.call_args()?;
+            let span = name.span.merge(self.prev_span());
             Expr::new(ExprKind::Call {
                 callee: name.text,
                 callee_span: name.span,
@@ -828,10 +923,26 @@ impl<'a> Parser<'a> {
             })
         };
 
-        // Postfix field access: `p.x`, `p.x.y`, including on call results.
+        // Postfix field access and method calls: `p.x`, `p.area()`,
+        // `p.x.y`, including on call results.
         while self.at(TokenKind::Dot) {
             self.bump(); // `.`
             let field = self.expect(TokenKind::Ident, "a field name")?;
+            // `.name(...)` after a value is a method call (M11); `.name`
+            // without a call is a field read.
+            if self.at(TokenKind::LParen) {
+                let args = self.call_args()?;
+                let end = self.prev_span();
+                let span = expr.span().merge(end);
+                expr = Expr::new(ExprKind::MethodCall {
+                    receiver: Box::new(expr),
+                    method: field.text,
+                    method_span: field.span,
+                    args,
+                    span,
+                });
+                continue;
+            }
             let span = expr.span().merge(field.span);
             expr = Expr::new(ExprKind::Field {
                 target: Box::new(expr),

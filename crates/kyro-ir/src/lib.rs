@@ -431,6 +431,35 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
         };
         signatures.insert(function.name.clone(), rets);
     }
+    // Methods (M11) lower as the free functions they desugar to:
+    // `Type__method` with the receiver as the first parameter. The receiver
+    // parameter is typed with the impl type name, so the existing param
+    // expansion covers it (structs and payload enums expand field-wise; a
+    // plain enum receiver is one Int — its tag).
+    for impl_block in &program.impls {
+        for method in &impl_block.methods {
+            let desugared = format!("{}__{}", impl_block.type_name, method.name);
+            let rets = match method
+                .return_type
+                .as_ref()
+                .and_then(|t| structs.get(&t.name))
+            {
+                Some(fields) => fields.iter().map(|(_, ty)| *ty).collect(),
+                None => vec![method
+                    .return_type
+                    .as_ref()
+                    .map(|t| {
+                        if program.enums.iter().any(|e| e.name == t.name) {
+                            ValueType::Int
+                        } else {
+                            ValueType::from_name(&t.name).unwrap_or(ValueType::Unit)
+                        }
+                    })
+                    .unwrap_or(ValueType::Unit)],
+            };
+            signatures.insert(desugared.clone(), rets);
+        }
+    }
 
     let mut module = Module::default();
     // Struct field tables drive the flattened lowering: a struct value lives
@@ -459,6 +488,31 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             }
         }
     }
+    for impl_block in &program.impls {
+        for method in &impl_block.methods {
+            let desugared = format!("{}__{}", impl_block.type_name, method.name);
+            let kinds = method
+                .params
+                .iter()
+                .map(|p| {
+                    if structs.contains_key(&p.ty.name) {
+                        ParamKind::Struct
+                    } else {
+                        ParamKind::Base
+                    }
+                })
+                .collect();
+            fn_params.insert(desugared, kinds);
+            if let Some(ty) = method.return_type.as_ref() {
+                if structs.contains_key(&ty.name) {
+                    ret_structs.insert(
+                        format!("{}__{}", impl_block.type_name, method.name),
+                        ty.name.clone(),
+                    );
+                }
+            }
+        }
+    }
     for function in &program.functions {
         module.functions.push(lower_function(
             function,
@@ -468,6 +522,22 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             &fn_params,
             &ret_structs,
         ));
+    }
+    for impl_block in &program.impls {
+        for method in &impl_block.methods {
+            // Lower methods under their desugared names: the bodies are
+            // identical, only the function name changes.
+            let mut desugared = method.clone();
+            desugared.name = format!("{}__{}", impl_block.type_name, method.name);
+            module.functions.push(lower_function(
+                &desugared,
+                &signatures,
+                &structs,
+                &variants,
+                &fn_params,
+                &ret_structs,
+            ));
+        }
     }
     Ok(module)
 }
@@ -734,6 +804,14 @@ impl<'a> Lowerer<'a> {
                 let slot = self.builder.add_slot(name, slot_ty, *mutable, *name_span);
                 self.builder.store(slot, value_id, *name_span);
                 self.declare(name, slot);
+                // A plain-enum binding (M10a single-tag representation) still
+                // needs to resolve as a method receiver (M11): register its
+                // type in `struct_scopes` without a flattened layout.
+                if let Some(type_name) = self.enum_type_of_let(ty, value) {
+                    if let Some(scope) = self.struct_scopes.last_mut() {
+                        scope.insert(name.clone(), type_name);
+                    }
+                }
             }
             Stmt::Assign {
                 name,
@@ -1202,6 +1280,10 @@ impl<'a> Lowerer<'a> {
                 if let Some(info) = self.variants.get(variant) {
                     let tag = info.tag;
                     for (index, (binding, binding_span)) in bindings.iter().enumerate() {
+                        // `_` ignores the payload.
+                        if binding == "_" {
+                            continue;
+                        }
                         let slot_name = format!("{target}.$v{tag}.{index}");
                         match self.lookup(&slot_name) {
                             Some(slot) => {
@@ -1415,6 +1497,87 @@ impl<'a> Lowerer<'a> {
                     self.builder.constant(Constant::Unit, *callee_span)
                 }
             }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                method_span,
+                args,
+                ..
+            } => {
+                // `recv.method(args)` runs `Type__method` with the receiver's
+                // flattened fields as the leading arguments (field-wise copy:
+                // the receiver keeps its owner).
+                let desugared = match self.receiver_type(receiver) {
+                    Some(type_name) => format!("{}__{}", type_name, method),
+                    None => {
+                        self.error(
+                            "E0704",
+                            "method call on a value whose type is not tracked".to_string(),
+                            *method_span,
+                        );
+                        return self.builder.constant(Constant::Unit, *method_span);
+                    }
+                };
+                let mut arg_ids: Vec<ValueId> = Vec::new();
+                match receiver.kind.as_ref() {
+                    ExprKind::Ident { name, span: name_span } => {
+                        if let Some(fields) = self.struct_fields_of(name) {
+                            let fields = fields.to_vec();
+                            for (field, _) in &fields {
+                                let qualified = format!("{name}.{field}");
+                                match self.lookup(&qualified) {
+                                    Some(slot) => {
+                                        arg_ids.push(self.builder.load(slot, *name_span));
+                                    }
+                                    None => {
+                                        self.error(
+                                            "E0704",
+                                            format!("read of unknown slot `{qualified}`"),
+                                            *name_span,
+                                        );
+                                    }
+                                }
+                            }
+                        } else if let Some(slot) = self.lookup(name) {
+                            arg_ids.push(self.builder.load(slot, *name_span));
+                        } else {
+                            self.error(
+                                "E0704",
+                                format!("read of unknown slot `{name}`"),
+                                *name_span,
+                            );
+                        }
+                    }
+                    _ => {
+                        self.lower_expr(receiver);
+                        arg_ids.extend(self.last_call_targets.iter().copied());
+                    }
+                }
+                for arg in args {
+                    arg_ids.push(self.lower_expr(arg));
+                }
+                let rets = self
+                    .signatures
+                    .get(&desugared)
+                    .cloned()
+                    .unwrap_or_else(|| vec![ValueType::Unit]);
+                if self.signatures.contains_key(&desugared) {
+                    let targets = self.builder.call(&desugared, arg_ids, rets, *method_span);
+                    self.last_call_targets = targets.clone();
+                    if targets.len() == 1 {
+                        targets[0]
+                    } else {
+                        targets[targets.len() - 1]
+                    }
+                } else {
+                    self.error(
+                        "E0704",
+                        format!("call to unknown method `{desugared}`"),
+                        *method_span,
+                    );
+                    self.builder.constant(Constant::Unit, *method_span)
+                }
+            }
             ExprKind::Field {
                 target,
                 field,
@@ -1606,6 +1769,31 @@ impl<'a> Lowerer<'a> {
             .map(|fields| fields.as_slice())
     }
 
+    /// The impl type a method call's receiver resolves to (M11). The checker
+    /// already validated the method exists; this only recovers the TYPE name
+    /// for the desugared `Type__method` callee: a flattened binding names its
+    /// type through `struct_scopes` (structs, payload enums, and plain enums
+    /// all register there); a call result names it through `ret_structs`.
+    fn receiver_type(&self, receiver: &Expr) -> Option<String> {
+        if let ExprKind::Ident { name, .. } = receiver.kind.as_ref() {
+            if let Some(type_name) = self
+                .struct_scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .or_else(|| self.struct_scopes.first().and_then(|s| s.get(name)))
+            {
+                return Some(type_name.clone());
+            }
+        }
+        if let ExprKind::Call { callee, .. } = receiver.kind.as_ref() {
+            if let Some(type_name) = self.ret_structs.get(callee) {
+                return Some(type_name.clone());
+            }
+        }
+        None
+    }
+
     /// Values of a flattened enum/struct source used field-by-field: a bare
     /// zero-payload variant name of a payload enum contributes its tag
     /// followed by zeroed payload slots; any other binding contributes
@@ -1645,6 +1833,37 @@ impl<'a> Lowerer<'a> {
             return Some(values);
         }
         None
+    }
+
+    /// The PLAIN-enum type behind a `let`, if any: an annotation naming an
+    /// enum with no flattened layout, a bare zero-payload variant, or a call
+    /// to a plain-enum-returning function. Plain enums keep the single-tag
+    /// representation (no `structs` entry), but their bindings must still
+    /// resolve as method receivers (M11), so `Stmt::Let` registers the type
+    /// name in `struct_scopes`.
+    fn enum_type_of_let(&self, ty: &Option<TypeExpr>, value: &Expr) -> Option<String> {
+        if let Some(annotated) = ty {
+            let is_plain_enum = self
+                .variants
+                .values()
+                .any(|info| info.enum_name == annotated.name)
+                && !self.structs.contains_key(&annotated.name);
+            if is_plain_enum {
+                return Some(annotated.name.clone());
+            }
+        }
+        match value.kind.as_ref() {
+            ExprKind::Ident { name, .. } => {
+                let info = self.variants.get(name)?;
+                if info.payload_types.is_empty() && !self.structs.contains_key(&info.enum_name)
+                {
+                    Some(info.enum_name.clone())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Declare a flattened struct binding: one slot per field, plus the

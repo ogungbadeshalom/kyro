@@ -176,6 +176,7 @@ fn run_on_current_thread(program: &Program) -> RunOutput {
         functions: HashMap::new(),
         scopes: Vec::new(),
         struct_names: std::collections::HashSet::new(),
+        struct_shapes: HashMap::new(),
         enums: Vec::new(),
         variant_index: HashMap::new(),
         output: String::new(),
@@ -206,10 +207,13 @@ enum Flow {
 }
 
 struct Interpreter<'a> {
-    functions: HashMap<&'a str, &'a FnDecl>,
+    functions: HashMap<String, &'a FnDecl>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Declared struct names; annotations may reference them.
     struct_names: std::collections::HashSet<String>,
+    /// Struct name -> field names in declaration order. Used to resolve a
+    /// method call's receiver type (see the shortcut note in `expression`).
+    struct_shapes: HashMap<String, Vec<String>>,
     /// Declared enums in source order: name -> (variant name, payload count)
     /// in declaration order. `Value::Enum`'s type index indexes this list.
     enums: Vec<(String, Vec<(String, usize)>)>,
@@ -223,6 +227,14 @@ impl<'a> Interpreter<'a> {
     fn execute(&mut self, program: &'a Program) -> Result<(), Diagnostic> {
         for struct_decl in &program.structs {
             self.struct_names.insert(struct_decl.name.clone());
+            self.struct_shapes.insert(
+                struct_decl.name.clone(),
+                struct_decl
+                    .fields
+                    .iter()
+                    .map(|field| field.name.clone())
+                    .collect(),
+            );
         }
         for enum_decl in &program.enums {
             let mut variants = Vec::new();
@@ -236,13 +248,36 @@ impl<'a> Interpreter<'a> {
             self.enums.push((enum_decl.name.clone(), variants));
         }
         for function in &program.functions {
-            if self.functions.insert(&function.name, function).is_some() {
+            if self
+                .functions
+                .insert(function.name.clone(), function)
+                .is_some()
+            {
                 return Err(Diagnostic::error(
                     "E0302",
                     format!("function `{}` is defined more than once", function.name),
                     function.name_span,
                 )
                 .with_help("rename one of the definitions"));
+            }
+        }
+        // Methods (M11): `Type.method` runs as the free function `Type__method`
+        // whose first parameter is the receiver.
+        for impl_block in &program.impls {
+            for method in &impl_block.methods {
+                let desugared = format!("{}__{}", impl_block.type_name, method.name);
+                if self
+                    .functions
+                    .insert(desugared.clone(), method)
+                    .is_some()
+                {
+                    return Err(Diagnostic::error(
+                        "E0244",
+                        format!("`{desugared}` is defined more than once"),
+                        method.name_span,
+                    )
+                    .with_help("rename one of the definitions"));
+                }
             }
         }
 
@@ -596,6 +631,60 @@ impl<'a> Interpreter<'a> {
                 args,
                 ..
             } => self.call_expr(callee, *callee_span, args),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                method_span,
+                args,
+                ..
+            } => {
+                // Methods (M11): `recv.method(args)` runs `Type__method` with
+                // the receiver as the first argument (field-wise copy — the
+                // receiver keeps its owner).
+                let receiver_value = self.expression(receiver)?;
+                let type_name = match &receiver_value {
+                    // Enums carry their type index; structs are matched by
+                    // field-name shape.
+                    // shortcut: two structs with identical field-name lists
+                    // resolve a method call by shape, not nominally; the
+                    // checker is nominal so this only matters when two
+                    // same-shape structs define the same method name.
+                    Value::Struct(fields) => {
+                        let field_names: Vec<String> =
+                            fields.iter().map(|(name, _)| name.clone()).collect();
+                        self.struct_shapes
+                            .iter()
+                            .find(|(_, shape)| *shape == &field_names)
+                            .map(|(name, _)| name.clone())
+                            .ok_or_else(|| {
+                                Diagnostic::error(
+                                    "E0241",
+                                    "struct value has no matching type".to_string(),
+                                    *method_span,
+                                )
+                            })?
+                    }
+                    Value::Enum(enum_type, ..) => self.enums[*enum_type].0.clone(),
+                    other => {
+                        return Err(Diagnostic::error(
+                            "E0241",
+                            format!(
+                                "`{}` has no methods; only structs and enums do",
+                                other.type_name()
+                            ),
+                            *method_span,
+                        ));
+                    }
+                };
+                // The interpreter carries real compound values, so the
+                // receiver passes as one value (the IR flattens it instead).
+                let mut values = vec![receiver_value];
+                for arg in args {
+                    values.push(self.expression(arg)?);
+                }
+                let desugared = format!("{}__{}", type_name, method);
+                self.call_named(&desugared, values, *method_span)
+            }
             ExprKind::Field {
                 target,
                 field,
@@ -731,6 +820,9 @@ impl<'a> Interpreter<'a> {
                         for ((binding_name, _), payload) in
                             bindings.iter().zip(&payloads)
                         {
+                            if binding_name == "_" {
+                                continue;
+                            }
                             if let Some(scope) = self.scopes.last_mut() {
                                 scope.insert(
                                     binding_name.clone(),
@@ -870,11 +962,24 @@ impl<'a> Interpreter<'a> {
             return Ok(value);
         }
 
+        self.call_named(callee, values, callee_span)
+    }
+
+    /// Shared tail of call dispatch: resolve the function and invoke it.
+    /// The checker guarantees the callee exists; E0301 here is defensive.
+    fn call_named(
+        &mut self,
+        callee: &str,
+        values: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if let Some(value) = eval_builtin(callee, &values, span)? {
+            return Ok(value);
+        }
         let function = self.functions.get(callee).copied().ok_or_else(|| {
-            Diagnostic::error("E0301", format!("`{callee}` is not a function"), callee_span)
+            Diagnostic::error("E0301", format!("`{callee}` is not a function"), span)
                 .with_help("define it with `fn` before calling it")
         })?;
-
         self.call(function, values)
     }
 

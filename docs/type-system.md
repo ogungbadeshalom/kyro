@@ -87,7 +87,10 @@ on non-enum, E0226 unknown variant.
   `Int` (the tag) in the IR; payload enums get tag + payload slots laid out
   in variant order, only the active variant's slots are read. Guards
   (`pattern if cond`) must be `Bool` (`E0400`) and do not count toward
-  exhaustiveness — an unguarded fallback is still required.
+  exhaustiveness — an unguarded fallback is still required. Methods
+  (Milestone 11) are sugar for free functions `Type__method` whose first
+  parameter is the receiver's flattened field list; the receiver passes
+  field-wise (a copy), so a method call never moves its receiver.
 
 ## Operators
 

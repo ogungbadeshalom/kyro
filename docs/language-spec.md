@@ -32,8 +32,8 @@ fn main() {
 - **Comments**: `//` to end of line. Block comments are not implemented.
 - **Identifiers**: ASCII letter or `_`, followed by ASCII letters, digits, or
   `_`.
-- **Keywords (implemented)**: `fn struct enum match let var return if else
-  while for in break continue loop true false`.
+- **Keywords (implemented)**: `fn struct enum impl match let var return if
+  else while for in break continue loop true false`.
 - **Keywords (reserved, rejected with `E0202`)**: `import pub const`.
 - **New operators**: `=>` separates a match pattern from its arm body. The
   bare `_` is the wildcard pattern (§6).
@@ -290,7 +290,55 @@ fn main() {
   plain enum value is one `Int` slot holding the variant tag, so the
   validator and native codegen need no enum awareness.
 
-## 7. Expressions
+## 7. Methods (Milestone 11)
+
+```kyro
+struct Rect {
+    w: Float,
+    h: Float
+}
+
+impl Rect {
+    fn area(self) -> Float {
+        return self.w * self.h
+    }
+
+    fn widen(self, amount: Float) -> Float {
+        return (self.w + amount) * self.h
+    }
+}
+
+fn main() {
+    let r = Rect { w: 3.0, h: 4.0 }
+    print(r.area())
+    print(r.widen(1.0))
+}
+```
+
+- **Declaration**: `impl Type { fn method(self, ...) -> T { ... } }` at top
+  level. `Type` must be a declared struct or enum (`E0245` otherwise). The
+  first parameter is the bare `self` receiver, typed with the impl's type.
+- **Calls**: `receiver.method(args)` — including on call results
+  (`make().describe()`). The receiver must be a struct or enum value
+  (`E0241` otherwise); an unknown method is `E0240`; the wrong argument
+  count is `E0242`.
+- **Receiver semantics**: `self` is a **field-wise copy** of the receiver
+  (ADR-0005: read-only access takes an explicit copy). Calling a method
+  never moves the receiver — `r.area()` twice is legal. Mutating a value
+  through a method is not supported; mutate fields directly
+  (`c.x = c.x + 1`).
+- **Implementation** (visible in diagnostics): a method `Type.name`
+  desugars to a free function `Type__method`; `recv.method(args)` lowers
+  to that call with the receiver's fields prepended. Defining a free
+  function that collides with a desugared name is `E0244`; two methods
+  with the same name in one `impl` are `E0243`. Methods work on structs
+  and payload/plain enums alike; inside a method body, `match self { ... }`
+  works like any match.
+- **Not supported**: no `Self` keyword, no `&self`/`&mut self`, no
+  visibility modifiers, no associated functions without a receiver, no
+  generics or traits.
+
+## 8. Expressions
 
 Precedence from lowest to highest:
 
@@ -311,7 +359,7 @@ Precedence from lowest to highest:
 - Calls take a function name, not an arbitrary expression. Functions are not
   first-class values yet.
 
-## 8. Built-in functions
+## 9. Built-in functions
 
 | Function | Semantics |
 |----------|-----------|
@@ -332,7 +380,7 @@ Values print as: `Int` in decimal; `Float` in shortest round-trip form without
 a forced `.0` (`1.0` prints as `1`); `Bool` as `true`/`false`; `String`
 verbatim; `Char` as itself; `Unit` as `()`.
 
-## 9. Execution model (current)
+## 10. Execution model (current)
 
 `kyro run` runs the program through the full front end, then interprets it:
 
@@ -378,10 +426,10 @@ Notes:
 - A function call's result may be discarded; `Unit` results cannot be used as
   operands (`E0400`).
 
-## 10. Not implemented (planned)
+## 11. Not implemented (planned)
 
 arrays, slices, tuples, modules/imports, generics, traits, closures,
-methods, first-class functions, string interpolation, block comments, fixed
+first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
 FFI. (Static type checking is implemented as of Milestone 2; `break`/
 `continue` as of Milestone 3.5; `for ... in` integer ranges as of Milestone
@@ -391,6 +439,8 @@ parameters and copies — as of Milestone 7; struct-returning functions as of
 Milestone 8; the move rule (structs have one owner; use-after-move is
 compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9;
 plain enums and the match expression as of Milestone 10a; enum payloads
-(constructors, pattern bindings) as of Milestone 10b.)
+(constructors, pattern bindings) as of Milestone 10b; match guards as of
+Milestone 10.1; methods (`impl` blocks, desugared `Type__method`) as of
+Milestone 11.)
 
 See [roadmap.md](roadmap.md).
