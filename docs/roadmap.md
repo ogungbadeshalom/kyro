@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -277,6 +277,24 @@ Acceptance evidence:
       two instantiations of one generic enum) and native codegen.
       `kyro-semantics::check_and_lower_program` is the pipeline entry that
       returns the materialized concrete program.
+## Milestone 14 — String builtins (Phase 8, first slice) (done)
+
+- [x] `upper`, `lower`, `trim` (`String` -> `String`) and `contains`,
+      `starts_with`, `ends_with` (`(String, String)` -> `Bool`). ASCII
+      byte-wise, matching the single-byte `Char` model; every returning
+      builtin produces a fresh value (value semantics, like String `+`).
+- [x] Statically typed in `kyro-semantics`'s `BUILTINS` table (arity `E0300`,
+      argument types `E0404`, redefinition `E0302` all apply unchanged).
+- [x] Interpreter and IR evaluator implement them through the shared
+      `eval_builtin` helper; IR signature maps (lowering + validation)
+      register the six new signatures.
+- [x] Native codegen: runtime helpers byte-compiled once — ASCII fold loops
+      for `upper`/`lower`, a two-scan trim, and `memcmp`-based
+      `starts_with`/`ends_with`/`contains` (declared `memcmp` reused).
+- [x] Tests at every layer: checker acceptance, IR faithfulness (both
+      execution paths agree, including empty-string and composition
+      cases), and a native output test with exact expected text.
+
 - [x] Desktop Phase 0 (FFI): `extern fn name(params) -> type` declarations
       (no body — the symbol comes from a linked host library, e.g. the
       kyro-desktop staticlib's `kd_*` C ABI). Checker registers the

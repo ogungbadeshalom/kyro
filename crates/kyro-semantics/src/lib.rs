@@ -25,6 +25,12 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("ceil", &[Type::Float], Type::Float),
     ("len", &[Type::String], Type::Int),
     ("chr", &[Type::Int], Type::Char),
+    ("upper", &[Type::String], Type::String),
+    ("lower", &[Type::String], Type::String),
+    ("trim", &[Type::String], Type::String),
+    ("contains", &[Type::String, Type::String], Type::Bool),
+    ("starts_with", &[Type::String, Type::String], Type::Bool),
+    ("ends_with", &[Type::String, Type::String], Type::Bool),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
@@ -4215,6 +4221,12 @@ fn main() {
     print(floor(2.7))
     print(ceil(2.1))
     print(len(\"Kyro\"))
+    print(upper(\"kyro\"))
+    print(lower(\"KYRO\"))
+    print(trim(\"  hi \"))
+    print(contains(\"kyro lang\", \"ro\"))
+    print(starts_with(\"kyro lang\", \"kyro\"))
+    print(ends_with(\"kyro lang\", \"lang\"))
 }");
     }
 

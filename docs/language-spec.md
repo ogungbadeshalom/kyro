@@ -376,6 +376,13 @@ Precedence from lowest to highest:
 | `floor(x: Float) -> Float` | Largest integer value not greater than `x`, as a `Float`. |
 | `ceil(x: Float) -> Float` | Smallest integer value not less than `x`, as a `Float`. |
 | `len(s: String) -> Int` | Number of characters in `s`. |
+| `chr(n: Int) -> Char` | The character with code point `n`. Out-of-range codes are a runtime error (`E0402`). |
+| `upper(s: String) -> String` | A NEW string with ASCII letters folded to uppercase (`s` is untouched). |
+| `lower(s: String) -> String` | A NEW string with ASCII letters folded to lowercase (`s` is untouched). |
+| `trim(s: String) -> String` | A NEW string with leading and trailing ASCII whitespace removed (`s` is untouched). |
+| `contains(s: String, needle: String) -> Bool` | Whether `needle` occurs anywhere in `s`. |
+| `starts_with(s: String, prefix: String) -> Bool` | Whether `s` begins with `prefix`. |
+| `ends_with(s: String, suffix: String) -> Bool` | Whether `s` ends with `suffix`. |
 | `push(arr: Array<T>, value: T) -> Array<T>` | A NEW array with `value` appended (value semantics: `arr` is untouched). |
 | `set(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with slot `index` replaced. Out-of-range `index` is a runtime error (`E0232`). |
 

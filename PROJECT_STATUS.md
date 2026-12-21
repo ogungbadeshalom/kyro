@@ -37,11 +37,16 @@ input.
   scoped to the body. All three loop forms (`while`, `for`, `loop`) are
   checked.
 - Built-in functions: `abs`, `min`, `max` (`Int`), `sqrt`, `floor`, `ceil`
-  (`Float`), and `len` (`String` -> `Int`), statically typed and checked by
+  (`Float`), `len` (`String` -> `Int`), `chr` (`Int` -> `Char`), and the
+  string builtins `upper`, `lower`, `trim` (`String` -> `String`, fresh
+  result, input untouched) and `contains`, `starts_with`, `ends_with`
+  (`(String, String)` -> `Bool`), statically typed and checked by
   `kyro-semantics`, executed by the interpreter and the IR evaluator, and
   lowered through the IR to native code (inline `select`/`icmp` for `Int`
-  builtins, LLVM intrinsics for `sqrt`/`floor`/`ceil`, a `strlen` runtime
-  helper for `len`).
+  builtins, LLVM intrinsics for `sqrt`/`floor`/`ceil`, runtime helpers for
+  the string builtins: byte-wise `memcmp` searches and ASCII fold/trim
+  loops; string helpers are ASCII-only, matching the single-byte `Char`
+  model).
 - Structs (Milestone 7): `struct` declarations with base-type fields,
   struct literals, field access (`p.x`), field assignment (`c.x = v`) on
   `var` bindings, structs as parameters and struct-typed variables with
@@ -318,8 +323,8 @@ standard library exists.`
 1. Continue the memory model as the language grows: drop order (ADR-0005)
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
-2. Grow the standard library beyond the first builtins (string helpers, more
-   math, I/O beyond `print`); decide what deserves builtin status versus
-   user-land code.
+2. Grow the standard library beyond the string builtins (more string and
+   array helpers, more math, I/O beyond `print`); decide what deserves
+   builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

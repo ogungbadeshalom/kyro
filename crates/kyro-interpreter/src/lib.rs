@@ -53,6 +53,18 @@ pub fn eval_builtin(
                 ))
             }
         },
+        ("upper", [Value::Str(s)]) => Value::Str(s.to_ascii_uppercase()),
+        ("lower", [Value::Str(s)]) => Value::Str(s.to_ascii_lowercase()),
+        ("trim", [Value::Str(s)]) => Value::Str(s.trim().to_string()),
+        ("contains", [Value::Str(s), Value::Str(needle)]) => {
+            Value::Bool(s.contains(needle.as_str()))
+        }
+        ("starts_with", [Value::Str(s), Value::Str(prefix)]) => {
+            Value::Bool(s.starts_with(prefix.as_str()))
+        }
+        ("ends_with", [Value::Str(s), Value::Str(suffix)]) => {
+            Value::Bool(s.ends_with(suffix.as_str()))
+        }
         ("push", [Value::Array(items), value]) => {
             let mut next: Vec<Value> = items.as_ref().clone();
             next.push(value.clone());

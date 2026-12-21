@@ -396,6 +396,12 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
     signatures.insert("chr".to_string(), vec![ValueType::Char]);
+    signatures.insert("upper".to_string(), vec![ValueType::Str]);
+    signatures.insert("lower".to_string(), vec![ValueType::Str]);
+    signatures.insert("trim".to_string(), vec![ValueType::Str]);
+    signatures.insert("contains".to_string(), vec![ValueType::Bool]);
+    signatures.insert("starts_with".to_string(), vec![ValueType::Bool]);
+    signatures.insert("ends_with".to_string(), vec![ValueType::Bool]);
     // Array builtins are element-generic: their result types are derived at
     // lowering/validation time from the array argument's element code, so
     // no static signature is registered (the validator special-cases them).

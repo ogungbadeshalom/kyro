@@ -372,10 +372,17 @@ fn main() {
     print(floor(2.7))
     print(ceil(2.1))
     print(len(\"Kyro\"))
+    print(upper(\"KyRo\"))
+    print(lower(\"KyRo\"))
+    print(trim(\"   padded   \"))
+    print(contains(\"kyro language\", \"age\"))
+    print(contains(\"kyro language\", \"xy\"))
+    print(starts_with(\"kyro language\", \"kyro\"))
+    print(ends_with(\"kyro language\", \"age\"))
 }
 ";
     // Floats print via %.17g: sqrt(4.0)=2, floor(2.7)=2, ceil(2.1)=3.
-    let expected = "5\n-2\n3\n2\n2\n3\n4\n";
+    let expected = "5\n-2\n3\n2\n2\n3\n4\nKYRO\nkyro\npadded\ntrue\nfalse\ntrue\ntrue\n";
     assert_eq!(
         native_output(src, "kyro-native-builtins.exe"),
         expected.replace("\r\n", "\n")

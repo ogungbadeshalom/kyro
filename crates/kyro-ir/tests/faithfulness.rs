@@ -169,6 +169,16 @@ fn main() {
     print(ceil(2.1))
     print(len(\"Kyro\"))
     print(abs(min(-9, 4)))
+    print(upper(\"KyRo\"))
+    print(lower(\"KyRo\"))
+    print(trim(\"   padded   \"))
+    print(contains(\"kyro language\", \"age\"))
+    print(contains(\"kyro language\", \"xy\"))
+    print(starts_with(\"kyro language\", \"kyro\"))
+    print(starts_with(\"kyro language\", \"age\"))
+    print(ends_with(\"kyro language\", \"age\"))
+    print(ends_with(\"kyro language\", \"kyro\"))
+    print(upper(\"\") + lower(\"Z\") + trim(\"  a b  \"))
 }
 ");
 }

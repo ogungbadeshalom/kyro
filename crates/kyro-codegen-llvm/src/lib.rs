@@ -343,7 +343,187 @@ define ptr @kyro_str_copy(ptr %src) {
   ret ptr %buf
 }
 
-; ---- Arrays ----
+; ---- String builtins ----
+; ASCII byte-wise, matching the interpreter's to_ascii_* and str
+; primitives, and the single-byte Char model. All produce fresh
+; malloc'd buffers or plain booleans; inputs are never touched.
+
+define ptr @kyro_str_upper(ptr %s) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  %buf_len = add i64 %len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %done = icmp sge i64 %i, %len
+  br i1 %done, label %end, label %body
+body:
+  %src = getelementptr inbounds i8, ptr %s, i64 %i
+  %orig = load i8, ptr %src
+  %ge = icmp uge i8 %orig, 97
+  %le = icmp ule i8 %orig, 122
+  %is_lower = and i1 %ge, %le
+  %fix = sub i8 %orig, 32
+  %out_b = select i1 %is_lower, i8 %fix, i8 %orig
+  %dst = getelementptr inbounds i8, ptr %buf, i64 %i
+  store i8 %out_b, ptr %dst
+  %next = add i64 %i, 1
+  br label %loop
+end:
+  %term = getelementptr inbounds i8, ptr %buf, i64 %len
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
+define ptr @kyro_str_lower(ptr %s) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  %buf_len = add i64 %len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %done = icmp sge i64 %i, %len
+  br i1 %done, label %end, label %body
+body:
+  %src = getelementptr inbounds i8, ptr %s, i64 %i
+  %orig = load i8, ptr %src
+  %ge = icmp uge i8 %orig, 65
+  %le = icmp ule i8 %orig, 90
+  %is_upper = and i1 %ge, %le
+  %fix = add i8 %orig, 32
+  %out_b = select i1 %is_upper, i8 %fix, i8 %orig
+  %dst = getelementptr inbounds i8, ptr %buf, i64 %i
+  store i8 %out_b, ptr %dst
+  %next = add i64 %i, 1
+  br label %loop
+end:
+  %term = getelementptr inbounds i8, ptr %buf, i64 %len
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
+; trim: skip leading whitespace, cut trailing whitespace, copy the
+; middle into a fresh buffer. Empty result gets a one-byte "" buffer.
+define ptr @kyro_str_trim(ptr %s) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  br label %lead
+lead:
+  %start = phi i64 [0, %entry], [%snext, %leads]
+  %lead_done = icmp sge i64 %start, %len
+  br i1 %lead_done, label %mid, label %leads_check
+leads_check:
+  %s2 = getelementptr inbounds i8, ptr %s, i64 %start
+  %sc = load i8, ptr %s2
+  %s_ws = call i1 @kyro_is_space(i8 %sc)
+  br i1 %s_ws, label %leads, label %mid
+leads:
+  %snext = add i64 %start, 1
+  br label %lead
+mid:
+  %end = add i64 %len, -1
+  br label %trail
+trail:
+  %stop = phi i64 [%end, %mid], [%tnext, %trails]
+  %trail_done = icmp slt i64 %stop, %start
+  br i1 %trail_done, label %copy, label %trails_check
+trails_check:
+  %t2 = getelementptr inbounds i8, ptr %s, i64 %stop
+  %tc = load i8, ptr %t2
+  %t_ws = call i1 @kyro_is_space(i8 %tc)
+  br i1 %t_ws, label %trails, label %copy
+trails:
+  %tnext = add i64 %stop, -1
+  br label %trail
+copy:
+  ; out_len = stop - start + 1 (stop is the last non-space byte); when
+  ; the whole string was whitespace, stop = start - 1 and this is 0.
+  %raw_len = add i64 %stop, 1
+  %raw_len2 = sub i64 %raw_len, %start
+  %neg = icmp slt i64 %raw_len2, 0
+  %out_len = select i1 %neg, i64 0, i64 %raw_len2
+  %buf_len = add i64 %out_len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  %from = getelementptr inbounds i8, ptr %s, i64 %start
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %from, i64 %out_len, i1 false)
+  %term = getelementptr inbounds i8, ptr %buf, i64 %out_len
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
+; starts_with: compare the first plen bytes.
+define i1 @kyro_str_starts_with(ptr %s, ptr %prefix) {
+  %plen = call i64 @strlen(ptr %prefix)
+  %slen = call i64 @strlen(ptr %s)
+  %fits = icmp sle i64 %plen, %slen
+  br i1 %fits, label %cmp, label %no
+cmp:
+  %r = call i32 @memcmp(ptr %s, ptr %prefix, i64 %plen)
+  %eq = icmp eq i32 %r, 0
+  ret i1 %eq
+no:
+  ret i1 false
+}
+
+; ends_with: compare the last plen bytes.
+define i1 @kyro_str_ends_with(ptr %s, ptr %suffix) {
+  %plen = call i64 @strlen(ptr %suffix)
+  %slen = call i64 @strlen(ptr %s)
+  %fits = icmp sle i64 %plen, %slen
+  br i1 %fits, label %cmp, label %no
+cmp:
+  %at = sub i64 %slen, %plen
+  %pos = getelementptr inbounds i8, ptr %s, i64 %at
+  %r = call i32 @memcmp(ptr %pos, ptr %suffix, i64 %plen)
+  %eq = icmp eq i32 %r, 0
+  ret i1 %eq
+no:
+  ret i1 false
+}
+
+; contains: scan every start offset, memcmp the needle there.
+define i1 @kyro_str_contains(ptr %s, ptr %needle) {
+  %nlen = call i64 @strlen(ptr %needle)
+  %slen = call i64 @strlen(ptr %s)
+  %empty = icmp eq i64 %nlen, 0
+  br i1 %empty, label %yes, label %scan
+scan:
+  %limit = sub i64 %slen, %nlen
+  br label %loop
+loop:
+  %i = phi i64 [0, %scan], [%next, %more]
+  %exhausted = icmp sgt i64 %i, %limit
+  br i1 %exhausted, label %no, label %try
+try:
+  %pos = getelementptr inbounds i8, ptr %s, i64 %i
+  %r = call i32 @memcmp(ptr %pos, ptr %needle, i64 %nlen)
+  %hit = icmp eq i32 %r, 0
+  br i1 %hit, label %yes, label %more
+more:
+  %next = add i64 %i, 1
+  br label %loop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define i1 @kyro_is_space(i8 %c) {
+  %sp = icmp eq i8 %c, 32
+  %tab = icmp eq i8 %c, 9
+  %nl = icmp eq i8 %c, 10
+  %cr = icmp eq i8 %c, 13
+  %ff = icmp eq i8 %c, 12
+  %vt = icmp eq i8 %c, 11
+  %a = or i1 %sp, %tab
+  %b = or i1 %nl, %cr
+  %c2 = or i1 %ff, %vt
+  %d = or i1 %a, %b
+  %e = or i1 %d, %c2
+  ret i1 %e
+}
 ; Layout: ptr -> { i64 len; i64 elems[len] } (length first, elements
 ; after). Elements are stored widened to i64; the IR's element type
 ; decides the read-back width. Objects are never freed (Bump arena
@@ -1027,6 +1207,35 @@ fn emit_call(
         }
         ("len", 1) if arg0_ty == kyro_ir::ValueType::Str => {
             let _ = writeln!(out, "  {target_str} = call i64 @kyro_len(ptr {})", arg0(args));
+            return;
+        }
+        ("upper", 1) | ("lower", 1) | ("trim", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let helper = match callee {
+                "upper" => "kyro_str_upper",
+                "lower" => "kyro_str_lower",
+                _ => "kyro_str_trim",
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @{helper}(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("contains", 2) | ("starts_with", 2) | ("ends_with", 2)
+            if arg0_ty == kyro_ir::ValueType::Str =>
+        {
+            let helper = match callee {
+                "contains" => "kyro_str_contains",
+                "starts_with" => "kyro_str_starts_with",
+                _ => "kyro_str_ends_with",
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i1 @{helper}(ptr {}, ptr {})",
+                arg0(args),
+                arg1(args)
+            );
             return;
         }
         ("chr", 1) => {

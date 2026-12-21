@@ -40,6 +40,28 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
     );
     signatures.insert("len".to_string(), (vec![ValueType::Str], vec![ValueType::Int]));
     signatures.insert("chr".to_string(), (vec![ValueType::Int], vec![ValueType::Char]));
+    for (name, params, ret) in [
+        ("upper", vec![ValueType::Str], ValueType::Str),
+        ("lower", vec![ValueType::Str], ValueType::Str),
+        ("trim", vec![ValueType::Str], ValueType::Str),
+        (
+            "contains",
+            vec![ValueType::Str, ValueType::Str],
+            ValueType::Bool,
+        ),
+        (
+            "starts_with",
+            vec![ValueType::Str, ValueType::Str],
+            ValueType::Bool,
+        ),
+        (
+            "ends_with",
+            vec![ValueType::Str, ValueType::Str],
+            ValueType::Bool,
+        ),
+    ] {
+        signatures.insert(name.to_string(), (params, vec![ret]));
+    }
     for function in &module.functions {
         let params = function.params.iter().map(|p| p.ty).collect();
         signatures.insert(function.name.clone(), (params, function.rets.clone()));
