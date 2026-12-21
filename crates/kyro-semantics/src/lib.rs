@@ -612,9 +612,85 @@ impl<'a> Checker<'a> {
             });
         }
 
+        // Pass 0c: extern declarations. The signature registers like any
+        // other function so calls type-check; the body lives in a linked
+        // host library (C ABI), which later stages emit/declare.
+        for extern_decl in &program.externs {
+            if extern_decl.name == "print" || builtin_signature(&extern_decl.name).is_some() {
+                self.error(
+                    "E0302",
+                    format!(
+                        "`{}` is a built-in function and cannot be redefined",
+                        extern_decl.name
+                    ),
+                    extern_decl.name_span,
+                );
+                continue;
+            }
+            if self.functions.contains_key(extern_decl.name.as_str()) {
+                self.error_with_help(
+                    "E0302",
+                    format!("function `{}` is defined more than once", extern_decl.name),
+                    extern_decl.name_span,
+                    "rename one of the definitions",
+                );
+                continue;
+            }
+            // FFI-safe types only: Int/Float/Bool/String params (String is
+            // one-way, into the host), Int/Float/Bool/Unit returns.
+            let mut params = Vec::new();
+            let mut safe = true;
+            for param in &extern_decl.params {
+                let ty = match Type::from_name(&param.ty.name) {
+                    Some(ty @ (Type::Int | Type::Float | Type::Bool | Type::String)) => ty,
+                    _ => {
+                        self.error(
+                            "E0954",
+                            format!(
+                                "parameter `{}` of `{}` has type `{}`, which cannot cross the C boundary — use Int, Float, Bool, or String",
+                                param.name, extern_decl.name, param.ty.name
+                            ),
+                            param.ty.span,
+                        );
+                        safe = false;
+                        Type::Unknown
+                    }
+                };
+                params.push((param.name.clone(), ty));
+            }
+            let ret = match &extern_decl.return_type {
+                None => Type::Unit,
+                Some(ty) => match Type::from_name(&ty.name) {
+                    Some(ty @ (Type::Int | Type::Float | Type::Bool)) => ty,
+                    _ => {
+                        self.error(
+                            "E0954",
+                            format!(
+                                "extern function `{}` returns `{}`, which cannot cross the C boundary — use Int, Float, or Bool",
+                                extern_decl.name, ty.name
+                            ),
+                            ty.span,
+                        );
+                        safe = false;
+                        Type::Unknown
+                    }
+                },
+            };
+            if safe {
+                self.functions.insert(
+                    extern_decl.name.as_str().to_string(),
+                    FnSig {
+                        params,
+                        ret,
+                        name_span: extern_decl.name_span,
+                        ret_span: extern_decl.return_type.as_ref().map(|t| t.span),
+                    },
+                );
+            }
+        }
+
         // Pass 1: signatures, so calls may appear before declarations.
-        for function in &program.functions {
-            // E0246: `__` is reserved by the compiler's mangling
+        for function in &program.functions {            // E0246: `__` is reserved by the compiler's mangling
             // (`Type__method`, `name__T1__T2`).
             if function.name.contains("__") {
                 self.error(
@@ -3855,6 +3931,59 @@ fn main() {
         );
         assert_eq!(
             codes("fn len(s: String) -> Int {\nreturn 0\n}\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+    }
+
+    // ---- Phase 0: extern declarations ----
+
+    #[test]
+    fn extern_registers_and_calls_check() {
+        ok("extern fn kd_version() -> Int\nfn main() {\nlet v = kd_version()\nprint(v)\n}");
+        // One-way strings: a String parameter is legal on an extern.
+        ok("extern fn kd_print(text: String, n: Int)\nfn main() {\nkd_print(\"hi\", 2)\n}");
+    }
+
+    #[test]
+    fn extern_rejects_unsafe_types() {
+        // A String return crosses the boundary as a pointer the host owns;
+        // Phase 0 forbids it.
+        assert_eq!(
+            codes("extern fn kd_name() -> String\nfn main() {\n}"),
+            vec!["E0954"]
+        );
+        // Struct/enum types have no ABI representation yet.
+        assert_eq!(
+            codes("struct P {\nx: Int\n}\nextern fn kd_take(p: P)\nfn main() {\n}"),
+            vec!["E0954"]
+        );
+    }
+
+    #[test]
+    fn extern_argument_types_are_checked() {
+        assert_eq!(
+            codes("extern fn kd_set(n: Int)\nfn main() {\nkd_set(\"s\")\n}"),
+            vec!["E0404"]
+        );
+    }
+
+    #[test]
+    fn extern_duplicate_is_e0302() {
+        assert_eq!(
+            codes("extern fn kd_version() -> Int\nextern fn kd_version() -> Int\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+        // An extern may not shadow a Kyro function (or vice versa).
+        assert_eq!(
+            codes("extern fn kd_version() -> Int\nfn kd_version() -> Int {\nreturn 0\n}\nfn main() {\n}"),
+            vec!["E0302"]
+        );
+    }
+
+    #[test]
+    fn extern_builtin_collision_is_e0302() {
+        assert_eq!(
+            codes("extern fn print(n: Int)\nfn main() {\n}"),
             vec!["E0302"]
         );
     }
