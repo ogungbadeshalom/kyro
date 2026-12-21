@@ -1,0 +1,91 @@
+// kyro/ui — a small immediate-mode component library.
+//
+// Every component is a plain function: it reads the current mouse state,
+// draws itself, and returns whether it was clicked. Apps call these every
+// frame after drawing their background; no callbacks, no retained tree.
+//
+// NOTE: modules merge into one flat namespace — the importing app declares
+// the `kd_*` externs (this file deliberately does not, they would collide).
+
+// Pull each channel of a 0xRRGGBB color toward white by `amount`.
+fn shade(color: Int, amount: Int) -> Int {
+    let r = color / 65536
+    let g = (color / 256) - r * 256
+    let b = color - (color / 256) * 256
+    var nr = r + amount
+    var ng = g + amount
+    var nb = b + amount
+    if nr > 255 {
+        nr = 255
+    }
+    if ng > 255 {
+        ng = 255
+    }
+    if nb > 255 {
+        nb = 255
+    }
+    return nr * 65536 + ng * 256 + nb
+}
+
+// Hit test: is point (px, py) inside the rect?
+fn in_rect(px: Int, py: Int, x: Int, y: Int, w: Int, h: Int) -> Bool {
+    return px >= x && px < x + w && py >= y && py < y + h
+}
+
+// --- components ---
+
+// A button. Returns true on the frame the press is released inside it.
+// State: pressed carries over frames — declare `var` and pass it back in.
+fn button(handle: Int, x: Int, y: Int, w: Int, h: Int, label: String, mx: Int, my: Int, down: Bool, was_pressed: Bool) -> Bool {
+    let hover = in_rect(mx, my, x, y, w, h)
+    var fill = 0x58A0E4
+    if was_pressed && hover {
+        fill = 0x2C6CB0
+    } else if hover {
+        fill = shade(0x58A0E4, 28)
+    }
+    kd_draw_rect(handle, x, y, w, h, fill)
+    let lw = kd_text_width(handle, label)
+    kd_draw_text(handle, x + (w - lw) / 2, y + (h - 14) / 2, label)
+    // Click = press started inside, release inside.
+    if was_pressed && !down && hover {
+        return true
+    }
+    return false
+}
+
+// A checkbox. `checked` flips when the box is clicked; the new value is
+// returned (the caller stores it). The label sits to the right of the box.
+fn checkbox(handle: Int, x: Int, y: Int, label: String, checked: Bool, mx: Int, my: Int, down: Bool, was_pressed: Bool) -> Bool {
+    let box_size = 18
+    let hover = in_rect(mx, my, x, y, box_size, box_size) || (was_pressed && !down)
+    // Box: white fill, dark border; check mark when on.
+    var fill = 0xFFFFFF
+    if checked {
+        fill = 0x58A0E4
+    }
+    if hover && down && was_pressed {
+        fill = shade(fill, 40)
+    }
+    kd_draw_rect(handle, x, y, box_size, box_size, fill)
+    kd_draw_rect(handle, x, y, box_size, 2, 0x2A3648)
+    kd_draw_rect(handle, x, y + box_size - 2, box_size, 2, 0x2A3648)
+    kd_draw_rect(handle, x, y, 2, box_size, 0x2A3648)
+    kd_draw_rect(handle, x + box_size - 2, y, 2, box_size, 0x2A3648)
+    if checked {
+        // A hand-drawn check: two lines inside the box.
+        kd_draw_line(handle, x + 3, y + 9, x + 7, y + 14, 0xFFFFFF)
+        kd_draw_line(handle, x + 7, y + 14, x + 15, y + 3, 0xFFFFFF)
+    }
+    kd_draw_text(handle, x + box_size + 8, y + 2, label)
+    // Click = press and release both started in the box.
+    if was_pressed && !down && in_rect(mx, my, x, y, box_size, box_size) {
+        return !checked
+    }
+    return checked
+}
+
+// A label with its text left-aligned at (x, y).
+fn label(handle: Int, x: Int, y: Int, text: String) {
+    kd_draw_text(handle, x, y, text)
+}

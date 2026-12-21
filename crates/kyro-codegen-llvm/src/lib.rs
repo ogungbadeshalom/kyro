@@ -884,6 +884,12 @@ fn emit_binary(
         (Div, true) => format!("  {target_str} = fdiv double {lhs_str}, {rhs_str}"),
         (Rem, false) => format!("  {target_str} = srem i64 {lhs_str}, {rhs_str}"),
         (Rem, true) => format!("  {target_str} = frem double {lhs_str}, {rhs_str}"),
+        (Eq, false) if operand_ty == kyro_ir::ValueType::Bool => {
+            format!("  {target_str} = icmp eq i1 {lhs_str}, {rhs_str}")
+        }
+        (Ne, false) if operand_ty == kyro_ir::ValueType::Bool => {
+            format!("  {target_str} = icmp ne i1 {lhs_str}, {rhs_str}")
+        }
         (Eq, false) => format!("  {target_str} = icmp eq i64 {lhs_str}, {rhs_str}"),
         (Eq, true) => format!("  {target_str} = fcmp oeq double {lhs_str}, {rhs_str}"),
         (Ne, false) => format!("  {target_str} = icmp ne i64 {lhs_str}, {rhs_str}"),
@@ -969,7 +975,6 @@ fn emit_call(
         .unwrap_or(kyro_ir::ValueType::Unit);
     let arg0 = |args: &[ValueId]| args.first().map(|a| value_reg(*a)).unwrap_or_default();
     let arg1 = |args: &[ValueId]| args.get(1).map(|a| value_reg(*a)).unwrap_or_default();
-    let arg2 = |args: &[ValueId]| args.get(2).map(|a| value_reg(*a)).unwrap_or_default();
     match (callee, args.len()) {
         ("abs", 1) if arg0_ty == kyro_ir::ValueType::Int => {
             // abs(x): pick 0-x when x < 0 else x.

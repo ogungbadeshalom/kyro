@@ -4,3 +4,4 @@
 .DS_Store
 examples/*/main.exe
 .superpowers/
+examples/gallery/clicks.txt

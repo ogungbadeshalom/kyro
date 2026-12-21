@@ -1,0 +1,101 @@
+// Component gallery: the kyro/ui library in one window.
+//
+// Exercises the components (button, checkbox, labels) with live state:
+// the button counts clicks (printed at close — no Int->String yet), the
+// checkboxes toggle real booleans that change the panel color.
+
+import ui
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_should_close(handle: Int) -> Bool
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_frame_wait(ms: Int)
+extern fn kd_event_int(handle: Int, field: Int) -> Int
+extern fn kd_system_color(index: Int) -> Int
+// Used by ui.kyro's components.
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_line(handle: Int, x1: Int, y1: Int, x2: Int, y2: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_text_width(handle: Int, text: String) -> Int
+
+fn main() {
+    let handle = kd_window_create("Kyro Gallery", 480, 320)
+    kd_window_show(handle)
+
+    let bg = kd_system_color(1)
+    let fg = kd_system_color(5)
+
+    var mx = 0
+    var my = 0
+    var down = false
+    var was_pressed = false
+
+    var clicks = 0
+    var dark = false
+    var rounded = false
+
+    while !kd_window_should_close(handle) {
+        let tag = kd_window_poll(handle)
+        if tag == 1 {
+            break
+        }
+        if tag == 2 || tag == 3 || tag == 4 {
+            mx = kd_event_int(handle, 0)
+            my = kd_event_int(handle, 1)
+        }
+        if tag == 3 {
+            down = true
+            was_pressed = true
+        }
+        if tag == 4 {
+            down = false
+        }
+
+        // Panel color flips with the "dark panel" checkbox.
+        var panel = 0xF2F2F2
+        if dark {
+            panel = 0x2A3648
+        }
+        kd_draw_clear(handle, bg)
+        kd_draw_rect(handle, 16, 16, 448, 288, panel)
+
+        // Left column: labels + checkboxes.
+        label(handle, 32, 32, "Components")
+        let dark_now = checkbox(handle, 32, 60, "dark panel", dark, mx, my, down, was_pressed)
+        if dark_now != dark {
+            dark = dark_now
+        }
+        let rounded_now = checkbox(handle, 32, 90, "accent corner", rounded, mx, my, down, was_pressed)
+        if rounded_now != rounded {
+            rounded = rounded_now
+        }
+
+        // The accent corner shows the checkbox state has real effects.
+        var accent = panel
+        if rounded {
+            accent = 0x58A0E4
+        }
+        kd_draw_rect(handle, 400, 244, 48, 48, accent)
+
+        // Right column: the button. Clicks print at close.
+        let clicked = button(handle, 300, 60, 120, 40, "click me", mx, my, down, was_pressed)
+        if clicked {
+            clicks = clicks + 1
+        }
+
+        // Press state resets after each frame's components have seen it.
+        if !down {
+            was_pressed = false
+        }
+
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+    }
+
+    kd_window_destroy(handle)
+    print(clicks)
+}
