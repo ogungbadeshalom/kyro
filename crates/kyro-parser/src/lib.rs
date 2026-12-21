@@ -971,8 +971,14 @@ impl<'a> Parser<'a> {
         match kind {
             TokenKind::Int => {
                 let token = self.bump();
+                // Hex literals keep their 0x prefix in the token text.
+                let value = if let Some(raw) = token.text.strip_prefix("0x") {
+                    i64::from_str_radix(raw, 16).unwrap_or(0)
+                } else {
+                    token.text.parse().unwrap_or(0)
+                };
                 Some(Expr::new(ExprKind::Int {
-                    value: token.text.parse().unwrap_or(0),
+                    value,
                     span: token.span,
                 }))
             }
@@ -1505,6 +1511,19 @@ mod tests {
         assert!(matches!(start.kind.as_ref(), ExprKind::Int { value: 0, .. }));
         assert!(matches!(end.kind.as_ref(), ExprKind::Int { value: 3, .. }));
         assert_eq!(loop_body.statements.len(), 1);
+    }
+
+    #[test]
+    fn parses_hex_int_literals() {
+        let program = clean("fn f() {\nlet c = 0x101820\nlet m = 0x7FFFFFFFFFFFFFFF\n}");
+        let Stmt::Let { value, .. } = &program.functions[0].body.statements[0] else {
+            panic!("expected let");
+        };
+        assert!(matches!(value.kind.as_ref(), ExprKind::Int { value: 1054752, .. }));
+        let Stmt::Let { value, .. } = &program.functions[0].body.statements[1] else {
+            panic!("expected let");
+        };
+        assert!(matches!(value.kind.as_ref(), ExprKind::Int { value: i64::MAX, .. }));
     }
 
     #[test]

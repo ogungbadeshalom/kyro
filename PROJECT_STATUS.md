@@ -171,6 +171,10 @@ input.
   host-library link (`E0802` when missing), `kyro run` refuses extern
   programs cleanly. End-to-end proven: a Kyro program printing
   `kd_version()` builds natively and runs.
+- Kyro Desktop Phase 2 (GDI rendering): hex integer literals (`0x` prefix,
+  `_` separators, E0103 on bare `0x`) for colors; `examples/paint`
+  demonstrates the full draw surface — animated bouncing rects, text,
+  lines, click counting, ~60 fps via `kd_frame_wait`.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -178,7 +182,7 @@ input.
 
 ## In-progress features
 
-Kyro Desktop Phase 1 (native window) — host-side, in the kyro-desktop repo.
+Kyro Desktop Phase 3 (layout) — host-side, in the kyro-desktop repo.
 
 ## Not implemented
 
@@ -195,22 +199,23 @@ Kyro Desktop Phase 1 (native window) — host-side, in the kyro-desktop repo.
 
 ## Test results
 
-`cargo test --workspace` — **276 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **296 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
 |-------|-------|
-| kyro-diagnostics | 9 |
-| kyro-lexer | 19 |
-| kyro-parser (lib) | 30 |
+| kyro-diagnostics (unit + files) | 9 |
+| kyro-lexer | 22 |
+| kyro-parser (lib) | 33 |
 | kyro-parser (loader) | 9 |
-| kyro-semantics | 79 |
+| kyro-semantics | 89 |
 | kyro-interpreter | 46 |
 | kyro-ir (faithfulness) | 39 |
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
-| kyro-codegen-llvm (native execution) | 14 |
-| kyro-cli (integration) | 24 |
+| kyro-ir (externs) | 2 |
+| kyro-codegen-llvm (native execution) | 15 |
+| kyro-cli (integration) | 25 |
 
 ## Performance measurements
 

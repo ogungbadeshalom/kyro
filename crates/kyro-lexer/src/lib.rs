@@ -274,6 +274,32 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
         let mut is_float = false;
 
+        // Hex integers: 0x followed by hex digits (used for colors and
+        // bit flags in desktop code). Underscores allowed as separators.
+        if self.peek() == Some('0') && matches!(self.peek_at(1), Some('x' | 'X')) {
+            self.bump(); // 0
+            self.bump(); // x
+            let digits_start = self.pos;
+            while matches!(self.peek(), Some(c) if c.is_ascii_hexdigit() || c == '_') {
+                self.bump();
+            }
+            let raw = self.src[digits_start..self.pos].replace('_', "");
+            let span = Span::new(start, self.pos);
+            if raw.is_empty() {
+                self.error("E0103", "hex literal `0x` needs at least one hex digit".to_string(), span);
+            } else {
+                match i64::from_str_radix(&raw, 16) {
+                    Ok(_) => self.push(TokenKind::Int, start, self.pos, format!("0x{raw}")),
+                    Err(_) => self.error(
+                        "E0103",
+                        format!("hex literal `0x{raw}` does not fit in `Int` (i64)"),
+                        span,
+                    ),
+                }
+            }
+            return;
+        }
+
         while let Some(c) = self.peek() {
             if c.is_ascii_digit() || c == '_' {
                 self.bump();
@@ -647,6 +673,22 @@ mod tests {
         let out = lex("1_000_000");
         assert_eq!(out.tokens[0].kind, TokenKind::Int);
         assert_eq!(out.tokens[0].text, "1000000");
+    }
+
+    #[test]
+    fn hex_integers() {
+        let out = lex("0xFF 0x10_20 0x0");
+        assert_eq!(
+            out.tokens.iter().map(|t| t.text.clone()).collect::<Vec<_>>(),
+            vec!["0xFF", "0x1020", "0x0", ""]
+        );
+        assert_eq!(out.diagnostics.len(), 0);
+    }
+
+    #[test]
+    fn bare_hex_prefix_is_rejected() {
+        let out = lex("0x ZZ");
+        assert_eq!(out.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["E0103"]);
     }
 
     #[test]

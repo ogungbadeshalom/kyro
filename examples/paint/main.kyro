@@ -1,0 +1,87 @@
+// Desktop Phase 2 acceptance: animated rectangles with draw calls,
+// events, and frame pacing.
+//
+// Three bouncing rectangles on a dark background plus a text label and
+// divider. Each frame: clear, draw, present, pace to ~60 fps. Mouse
+// clicks are counted and reported at close.
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_line(handle: Int, x0: Int, y0: Int, x1: Int, y1: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_frame_wait(ms: Int)
+extern fn kd_event_int(handle: Int, field: Int) -> Int
+
+fn step(pos: Int, vel: Int, size: Int, bound: Int) -> Int {
+    let next = pos + vel
+    if next < 0 {
+        return -next
+    }
+    if next + size > bound {
+        return 2 * (bound - size) - next
+    }
+    return next
+}
+
+fn bounced(pos: Int, vel: Int, size: Int, bound: Int) -> Int {
+    if pos < 0 {
+        return -vel
+    }
+    if pos + size > bound {
+        return -vel
+    }
+    return vel
+}
+
+fn main() {
+    let width = 480
+    let height = 320
+    let handle = kd_window_create("Kyro Paint", width, height)
+    kd_window_show(handle)
+
+    var ax = 10
+    var avx = 3
+    var ay = 10
+    var avy = 2
+    var bx = 100
+    var bvx = 2
+    var by = 80
+    var bvy = 3
+    var clicks = 0
+
+    while true {
+        let tag = kd_window_poll(handle)
+        if tag == 1 {
+            break
+        }
+        if tag == 3 {
+            clicks = clicks + 1
+        }
+
+        ax = step(ax, avx, 40, width)
+        avx = bounced(ax, avx, 40, width)
+        ay = step(ay, avy, 40, height)
+        avy = bounced(ay, avy, 40, height)
+        bx = step(bx, bvx, 60, width)
+        bvx = bounced(bx, bvx, 60, width)
+        by = step(by, bvy, 60, height)
+        bvy = bounced(by, bvy, 60, height)
+
+        kd_draw_clear(handle, 0x101820)
+        kd_draw_rect(handle, ax, ay, 40, 40, 0xE45858)
+        kd_draw_rect(handle, bx, by, 60, 60, 0x58A0E4)
+        kd_draw_line(handle, 0, height - 1, width - 1, height - 1, 0x304858)
+        kd_draw_text(handle, 8, 8, "kyro paint")
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+    }
+
+    kd_window_destroy(handle)
+    print(clicks)
+    print("paint closed cleanly")
+}

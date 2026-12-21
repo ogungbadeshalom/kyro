@@ -42,7 +42,8 @@ fn main() {
 - **New operators**: `=>` separates a match pattern from its arm body. The
   bare `_` is the wildcard pattern (§6).
 - **Integer literals**: decimal digits with optional `_` separators, must fit
-  in `Int` (signed 64-bit).
+  in `Int` (signed 64-bit). Hex literals `0x` followed by hex digits
+  (optionally `_`-separated) are also `Int`; a bare `0x` is an error.
 - **Float literals**: `1.5`, `1e10`, `1.5e-3` — a `.` is part of the number
   only when followed by a digit. Must fit in a finite `f64`.
 - **String literals**: double-quoted, may span no lines. Escapes: `\n \t \r \0
