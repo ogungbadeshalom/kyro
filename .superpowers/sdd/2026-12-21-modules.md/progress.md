@@ -23,3 +23,11 @@ Ruling: Task 5 — load-time diagnostics (E0250/E0251/parse errors in imports) r
 Task 5: complete (commits 94bd635, tests: cargo test --workspace → 240/240)
 
 Task 6: complete (commits 2a9cc4d, tests: cargo test --workspace → 242/242)
+
+Final review: fresh subagent (ses_d67f96811ffeeZ8zCNB3uQNsbM), 242/242 verified.
+Final: fixed Finding 1 (Critical) — cycle detection only caught cycles through the entry; loader restructured from BFS to recursive load_imports_of with in_progress held during nested imports. Tests self_import_is_a_cycle + cycle_not_through_the_entry_is_detected RED→GREEN, suite 244/244.
+Final: fixed Finding 2 (Important) — entry-file lex/parse errors render with source+caret again (file-0 spans render against entry_source in frontend). check_reports_syntax_errors_without_running strengthened (bad.kyro:1 + snippet) RED→GREEN, suite 244/244.
+Final: fixed Finding 3 (Minor, folded in) — module doc said breadth-first; loading is depth-first; doc corrected to match code (comment-only, no behavior).
+Final: minor (deferred): Finding 4 — E0251 message names the importing module as "X imports itself (directly or through its imports)" without the full a -> b -> a chain; diagnostic is correct and actionable, full chain-building is polish.
+Final: minor (deferred): Finding 5 — public load() misreports an unreadable entry as E0250; CLI avoids it via load_entry; a library caller could get a misleading message.
+Final: minor (deferred): Finding 6 — per-file Program clone to read .imports; wasteful but harmless.
