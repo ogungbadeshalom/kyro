@@ -13,3 +13,7 @@ Task 2: complete (commits aa3c8f0, tests: cargo test -p kyro-lexer → 19/19)
 
 Ruling: Task 3 — Token payload is `Token.text`, not a tuple variant; `import_decl` reads `name_token.text` after an `Ident` kind check. (Implementation detail, interface unchanged.)
 Task 3: complete (commits ad787ba, tests: cargo test --workspace → 229/229)
+
+Ruling: Task 4 — Kyro has no implicit trailing-expression returns (spec 4.3: explicit `return` required on every path, E0405). Initial loader fixtures used expression bodies like `fn double(x: Int) -> Int { x * 2 }` and failed E0405 on the single-file path too; fixtures corrected to explicit `return`. Not a compiler bug. Cost if wrong: fixtures are the only loss; no production code changed.
+Ruling: Task 4 — mid-task `git checkout ad787ba -- crates/kyro-parser/src/lib.rs` (for a failed experiment) reverted the `mod load;` wiring; re-added it. Lesson: don't checkout lib.rs to test old behavior; use a scratch crate instead.
+Task 4: complete (commits b089e31, tests: cargo test --workspace → 236/236)

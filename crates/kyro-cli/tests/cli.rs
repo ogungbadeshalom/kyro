@@ -302,3 +302,70 @@ fn new_creates_a_runnable_project() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+static MULTI_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn multi_fixture(files: &[(&str, &str)]) -> PathBuf {
+    let id = MULTI_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("kyro-cli-multi-{}-{}", std::process::id(), id));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn runs_multi_file_program() {
+    let dir = multi_fixture(&[
+        ("main.kyro", "import helper\nfn main() { print(twice(21)) }\n"),
+        ("helper.kyro", "fn twice(x: Int) -> Int {\n    return x * 2\n}\n"),
+    ]);
+    let ran = kyro(&["run", dir.join("main.kyro").to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ran.status.success(), "stderr: {}", stderr(&ran));
+    assert_eq!(stdout(&ran), "42\n");
+}
+
+#[test]
+fn checks_multi_file_program_and_points_at_the_imported_file() {
+    let dir = multi_fixture(&[
+        ("main.kyro", "import helper\nfn main() { print(twice(21)) }\n"),
+        // Type error inside the imported file: Int + Float.
+        ("helper.kyro", "fn twice(x: Int) -> Int {\n    return x + 1.5\n}\n"),
+    ]);
+    let ran = kyro(&["check", dir.join("main.kyro").to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(ran.status.code(), Some(1));
+    assert!(
+        stderr(&ran).contains("helper.kyro"),
+        "diagnostic should point at the imported file: {}",
+        stderr(&ran)
+    );
+}
+
+#[test]
+fn builds_multi_file_program() {
+    let dir = multi_fixture(&[
+        ("main.kyro", "import helper\nfn main() { print(twice(21)) }\n"),
+        ("helper.kyro", "fn twice(x: Int) -> Int {\n    return x * 2\n}\n"),
+    ]);
+    let main_file = dir.join("main.kyro");
+    let built = kyro(&["build", main_file.to_str().unwrap()]);
+    assert!(built.status.success(), "stderr: {}", stderr(&built));
+
+    let exe = dir.join("main.exe");
+    assert!(exe.exists(), "executable missing");
+    let ran = Command::new(&exe).output().expect("failed to run exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"), "42\n");
+}
+
+#[test]
+fn missing_module_reports_e0250() {
+    let dir = multi_fixture(&[("main.kyro", "import nope\nfn main() {}\n")]);
+    let ran = kyro(&["run", dir.join("main.kyro").to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(ran.status.code(), Some(1));
+    assert!(stderr(&ran).contains("E0250"), "stderr: {}", stderr(&ran));
+}

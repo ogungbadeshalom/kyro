@@ -60,39 +60,58 @@ usage:
     );
 }
 
-/// Lex and parse. Prints every diagnostic and returns `None` if any were found.
-fn frontend(source: &str, file: &str) -> Option<Program> {
-    let lexed = kyro_lexer::lex(source);
-    let mut diagnostics = lexed.diagnostics;
-    let mut program = None;
-
-    if diagnostics.is_empty() {
-        let parsed = kyro_parser::parse(&lexed.tokens);
-        diagnostics = parsed.diagnostics;
-        if diagnostics.is_empty() {
-            diagnostics = kyro_semantics::check(&parsed.program);
-            if diagnostics.is_empty() {
-                program = Some(parsed.program);
-            }
+/// Load (following imports), lex, parse, and check. Prints every diagnostic
+/// and returns `None` if any were found. On success returns the merged
+/// program plus `(path, source)` per span-file index for rendering.
+fn frontend(path: &str) -> Option<(Program, Vec<(String, String)>)> {
+    // The entry file is read here, not in the loader, so an unreadable entry
+    // keeps its long-standing "cannot read" error distinct from a missing
+    // import's E0250.
+    let entry_source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("kyro: cannot read `{path}`: {error}");
+            return None;
         }
+    };
+    let outcome = kyro_parser::load_entry(Path::new(path), &entry_source);
+    // Load-time diagnostics (missing module, cycles, parse errors in imported
+    // files) name files by path in their message or help, so message-level
+    // rendering without source context covers them.
+    let (program, files) = match outcome {
+        Ok(outcome) => (outcome.program, outcome.files),
+        Err(diagnostics) => {
+            eprintln!();
+            for diagnostic in &diagnostics {
+                eprintln!("error[{}]: {}", diagnostic.code, diagnostic.message);
+                if let Some(help) = &diagnostic.help {
+                    eprintln!();
+                    eprintln!("help: {help}");
+                }
+            }
+            return None;
+        }
+    };
+    let diagnostics = kyro_semantics::check(&program);
+    if !diagnostics.is_empty() {
+        eprintln!();
+        for diagnostic in &diagnostics {
+            let (render_file, render_source) =
+                file_source(path, diagnostic.span.map(|s| s.file as usize).unwrap_or(0), &files);
+            eprint!("{}", render(diagnostic, &render_file, &render_source));
+        }
+        return None;
     }
-
-    if diagnostics.is_empty() {
-        return program;
-    }
-
-    eprintln!();
-    for diagnostic in &diagnostics {
-        eprint!("{}", render(diagnostic, file, source));
-    }
-    None
+    Some((program, files))
 }
 
-fn read_source(path: &str) -> Result<String, ExitCode> {
-    std::fs::read_to_string(path).map_err(|error| {
-        eprintln!("kyro: cannot read `{path}`: {error}");
-        ExitCode::from(EXIT_ERROR)
-    })
+/// The `(path, source)` for a span file index, defaulting to the entry file's
+/// path with empty source when the index is out of range.
+fn file_source<'a>(entry: &str, index: usize, files: &'a [(String, String)]) -> (String, &'a str) {
+    match files.get(index) {
+        Some((path, source)) => (path.clone(), source.as_str()),
+        None => (entry.to_string(), ""),
+    }
 }
 
 fn run_command(args: &[String]) -> ExitCode {
@@ -100,11 +119,7 @@ fn run_command(args: &[String]) -> ExitCode {
         eprintln!("kyro: usage: kyro run <file.kyro>");
         return ExitCode::from(EXIT_USAGE);
     };
-    let source = match read_source(path) {
-        Ok(source) => source,
-        Err(code) => return code,
-    };
-    let Some(program) = frontend(&source, path) else {
+    let Some((program, files)) = frontend(path) else {
         return ExitCode::from(EXIT_ERROR);
     };
 
@@ -113,7 +128,9 @@ fn run_command(args: &[String]) -> ExitCode {
 
     if let Some(diagnostic) = outcome.error {
         eprintln!();
-        eprint!("{}", render(&diagnostic, path, &source));
+        let (render_file, render_source) =
+            file_source(path, diagnostic.span.map(|s| s.file as usize).unwrap_or(0), &files);
+        eprint!("{}", render(&diagnostic, &render_file, &render_source));
         return ExitCode::from(EXIT_ERROR);
     }
     ExitCode::SUCCESS
@@ -124,11 +141,7 @@ fn check_command(args: &[String]) -> ExitCode {
         eprintln!("kyro: usage: kyro check <file.kyro>");
         return ExitCode::from(EXIT_USAGE);
     };
-    let source = match read_source(path) {
-        Ok(source) => source,
-        Err(code) => return code,
-    };
-    match frontend(&source, path) {
+    match frontend(path) {
         Some(_) => ExitCode::SUCCESS,
         None => ExitCode::from(EXIT_ERROR),
     }
@@ -162,11 +175,7 @@ fn build_command(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(EXIT_USAGE);
     };
-    let source = match read_source(path) {
-        Ok(source) => source,
-        Err(code) => return code,
-    };
-    let Some(program) = frontend(&source, path) else {
+    let Some((program, files)) = frontend(path) else {
         return ExitCode::from(EXIT_ERROR);
     };
 
@@ -175,7 +184,12 @@ fn build_command(args: &[String]) -> ExitCode {
         Err(diagnostics) => {
             eprintln!();
             for diagnostic in &diagnostics {
-                eprint!("{}", render(diagnostic, path, &source));
+                let (render_file, render_source) = file_source(
+                    path,
+                    diagnostic.span.map(|s| s.file as usize).unwrap_or(0),
+                    &files,
+                );
+                eprint!("{}", render(diagnostic, &render_file, &render_source));
             }
             return ExitCode::from(EXIT_ERROR);
         }
@@ -184,7 +198,12 @@ fn build_command(args: &[String]) -> ExitCode {
     if !validation.is_empty() {
         eprintln!();
         for diagnostic in &validation {
-            eprint!("{}", render(diagnostic, path, &source));
+            let (render_file, render_source) = file_source(
+                path,
+                diagnostic.span.map(|s| s.file as usize).unwrap_or(0),
+                &files,
+            );
+            eprint!("{}", render(diagnostic, &render_file, &render_source));
         }
         return ExitCode::from(EXIT_ERROR);
     }
@@ -197,7 +216,9 @@ fn build_command(args: &[String]) -> ExitCode {
     };
     if let Err(diagnostic) = kyro_codegen_llvm::compile_with_opt(&module, &output, opt) {
         eprintln!();
-        eprint!("{}", render(&diagnostic, path, &source));
+        let (render_file, render_source) =
+            file_source(path, diagnostic.span.map(|s| s.file as usize).unwrap_or(0), &files);
+        eprint!("{}", render(&diagnostic, &render_file, &render_source));
         return ExitCode::from(EXIT_ERROR);
     }
 

@@ -19,7 +19,7 @@ pub struct ParseOutput {
 }
 
 mod load;
-pub use load::{load, LoadOutput};
+pub use load::{load, load_entry, LoadOutput};
 
 pub fn parse(tokens: &[Token]) -> ParseOutput {
     let mut parser = Parser {

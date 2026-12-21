@@ -22,6 +22,21 @@ pub struct LoadOutput {
 
 /// Load `entry` and everything it imports into one program.
 pub fn load(entry: &Path) -> Result<LoadOutput, Vec<Diagnostic>> {
+    let source = match std::fs::read_to_string(entry) {
+        Ok(source) => source,
+        Err(_) => {
+            let name = entry
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            return Err(vec![module_not_found(&name, entry, Span::point(0))]);
+        }
+    };
+    load_entry(entry, &source)
+}
+
+/// Like `load`, but with the entry file's source already read.
+pub fn load_entry(entry: &Path, source: &str) -> Result<LoadOutput, Vec<Diagnostic>> {
     let mut loader = Loader {
         files: Vec::new(),
         loaded: HashSet::new(),
@@ -29,22 +44,15 @@ pub fn load(entry: &Path) -> Result<LoadOutput, Vec<Diagnostic>> {
         // a cycle.
         in_progress: vec![canonical(entry)],
     };
-    loader.read_and_parse(entry, Span::point(0))?;
-    let mut queue: Vec<(PathBuf, String, Span)> = loader
-        .files
-        .first()
-        .map(|(_, program, _)| {
-            program
-                .imports
-                .iter()
-                .map(|import| {
-                    (
-                        module_path(entry, &import.name),
-                        import.name.clone(),
-                        import.name_span,
-                    )
-                })
-                .collect()
+    loader.parse_and_queue(entry, source.to_string())?;
+    load_rest(loader)
+}
+
+fn load_rest(mut loader: Loader) -> Result<LoadOutput, Vec<Diagnostic>> {
+    let entry = loader.files.first().map(|(path, _, _)| path.clone());
+    let mut queue: Vec<(PathBuf, String, Span)> = entry
+        .map(|entry| {
+            imports_of(loader.files.first().map(|(_, program, _)| program.clone()), &entry)
         })
         .unwrap_or_default();
 
@@ -77,7 +85,11 @@ pub fn load(entry: &Path) -> Result<LoadOutput, Vec<Diagnostic>> {
             )]);
         }
         loader.in_progress.push(canonical.clone());
-        loader.read_and_parse(&path, name_span)?;
+        let source = match std::fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(_) => return Err(vec![module_not_found(&name, &path, name_span)]),
+        };
+        loader.parse_and_queue(&path, source)?;
         let parsed = loader.files.last().map(|(_, program, _)| program.clone());
         loader.in_progress.pop();
         loader.loaded.insert(canonical);
@@ -145,22 +157,9 @@ fn module_not_found(name: &str, path: &Path, span: Span) -> Diagnostic {
 }
 
 impl Loader {
-    /// Read and parse one file, appending it to `self.files`. Lex or parse
-    /// diagnostics abort the load. On success the file's imports are the
-    /// caller's to follow.
-    fn read_and_parse(&mut self, path: &Path, import_span: Span) -> Result<(), Vec<Diagnostic>> {
-        let source = match std::fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(_) => {
-                // Name only reachable from an import; the entry file's own
-                // read failure surfaces through its stem instead.
-                let name = path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                return Err(vec![module_not_found(&name, path, import_span)]);
-            }
-        };
+    /// Parse one already-read file, appending it to `self.files`. Lex or parse
+    /// diagnostics abort the load.
+    fn parse_and_queue(&mut self, path: &Path, source: String) -> Result<(), Vec<Diagnostic>> {
         let file_index = self.files.len() as u32;
         kyro_diagnostics::set_file(file_index);
         let lexed = kyro_lexer::lex(&source);
@@ -176,4 +175,26 @@ impl Loader {
         self.files.push((path.to_path_buf(), parsed.program, source));
         Ok(())
     }
+}
+
+/// The `(path, name, span)` imports a parsed file asks for.
+fn imports_of(
+    program: Option<kyro_ast::Program>,
+    importing_file: &Path,
+) -> Vec<(PathBuf, String, Span)> {
+    program
+        .map(|program| {
+            program
+                .imports
+                .iter()
+                .map(|import| {
+                    (
+                        module_path(importing_file, &import.name),
+                        import.name.clone(),
+                        import.name_span,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
