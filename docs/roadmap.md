@@ -221,9 +221,11 @@ Acceptance evidence:
 - [x] Faithfulness tests: AST interpreter, IR evaluator, and native
       executables agree on enums + match (exhaustive match returning
       Strings, match returning variants, wildcard arms, move integration).
-- [ ] M10b (next): payload enums execute end-to-end (tag + payload slots,
-      pattern bindings, field-wise enum params/args/returns via the M8
-      multi-value machinery).
+- [x] M10b: payload enums execute end-to-end (constructors `Circle(2.0)`
+      build tag + payload slots at their layout positions; pattern bindings
+      `Circle(r)` read the active variant's payload slots; enum params/
+      args/returns expand field-wise through the M8 multi-value machinery;
+      match-on-binding reads the tag from the binding's `$tag` slot).
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

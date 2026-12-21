@@ -256,10 +256,13 @@ fn main() {
   used in an annotation or pattern is resolved by name (`E0226` if no enum
   declares it). Enum types are nominal: two enums with identical variant
   lists are different types.
-- **Payloads** (planned for Milestone 10b, parsed already): a variant may
-  declare positional payload types — `Shape { Circle(Float), Rectangle(Float,
-  Float), Point }`. Constructing with the wrong arity is `E0222`, wrong
-  payload types `E0223`. Matching binds payloads to pattern idents.
+- **Payloads** (Milestone 10b): a variant may declare positional payload
+  types — `Shape { Circle(Float), Rectangle(Float, Float), Point }`.
+  Constructing with the wrong arity is `E0222`, wrong payload types `E0223`.
+  Matching binds payloads to pattern idents (`Circle(r) => ...`), which are
+  immutable and scoped to the arm body. In the IR the value is the tag plus
+  one slot per payload, laid out in variant order — only the active
+  variant's slots are ever read.
 - **Match is an expression**: `match expr { pattern => expr ... }`. Arms are
   newline-separated (commas optional); each arm body is an expression, and
   all arms must have the same type (`E0400`). The match's value is the taken
@@ -367,7 +370,6 @@ Notes:
 
 ## 10. Not implemented (planned)
 
-enum payloads (parsed and checked, executing in Milestone 10b),
 arrays, slices, tuples, modules/imports, generics, traits, closures,
 methods, first-class functions, string interpolation, block comments, fixed
 width integer types, floats of other widths, `Option`, `Result`, concurrency,
@@ -378,6 +380,7 @@ structs — declaration, literals, field access, field assignment, struct
 parameters and copies — as of Milestone 7; struct-returning functions as of
 Milestone 8; the move rule (structs have one owner; use-after-move is
 compile-time error `E0900`, per ADR-0005 value semantics) as of Milestone 9;
-plain enums and the match expression as of Milestone 10a.)
+plain enums and the match expression as of Milestone 10a; enum payloads
+(constructors, pattern bindings) as of Milestone 10b.)
 
 See [roadmap.md](roadmap.md).

@@ -4,9 +4,10 @@ Last updated: 2026-12-21
 
 ## Current milestone
 
-**Milestone 10a — plain enums and match: complete.**
-Next: M10b payload enums, then further memory-model slices (drop order once
-values own heap memory) or standard library growth.
+**Milestone 10b — enum payloads: complete.**
+Next: further memory-model slices (drop order once values own heap memory),
+standard library growth, or the next language feature — each needs design
+input.
 
 ## Completed features
 
@@ -69,7 +70,10 @@ values own heap memory) or standard library growth.
   E0220–E0226. Enum values are `Value::Enum(type, variant, payloads)` in
   the interpreter; in the IR a plain enum is one `Int` slot (the variant
   tag), so the validator, IR evaluator, and native codegen need no enum
-  awareness. Payload enums execute in Milestone 10b.
+  awareness. Payload enums (Milestone 10b): constructors `Circle(2.0)`
+  build tag + payload slots at their layout positions; pattern bindings
+  `Circle(r)` read the active variant's payload slots; enum params/args/
+  returns expand field-wise through the M8 multi-value machinery.
 - Interpreter: `Int` (i64, checked), `Float` (f64), `Bool`, `String`, `Char`,
   `Unit`; scopes and shadowing; immutability; recursion; `print`;
   `break`/`continue` in `while`, `for`, and `loop`; runtime checks kept as
@@ -126,14 +130,12 @@ values own heap memory) or standard library growth.
 
 ## In-progress features
 
-None. Milestone 10a (plain enums + match) is closed; M10b (payload enums)
-is next.
+None. Milestone 10b (enum payloads) is closed.
 
 ## Not implemented
 
 - References, heap allocation, drop order (no value owns heap memory yet).
-- Enum payloads executing (parsed and checked; M10b), nested struct fields;
-  struct methods; match guards.
+- Nested struct fields; struct methods; match guards.
 - Arrays, tuples, slices, modules,
   generics, traits, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
@@ -142,7 +144,7 @@ is next.
 
 ## Test results
 
-`cargo test --workspace` — **213 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **215 passed, 0 failed** (2026-12-21, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -152,8 +154,8 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-parser | 23 |
 | kyro-semantics | 55 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness + validator) | 36 |
-| kyro-codegen-llvm (native execution) | 10 |
+| kyro-ir (faithfulness + validator) | 37 |
+| kyro-codegen-llvm (native execution) | 11 |
 | kyro-codegen-llvm (unit) | 5 |
 | kyro-cli (integration) | 20 |
 

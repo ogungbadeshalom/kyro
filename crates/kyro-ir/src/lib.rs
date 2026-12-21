@@ -364,26 +364,64 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("floor".to_string(), vec![ValueType::Float]);
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
-    let structs = struct_table(program);
-    // Enum values flatten to one Int slot holding the variant tag (the
-    // variant's index in declaration order). Variant names share one global
-    // namespace, mirroring the checker's `find_variant`.
-    let mut variants: HashMap<String, usize> = HashMap::new();
+    let mut structs = struct_table(program);
+    // Enum values flatten like structs: the tag plus one slot per variant
+    // payload, concatenated in variant order (only the active variant's
+    // payload slots are ever read). Plain enums — no payloads anywhere —
+    // keep the single-Int-tag representation from Milestone 10a.
+    let mut variants: HashMap<String, VariantInfo> = HashMap::new();
     for enum_decl in &program.enums {
-        for (index, variant) in enum_decl.variants.iter().enumerate() {
-            variants.insert(variant.name.clone(), index);
+        let has_payloads = enum_decl
+            .variants
+            .iter()
+            .any(|v| !v.payload_types.is_empty());
+        if has_payloads {
+            let mut layout = vec![("$tag".to_string(), ValueType::Int)];
+            for (tag, variant) in enum_decl.variants.iter().enumerate() {
+                let payload_types: Vec<ValueType> = variant
+                    .payload_types
+                    .iter()
+                    .map(|t| ValueType::from_name(&t.name).unwrap_or(ValueType::Unit))
+                    .collect();
+                variants.insert(
+                    variant.name.clone(),
+                    VariantInfo {
+                        enum_name: enum_decl.name.clone(),
+                        tag,
+                        payload_types: payload_types.clone(),
+                        payload_base: layout.len(),
+                    },
+                );
+                for (i, ty) in payload_types.iter().enumerate() {
+                    layout.push((format!("$v{tag}.{i}"), *ty));
+                }
+            }
+            structs.insert(enum_decl.name.clone(), layout);
+        } else {
+            for (tag, variant) in enum_decl.variants.iter().enumerate() {
+                variants.insert(
+                    variant.name.clone(),
+                    VariantInfo {
+                        enum_name: enum_decl.name.clone(),
+                        tag,
+                        payload_types: Vec::new(),
+                        payload_base: 1,
+                    },
+                );
+            }
         }
     }
     for function in &program.functions {
         let rets = match function.return_type.as_ref().and_then(|t| structs.get(&t.name)) {
-            // Struct return: one value per field, in field order.
+            // Struct or payload-enum return: one value per flattened field,
+            // in field order.
             Some(fields) => fields.iter().map(|(_, ty)| *ty).collect(),
             None => vec![function
                 .return_type
                 .as_ref()
                 .map(|t| {
                     if program.enums.iter().any(|e| e.name == t.name) {
-                        // Enum return: the tag, as an Int.
+                        // Plain-enum return: the tag, as an Int.
                         ValueType::Int
                     } else {
                         ValueType::from_name(&t.name).unwrap_or(ValueType::Unit)
@@ -405,6 +443,8 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             .params
             .iter()
             .map(|p| {
+                // Payload enums register a flattened layout in `structs`
+                // (tag + payload slots), so they expand like structs.
                 if structs.contains_key(&p.ty.name) {
                     ParamKind::Struct
                 } else {
@@ -460,6 +500,19 @@ enum ParamKind {
     Struct,
 }
 
+/// Everything lowering needs to know about one variant: its enum, its tag,
+/// and where its payloads sit inside the enum's flattened layout.
+#[derive(Clone)]
+struct VariantInfo {
+    enum_name: String,
+    tag: usize,
+    payload_types: Vec<ValueType>,
+    /// Offset of this variant's first payload slot inside the flattened
+    /// enum layout (1 for the first variant: slot 0 is the tag).
+    #[allow(dead_code)]
+    payload_base: usize,
+}
+
 /// If the expression is a struct literal, return its (field, span, value)
 /// triples; otherwise `None`.
 fn struct_literal_fields(expr: &Expr) -> Option<&[(String, Span, Expr)]> {
@@ -473,7 +526,7 @@ fn lower_function(
     function: &FnDecl,
     signatures: &HashMap<String, Vec<ValueType>>,
     structs: &HashMap<String, Vec<(String, ValueType)>>,
-    variants: &HashMap<String, usize>,
+    variants: &HashMap<String, VariantInfo>,
     fn_params: &HashMap<String, Vec<ParamKind>>,
     ret_structs: &HashMap<String, String>,
 ) -> Function {
@@ -552,7 +605,8 @@ struct Lowerer<'a> {
     signatures: &'a HashMap<String, Vec<ValueType>>,
     structs: &'a HashMap<String, Vec<(String, ValueType)>>,
     /// Variant name -> tag (index in declaration order), global namespace.
-    variants: &'a HashMap<String, usize>,
+    /// Payload variants carry their flattened offsets too.
+    variants: &'a HashMap<String, VariantInfo>,
     fn_params: &'a HashMap<String, Vec<ParamKind>>,
     /// Bindings that hold flattened structs, per scope: name -> struct name.
     struct_scopes: Vec<HashMap<String, String>>,
@@ -639,8 +693,9 @@ impl<'a> Lowerer<'a> {
                                     }
                                 }
                                 ExprKind::Ident { name: src, span: src_span } => {
-                                    match self.lookup(&format!("{src}.{field}")) {
-                                        Some(slot) => self.builder.load(slot, *src_span),
+                                    let fields = fields.clone();
+                                    match self.flattened_source_fields(src, &fields, *src_span) {
+                                        Some(values) => values[index].clone(),
                                         None => {
                                             self.error(
                                                 "E0704",
@@ -721,8 +776,9 @@ impl<'a> Lowerer<'a> {
                                     }
                                 }
                                 ExprKind::Ident { name: src, span: src_span } => {
-                                    match self.lookup(&format!("{src}.{field}")) {
-                                        Some(slot) => self.builder.load(slot, *src_span),
+                                    let fields = fields.clone();
+                                    match self.flattened_source_fields(src, &fields, *src_span) {
+                                        Some(values) => values[index].clone(),
                                         None => {
                                             self.error(
                                                 "E0704",
@@ -826,17 +882,24 @@ impl<'a> Lowerer<'a> {
                                         ExprKind::Ident {
                                             name: src,
                                             span: src_span,
-                                        } => match self.lookup(&format!("{src}.{field}")) {
-                                            Some(slot) => self.builder.load(slot, *src_span),
-                                            None => {
-                                                self.error(
-                                                    "E0704",
-                                                    format!("read of unknown slot `{src}.{field}`"),
-                                                    *src_span,
-                                                );
-                                                self.builder.constant(Constant::Unit, *span)
+                                        } => {
+                                            let fields = fields.clone();
+                                            match self.flattened_source_fields(
+                                                src, &fields, *src_span,
+                                            ) {
+                                                Some(values) => values[index].clone(),
+                                                None => {
+                                                    self.error(
+                                                        "E0704",
+                                                        format!(
+                                                            "read of unknown slot `{src}.{field}`"
+                                                        ),
+                                                        *src_span,
+                                                    );
+                                                    self.builder.constant(Constant::Unit, *span)
+                                                }
                                             }
-                                        },
+                                        }
                                         _ => {
                                             self.error(
                                                 "E0704",
@@ -1070,7 +1133,32 @@ impl<'a> Lowerer<'a> {
     /// storing its result into a shared slot that the merge block loads.
     fn lower_match(&mut self, target: &Expr, arms: &[MatchArm]) -> ValueId {
         let span = target.span();
-        let tag = self.lower_expr(target);
+        // Payload bindings read the target's flattened slots, so the target
+        // must be a named binding (`match s { ... }`). The checker accepts
+        // only enum-typed targets; payloads are reachable by name.
+        let target_name = match target.kind.as_ref() {
+            ExprKind::Ident { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        // A payload-enum binding stores its flattened slots as
+        // `{name}.$tag` + payloads; the tag is read from there. Plain
+        // enum targets (and non-ident targets) lower to a tag value.
+        let tag = match (&target_name, target.kind.as_ref()) {
+            (Some(name), _) if self.struct_fields_of(name).is_some() => {
+                match self.lookup(&format!("{name}.$tag")) {
+                    Some(slot) => self.builder.load(slot, span),
+                    None => {
+                        self.error(
+                            "E0704",
+                            format!("read of unknown slot `{name}.$tag`"),
+                            span,
+                        );
+                        self.builder.constant(Constant::Int(0), span)
+                    }
+                }
+            }
+            _ => self.lower_expr(target),
+        };
         let merge_block = self.builder.new_block();
         let mut result_slot: Option<SlotId> = None;
         let mut matched = false;
@@ -1092,7 +1180,7 @@ impl<'a> Lowerer<'a> {
                 } => {
                     let tag_const = self.builder.constant(
                         Constant::Int(
-                            self.variants.get(name).copied().unwrap_or(0) as i64
+                            self.variants.get(name).map(|v| v.tag).unwrap_or(0) as i64
                         ),
                         *name_span,
                     );
@@ -1104,6 +1192,41 @@ impl<'a> Lowerer<'a> {
             }
 
             self.builder.switch_to(arm_block);
+            // Bind pattern idents to the matched value's payload slots
+            // (`Circle(x)` binds `x`). The target's slots follow the enum's
+            // flattened layout: slot 0 is the tag, variant `tag`'s payloads
+            // sit in slots `$v{tag}.0` .. `$v{tag}.n`.
+            if let (Some(target), Pattern::Variant { name: variant, bindings, .. }) =
+                (target_name.as_deref(), &arm.pattern)
+            {
+                if let Some(info) = self.variants.get(variant) {
+                    let tag = info.tag;
+                    for (index, (binding, binding_span)) in bindings.iter().enumerate() {
+                        let slot_name = format!("{target}.$v{tag}.{index}");
+                        match self.lookup(&slot_name) {
+                            Some(slot) => {
+                                let value = self.builder.load(slot, *binding_span);
+                                let binding_slot = self.builder.add_slot(
+                                    binding,
+                                    self.builder.value_type(value),
+                                    false,
+                                    *binding_span,
+                                );
+                                self.builder
+                                    .store(binding_slot, value, *binding_span);
+                                self.declare(binding, binding_slot);
+                            }
+                            None => {
+                                self.error(
+                                    "E0704",
+                                    format!("read of unknown payload slot `{slot_name}`"),
+                                    *binding_span,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             let value = self.lower_expr(&arm.body);
             if !self.builder.is_terminated() {
                 // The result slot is typed by the first stored arm value;
@@ -1147,10 +1270,12 @@ impl<'a> Lowerer<'a> {
             ExprKind::Char { value, span } => self.builder.constant(Constant::Char(*value), *span),
             ExprKind::Ident { name, span } => {
                 // A zero-payload variant name is an enum constant: its tag.
-                if let Some(index) = self.variants.get(name) {
-                    return self
-                        .builder
-                        .constant(Constant::Int(*index as i64), *span);
+                if let Some(info) = self.variants.get(name) {
+                    if info.payload_types.is_empty() {
+                        return self
+                            .builder
+                            .constant(Constant::Int(info.tag as i64), *span);
+                    }
                 }
                 match self.lookup(name) {
                     Some(slot) => self.builder.load(slot, *span),
@@ -1177,6 +1302,60 @@ impl<'a> Lowerer<'a> {
                 args,
                 ..
             } => {
+                // A payload-variant constructor call (`Circle(2.0)`) builds
+                // the flattened enum value at the enum's LAYOUT positions:
+                // the tag first, then one value per layout slot — zeros for
+                // the inactive variants' payload slots, the arguments in the
+                // active variant's positions. The full-length target list is
+                // remembered so `let s = Circle(2.0)`, `return Circle(2.0)`,
+                // and argument expansion consume it field-wise.
+                if let Some(info) = self.variants.get(callee) {
+                    if !info.payload_types.is_empty() {
+                        let layout = self
+                            .structs
+                            .get(&info.enum_name)
+                            .cloned()
+                            .unwrap_or_default();
+                        let tag = self
+                            .builder
+                            .constant(Constant::Int(info.tag as i64), *callee_span);
+                        let mut values: Vec<Option<ValueId>> =
+                            Vec::with_capacity(layout.len());
+                        let mut arg_iter = args.iter();
+                        for (index, (_, _)) in layout.iter().enumerate() {
+                            if index == 0 {
+                                values.push(Some(tag));
+                            } else if index > info.payload_base - 1
+                                && index <= info.payload_base - 1 + info.payload_types.len()
+                            {
+                                // The active variant's payload positions take
+                                // the arguments in order.
+                                match arg_iter.next() {
+                                    Some(arg) => values.push(Some(self.lower_expr(arg))),
+                                    None => values.push(None),
+                                }
+                            } else {
+                                values.push(None);
+                            }
+                        }
+                        let targets: Vec<ValueId> = values
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, value)| {
+                                value.unwrap_or_else(|| {
+                                    let ty = layout
+                                        .get(index)
+                                        .map(|(_, ty)| *ty)
+                                        .unwrap_or(ValueType::Unit);
+                                    self.builder
+                                        .constant(Constant::zero(ty), *callee_span)
+                                })
+                            })
+                            .collect();
+                        self.last_call_targets = targets.clone();
+                        return targets[targets.len() - 1];
+                    }
+                }
                 // Expand struct arguments: a struct-typed parameter expects
                 // one argument per field, in field order.
                 let mut arg_ids: Vec<ValueId> = Vec::new();
@@ -1340,29 +1519,54 @@ impl<'a> Lowerer<'a> {
             }
             return;
         }
-        if let ExprKind::Call { .. } = arg.kind.as_ref() {
+        if let ExprKind::Call { callee, span, .. } = arg.kind.as_ref() {
+            // An enum constructor contributes tag + active payloads; the
+            // remaining (inactive) layout slots are zeroed so the argument
+            // count matches the callee's flattened parameter list.
+            if let Some(info) = self.variants.get(callee) {
+                if !info.payload_types.is_empty() {
+                    let fields = self
+                        .structs
+                        .get(&info.enum_name)
+                        .cloned()
+                        .unwrap_or_default();
+                    self.lower_expr(arg);
+                    let produced = self.last_call_targets.clone();
+                    for (index, (_, field_ty)) in fields.iter().enumerate() {
+                        match produced.get(index) {
+                            Some(value) => out.push(*value),
+                            None => out.push(
+                                self.builder
+                                    .constant(Constant::zero(*field_ty), *span),
+                            ),
+                        }
+                    }
+                    return;
+                }
+            }
             self.lower_expr(arg);
             out.extend(self.last_call_targets.iter().copied());
             return;
         }
         if let ExprKind::Ident { name, span } = arg.kind.as_ref() {
-            if let Some(fields) = self.struct_fields_of(name) {
-                let fields = fields.to_vec();
-                for (field, _) in &fields {
-                    let qualified = format!("{}.{}", name, field);
-                    match self.lookup(&qualified) {
-                        Some(slot) => out.push(self.builder.load(slot, *span)),
-                        None => {
-                            self.error(
-                                "E0704",
-                                format!("read of unknown slot `{qualified}`"),
-                                *span,
-                            );
-                            out.push(self.builder.constant(Constant::Unit, *span));
-                        }
+            // A flattened binding, or a bare zero-payload variant of a
+            // payload enum (`area(Point)`): both contribute one value per
+            // layout field.
+            let fields = match self.struct_fields_of(name) {
+                Some(fields) => Some(fields.to_vec()),
+                None => self.variants.get(name).and_then(|info| {
+                    if info.payload_types.is_empty() {
+                        self.structs.get(&info.enum_name).cloned()
+                    } else {
+                        None
                     }
+                }),
+            };
+            if let Some(fields) = fields {
+                if let Some(values) = self.flattened_source_fields(name, &fields, *span) {
+                    out.extend(values);
+                    return;
                 }
-                return;
             }
         }
         out.push(self.lower_expr(arg));
@@ -1380,6 +1584,47 @@ impl<'a> Lowerer<'a> {
         self.structs
             .get(struct_name)
             .map(|fields| fields.as_slice())
+    }
+
+    /// Values of a flattened enum/struct source used field-by-field: a bare
+    /// zero-payload variant name of a payload enum contributes its tag
+    /// followed by zeroed payload slots; any other binding contributes
+    /// loads of its `{name}.{field}` slots. `None` when the source is not a
+    /// flattened value at all.
+    fn flattened_source_fields(
+        &mut self,
+        src: &str,
+        fields: &[(String, ValueType)],
+        span: Span,
+    ) -> Option<Vec<ValueId>> {
+        if let Some(info) = self.variants.get(src) {
+            if info.payload_types.is_empty() && self.structs.contains_key(&info.enum_name) {
+                let mut values = vec![self.builder.constant(Constant::Int(info.tag as i64), span)];
+                for (_, field_ty) in fields.iter().skip(1) {
+                    values.push(self.builder.constant(Constant::zero(*field_ty), span));
+                }
+                return Some(values);
+            }
+        }
+        if self.struct_scopes.iter().rev().any(|scope| scope.contains_key(src)) {
+            let mut values = Vec::new();
+            for (field, _) in fields {
+                let qualified = format!("{src}.{field}");
+                match self.lookup(&qualified) {
+                    Some(slot) => values.push(self.builder.load(slot, span)),
+                    None => {
+                        self.error(
+                            "E0704",
+                            format!("read of unknown slot `{qualified}`"),
+                            span,
+                        );
+                        values.push(self.builder.constant(Constant::Unit, span));
+                    }
+                }
+            }
+            return Some(values);
+        }
+        None
     }
 
     /// Declare a flattened struct binding: one slot per field, plus the
@@ -1424,8 +1669,22 @@ impl<'a> Lowerer<'a> {
             if let Some(struct_name) = self.ret_structs.get(callee) {
                 return Some(struct_name.clone());
             }
+            // A payload-variant constructor builds the enum's flattened
+            // layout (`let s = Circle(2.0)`).
+            if let Some(info) = self.variants.get(callee) {
+                if !info.payload_types.is_empty() {
+                    return Some(info.enum_name.clone());
+                }
+            }
         }
         if let ExprKind::Ident { name, .. } = value.kind.as_ref() {
+            // A bare zero-payload variant of a payload enum carries the
+            // whole flattened layout (`let s = Point`).
+            if let Some(info) = self.variants.get(name) {
+                if info.payload_types.is_empty() && self.structs.contains_key(&info.enum_name) {
+                    return Some(info.enum_name.clone());
+                }
+            }
             if self.struct_scopes.iter().rev().any(|scope| scope.contains_key(name)) {
                 return self
                     .struct_scopes

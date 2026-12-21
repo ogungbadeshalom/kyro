@@ -9,6 +9,12 @@ enum Toggle {
     Off
 }
 
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Point
+}
+
 fn name(c: Color) -> String {
     return match c {
         Red => "red"
@@ -31,6 +37,14 @@ fn label(t: Toggle) -> String {
     }
 }
 
+fn area(s: Shape) -> Float {
+    return match s {
+        Circle(r) => 3.0 * r * r
+        Rect(w, h) => w * h
+        Point => 0.0
+    }
+}
+
 fn main() {
     print(name(Red))
     print(name(Green))
@@ -40,6 +54,10 @@ fn main() {
     print(label(t))
     print(label(flip(Off)))
     print(label(On))
+
+    print(area(Circle(1.0)))
+    print(area(Rect(3.0, 4.0)))
+    print(area(Point))
 
     let c = Green
     print(name(c))

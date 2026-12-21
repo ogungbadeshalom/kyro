@@ -476,6 +476,41 @@ fn main() {
 }
 
 #[test]
+fn lowers_and_matches_payload_enums() {
+    // Payload enums flatten to [tag, ...payload slots]; constructors build
+    // the layout field-wise and pattern bindings read the active variant's
+    // payloads.
+    assert_same_output("\
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Point
+}
+
+fn area(s: Shape) -> Float {
+    return match s {
+        Circle(r) => 3.0 * r * r
+        Rect(w, h) => w * h
+        Point => 0.0
+    }
+}
+
+fn unit() -> Shape {
+    return Circle(2.0)
+}
+
+fn main() {
+    print(area(Circle(1.0)))
+    print(area(Rect(3.0, 4.0)))
+    print(area(Point))
+    let s = unit()
+    print(area(s))
+    print(area(Rect(2.0, 5.0)))
+}
+");
+}
+
+#[test]
 fn matches_integer_overflow_error() {
     let (ast_code, ir_code) = assert_same_error("fn main() {\nprint(9223372036854775807 + 1)\n}");
     assert_eq!(ast_code, "E0402");

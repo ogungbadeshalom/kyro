@@ -19,7 +19,7 @@ errors.
 | `Char` | one Unicode scalar value | `u32` |
 | `Unit` | the type of "no value", written `()` | zero-sized |
 | `struct Name { ... }` | user-defined field tuple, all fields base types | flattened to one slot per field |
-| `enum Name { ... }` | user-defined sum type, variants with positional payloads | tag `Int` (plain enums); tag + payload slots (payload enums, M10b) |
+| `enum Name { ... }` | user-defined sum type, variants with positional payloads | tag `Int` (plain enums); tag + payload slots (payload enums) |
 
 Struct types (Milestone 7) are names, not type constructors: two structs with
 identical field lists are still different types. A struct type is only
@@ -84,7 +84,8 @@ on non-enum, E0226 unknown variant.
 - Enum rules (Milestone 10): enums **move** exactly like structs; match
   arms must be exhaustive (`E0224`) and agree on the result type (`E0400`).
   Pattern-bound payload idents are immutable. A plain enum value is one
-  `Int` (the tag) in the IR; payload enums get tag + payload slots (M10b).
+  `Int` (the tag) in the IR; payload enums get tag + payload slots laid out
+  in variant order, only the active variant's slots are read.
 
 ## Operators
 

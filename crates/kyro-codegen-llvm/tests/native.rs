@@ -235,6 +235,44 @@ fn main() {
 }
 
 #[test]
+fn builds_payload_enums_native() {
+    let src = "\
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Point
+}
+
+fn area(s: Shape) -> Float {
+    return match s {
+        Circle(r) => 3.0 * r * r
+        Rect(w, h) => w * h
+        Point => 0.0
+    }
+}
+
+fn unit() -> Shape {
+    return Circle(2.0)
+}
+
+fn main() {
+    print(area(Circle(1.0)))
+    print(area(Rect(3.0, 4.0)))
+    print(area(Point))
+    let s = unit()
+    print(area(s))
+    print(area(Rect(2.0, 5.0)))
+}
+";
+    let expected = "3\n12\n0\n12\n10\n".replace("\r\n", "\n");
+    assert_eq!(native_output(src, "kyro-native-payloadenums.exe"), expected);
+    assert_eq!(
+        native_output(src, "kyro-native-payloadenums.exe"),
+        interpreter_output(src)
+    );
+}
+
+#[test]
 fn builds_builtins_native() {    let src = "\
 fn main() {
     print(abs(-5))
