@@ -18,27 +18,61 @@
 use std::fmt::Write as _;
 
 /// A byte range in a source file. Offsets are always on UTF-8 boundaries.
+/// The `file` index says which file of a multi-file build the range is in
+/// (0 for the entry file; see `set_file`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
+    pub file: u32,
 }
 
 impl Span {
     pub fn new(start: usize, end: usize) -> Self {
-        Self { start, end }
+        Self {
+            start,
+            end,
+            file: current_file(),
+        }
     }
 
     pub fn point(at: usize) -> Self {
-        Self { start: at, end: at }
+        Self {
+            start: at,
+            end: at,
+            file: current_file(),
+        }
+    }
+
+    /// Same span pinned to an explicit file index.
+    pub fn with_file(mut self, file: u32) -> Self {
+        self.file = file;
+        self
     }
 
     pub fn merge(self, other: Span) -> Span {
         Span {
             start: self.start.min(other.start),
             end: self.end.max(other.end),
+            file: self.file,
         }
     }
+}
+
+thread_local! {
+    /// File index stamped into every newly created span. The loader sets it
+    /// around each file's lex+parse; every other stage leaves it at 0.
+    static CURRENT_FILE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Set the file index stamped into spans by `Span::new`/`Span::point`.
+pub fn set_file(file: u32) {
+    CURRENT_FILE.with(|cell| cell.set(file));
+}
+
+/// The file index currently stamped into new spans.
+pub fn current_file() -> u32 {
+    CURRENT_FILE.with(|cell| cell.get())
 }
 
 #[derive(Clone, Debug)]
@@ -118,10 +152,21 @@ const TAB_WIDTH: usize = 4;
 
 /// Render one diagnostic against the file it came from.
 pub fn render(diag: &Diagnostic, file: &str, text: &str) -> String {
+    render_files(diag, &[(file, text)])
+}
+
+/// Render one diagnostic against a multi-file build. A span's `file` index
+/// selects the `(path, source)` entry; out-of-range indexes fall back to the
+/// first file.
+pub fn render_files(diag: &Diagnostic, files: &[(&str, &str)]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "error[{}]: {}", diag.code, diag.message);
 
     if let Some(span) = diag.span {
+        let (file, text) = files
+            .get(span.file as usize)
+            .copied()
+            .unwrap_or_else(|| files.first().copied().unwrap_or(("", "")));
         let info = locate(text, span.start);
         let _ = writeln!(out);
         let _ = writeln!(out, " --> {}:{}:{}", file, info.line, info.column);

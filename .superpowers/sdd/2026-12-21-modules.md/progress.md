@@ -1,0 +1,7 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-21-modules.md
+
+Pre-flight: Task 1→2→3→4→5 are a chain (Span.file → keyword → Program.imports → load() → frontend()); Task 4 consumes Task 1's set_file/current_file and Task 3's Program.imports; Task 5 consumes Task 4's load() and Task 1's render_files. No conflicts found in interface signatures.
+
+Ruling: work proceeds directly on main (no worktree) — the established workflow for M1–M11 in this repo, confirmed by the user choosing "native" again after 11 milestones of main-branch commits.
+
+Pre-flight: Task 1 sets set_file/current_file/render_files; Task 4 load() and Task 5 CLI both consume. Task 3 Program.imports consumed by Task 4 loader. Interfaces consistent.
