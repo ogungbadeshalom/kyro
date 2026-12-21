@@ -1,0 +1,23 @@
+// The first native window from a Kyro app (Desktop Phase 1).
+//
+// Kyro owns the loop; the host (kyro_desktop staticlib) owns Win32. The
+// event model is polling: kd_window_pump dispatches queued OS messages
+// and kd_window_should_close reports the close button.
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_should_close(handle: Int) -> Bool
+extern fn kd_window_destroy(handle: Int)
+
+fn main() {
+    let handle = kd_window_create("Kyro Window", 480, 320)
+    kd_window_show(handle)
+
+    while !kd_window_should_close(handle) {
+        kd_window_poll(handle)
+    }
+
+    kd_window_destroy(handle)
+    print("window closed cleanly")
+}

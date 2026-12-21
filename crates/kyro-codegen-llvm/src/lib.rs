@@ -139,6 +139,11 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
             )
         })?;
         link.arg(&lib);
+        // The Rust-std objects inside the static library reference the
+        // Windows API sets they were built with; link those too or the
+        // linker sees unresolved __imp_* symbols (sockets, Nt*,
+        // WakeByAddress*, user profile).
+        link.arg("-lws2_32").arg("-lntdll").arg("-lsynchronization").arg("-luserenv");
     }
     // LTO objects (LLVM bitcode) need the flag and the LLD linker at link
     // time; the default MSVC linker cannot consume bitcode objects.
@@ -163,14 +168,13 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
             "E0800",
             format!(
                 "clang failed to link the executable: {}",
-                String::from_utf8_lossy(&link_output.stderr)
+                String::from_utf8_lossy(&link_output.stderr),
             ),
             crate_span(module),
         ));
     }
     Ok(())
 }
-
 fn crate_span(module: &Module) -> kyro_diagnostics::Span {
     module
         .functions
