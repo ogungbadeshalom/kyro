@@ -128,6 +128,18 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
 
     let mut link = Command::new(&clang);
     link.arg(&obj_path).arg("-o").arg(output);
+    // Extern (host C ABI) symbols resolve from the kyro-desktop static
+    // library; pass it as a link input when the program uses any.
+    if !module.externs.is_empty() {
+        let lib = host_library_path(opt).ok_or_else(|| {
+            Diagnostic::error(
+                "E0802",
+                "host library kyro_desktop.lib not found — build kyro-desktop or set KYRO_DESKTOP_LIB",
+                crate_span(module),
+            )
+        })?;
+        link.arg(&lib);
+    }
     // LTO objects (LLVM bitcode) need the flag and the LLD linker at link
     // time; the default MSVC linker cannot consume bitcode objects.
     // lld-link links the dynamic CRT by default, so no /MD is needed there.
@@ -165,6 +177,48 @@ fn crate_span(module: &Module) -> kyro_diagnostics::Span {
         .first()
         .map(|f| f.name_span)
         .unwrap_or(kyro_diagnostics::Span::point(0))
+}
+
+/// Where the kyro-desktop host static library lives: `KYRO_DESKTOP_LIB` if
+/// set, else the sibling checkout's build output matching the optimization
+/// profile.
+fn host_library_path(opt: Opt) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("KYRO_DESKTOP_LIB") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let profile = match opt {
+        Opt::Debug => "debug",
+        Opt::Release | Opt::Size | Opt::ReleaseLto => "release",
+    };
+    let current = std::env::current_dir().ok()?;
+    // Walk up from the current directory (cwd may be the repo root, a
+    // crate dir, or deeper); kyro-desktop is a sibling of the kyro repo.
+    let mut candidates = Vec::new();
+    let mut dir = Some(current.as_path());
+    while let Some(ancestor) = dir {
+        candidates.push(
+            ancestor
+                .join("kyro-desktop/target")
+                .join(profile)
+                .join("kyro_desktop.lib"),
+        );
+        candidates.push(
+            ancestor
+                .parent()
+                .map(|parent| {
+                    parent
+                        .join("kyro-desktop/target")
+                        .join(profile)
+                        .join("kyro_desktop.lib")
+                })
+                .unwrap_or_default(),
+        );
+        dir = ancestor.parent();
+    }
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 fn temp_dir() -> PathBuf {
@@ -255,13 +309,38 @@ pub fn emit_module(module: &Module) -> String {
     );
     out.push_str(RUNTIME_LL);
 
+    // Extern (host, C ABI) declarations: the symbols live in a linked
+    // library (kyro_desktop.lib), not in this module.
+    for extern_fn in &module.externs {
+        let params: Vec<String> = extern_fn
+            .params
+            .iter()
+            .map(|ty| type_name(*ty).to_string())
+            .collect();
+        let ret = match extern_fn.rets.first().copied() {
+            Some(kyro_ir::ValueType::Unit) | None => "void".to_string(),
+            Some(ty) => type_name(ty).to_string(),
+        };
+        let _ = writeln!(
+            out,
+            "declare {ret} @{}({})",
+            extern_fn.name,
+            params.join(", ")
+        );
+    }
+
     let strings = collect_strings(module);
     for (index, text) in strings.iter().enumerate() {
         let _ = writeln!(out, "{}", string_global(index, text));
     }
 
     for function in &module.functions {
-        emit_function(&mut out, function, &strings);
+        let extern_names: Vec<String> = module
+            .externs
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
+        emit_function(&mut out, function, &strings, &extern_names);
     }
     out
 }
@@ -393,7 +472,7 @@ fn ret_type_name(function: &Function) -> String {
     }
 }
 
-fn emit_function(out: &mut String, function: &Function, strings: &[String]) {
+fn emit_function(out: &mut String, function: &Function, strings: &[String], extern_names: &[String]) {
     let _ = writeln!(out, "\ndefine {} @kyro_{}(", ret_type_name(function), function.name);
     // Parameters are named SSA values (%p0, %p1, ...) stored into their
     // slots at entry; Kyro's ValueId registers are minted per instruction.
@@ -432,7 +511,7 @@ fn emit_function(out: &mut String, function: &Function, strings: &[String]) {
     for (block_index, block) in function.blocks.iter().enumerate() {
         let _ = writeln!(out, "\n{}:", block_label(BlockId(block_index)));
         for instruction in &block.instructions {
-            emit_instruction(out, function, instruction, strings);
+            emit_instruction(out, function, instruction, strings, extern_names);
         }
         match block.terminator.as_ref() {
             Some(Terminator::Return { values, .. }) => {
@@ -501,6 +580,7 @@ fn emit_instruction(
     function: &Function,
     instruction: &Instruction,
     strings: &[String],
+    extern_names: &[String],
 ) {
     match instruction {
         Instruction::Const { target, value, .. } => {
@@ -569,7 +649,7 @@ fn emit_instruction(
             }
         }
         Instruction::Call { targets, callee, args, .. } => {
-            emit_call(out, function, targets, callee, args);
+            emit_call(out, function, targets, callee, args, extern_names);
         }
     }
 }
@@ -624,6 +704,7 @@ fn emit_call(
     targets: &[ValueId],
     callee: &str,
     args: &[ValueId],
+    extern_names: &[String],
 ) {
     let target = targets.first().copied().unwrap_or(ValueId(0));
     let target_str = value_reg(target);
@@ -768,9 +849,14 @@ fn emit_call(
             })
             .collect();
         let agg_reg = format!("%callagg{}", target.0);
+        let symbol = if extern_names.iter().any(|name| name == callee) {
+            callee.to_string()
+        } else {
+            format!("kyro_{callee}")
+        };
         let _ = writeln!(
             out,
-            "  {agg_reg} = call {agg_ty} @kyro_{callee}({})",
+            "  {agg_reg} = call {agg_ty} @{symbol}({})",
             args_text.join(", ")
         );
         for (index, target) in targets.iter().enumerate() {
@@ -802,12 +888,17 @@ fn emit_call(
             format!("{} {}", type_name(ty), value_reg(*arg))
         })
         .collect();
+    let symbol = if extern_names.iter().any(|name| name == callee) {
+        callee.to_string()
+    } else {
+        format!("kyro_{callee}")
+    };
     let _ = writeln!(
         out,
-        "  {} = call {} @kyro_{}({})",
+        "  {} = call {} @{}({})",
         target_str,
         ret,
-        callee,
+        symbol,
         args_text.join(", ")
     );
 }

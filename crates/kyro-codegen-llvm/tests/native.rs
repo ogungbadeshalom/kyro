@@ -417,3 +417,19 @@ fn main() {
         interpreter_output(src)
     );
 }
+
+#[test]
+fn builds_extern_native() {
+    // Phase 0 FFI: a Kyro program calls kd_version() from the linked
+    // kyro-desktop static library. The interpreter cannot execute foreign
+    // code — only `kyro build` can.
+    let src = "\
+extern fn kd_version() -> Int
+
+fn main() {
+    print(kd_version())
+}
+";
+    assert_eq!(native_output(src, "kyro-native-extern.exe"), "1\n");
+}
+
