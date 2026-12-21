@@ -134,6 +134,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         generics: HashMap::new(),
         generic_structs: HashMap::new(),
         generic_enums: HashMap::new(),
+        generic_enum_order: Vec::new(),
         declared_type_params: HashMap::new(),
         instantiated_fns: Vec::new(),
         instantiated_struct_indices: Vec::new(),
@@ -216,6 +217,111 @@ fn symbolic_variants(variants: &[kyro_ast::VariantDecl]) -> Vec<(String, Vec<Str
         .collect()
 }
 
+/// Type-annotation names written inside a function body (`let q: U`).
+/// Walks all nested blocks so a never-called generic cannot hide an
+/// unresolvable type anywhere in its body.
+fn body_annotation_names(block: &Block) -> Vec<(String, Span)> {
+    fn walk_block(block: &Block, names: &mut Vec<(String, Span)>) {
+        for statement in &block.statements {
+            walk_statement(statement, names);
+        }
+    }
+    fn walk_statement(statement: &Stmt, names: &mut Vec<(String, Span)>) {
+        match statement {
+            Stmt::Let {
+                ty: Some(ty),
+                value,
+                ..
+            } => {
+                names.push((ty.name.clone(), ty.span));
+                walk_expr(value, names);
+            }
+            Stmt::Let { value, .. } => walk_expr(value, names),
+            Stmt::Assign { value, .. } => walk_expr(value, names),
+            Stmt::Expr(expr) => walk_expr(expr, names),
+            Stmt::Return { value: Some(v), .. } => walk_expr(v, names),
+            Stmt::Return { value: None, .. } => {}
+            Stmt::If {
+                condition,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                walk_expr(condition, names);
+                walk_block(then_block, names);
+                match else_branch {
+                    Some(ElseBranch::Block(block)) => walk_block(block, names),
+                    Some(ElseBranch::If(nested)) => walk_statement(nested, names),
+                    None => {}
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                walk_expr(condition, names);
+                walk_block(body, names);
+            }
+            Stmt::For { start, end, body, .. } => {
+                walk_expr(start, names);
+                walk_expr(end, names);
+                walk_block(body, names);
+            }
+            Stmt::Loop { body, .. } => walk_block(body, names),
+            Stmt::StructLiteral { fields, .. } => {
+                for (_, _, value) in fields {
+                    walk_expr(value, names);
+                }
+            }
+            Stmt::Match { target, arms, .. } => {
+                walk_expr(target, names);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        walk_expr(guard, names);
+                    }
+                    walk_expr(&arm.body, names);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+    fn walk_expr(expr: &Expr, names: &mut Vec<(String, Span)>) {
+        match expr.kind.as_ref() {
+            ExprKind::FieldAssign { value, .. } => walk_expr(value, names),
+            ExprKind::Unary { operand, .. } => walk_expr(operand, names),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                walk_expr(lhs, names);
+                walk_expr(rhs, names);
+            }
+            ExprKind::Call { args, .. } => args.iter().for_each(|a| walk_expr(a, names)),
+            ExprKind::MethodCall { receiver, args, .. } => {
+                walk_expr(receiver, names);
+                args.iter().for_each(|a| walk_expr(a, names));
+            }
+            ExprKind::Field { target, .. } => walk_expr(target, names),
+            ExprKind::StructLiteral { fields, .. } => {
+                for (_, _, value) in fields {
+                    walk_expr(value, names);
+                }
+            }
+            ExprKind::Constructor { args, .. } => args.iter().for_each(|a| walk_expr(a, names)),
+            ExprKind::Match { target, arms, .. } => {
+                walk_expr(target, names);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        walk_expr(guard, names);
+                    }
+                    walk_expr(&arm.body, names);
+                }
+            }
+            ExprKind::Group { inner, .. } => walk_expr(inner, names),
+            _ => {}
+        }
+    }
+    let mut names = Vec::new();
+    walk_block(block, &mut names);
+    names
+}
+
 #[derive(Clone)]
 struct GenericFn {
     /// The generic declaration's type params, in order.
@@ -270,7 +376,7 @@ struct EnumInfo {
 
 struct Checker<'a> {
     functions: HashMap<String, FnSig>,
-    pending: Vec<&'a FnDecl>,
+    pending: Vec<(&'a FnDecl, String)>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Declared structs in source order; `Type::Struct(i)` indexes into this.
     struct_table: Vec<StructInfo>,
@@ -282,6 +388,9 @@ struct Checker<'a> {
     generic_structs: HashMap<String, Vec<(String, String)>>,
     /// Generic enum declarations by base name (variants with symbolic types).
     generic_enums: HashMap<String, Vec<(String, Vec<String>)>>,
+    /// Generic enum base names in declaration order — `generic_enums` is a
+    /// HashMap, but variant resolution must be deterministic.
+    generic_enum_order: Vec<String>,
     /// Declared type-param lists by generic base name (structs, enums, fns).
     declared_type_params: HashMap<String, Vec<String>>,
     /// Mangled names of instantiations already checked (dedup):
@@ -323,6 +432,20 @@ impl<'a> Checker<'a> {
         // them before their position in the file.
         for struct_decl in &program.structs {
             validate_type_params(&struct_decl.type_params, struct_decl.name_span, &mut self.diagnostics);
+            // E0246: `__` is the checker's mangling separator
+            // (`Type__method`, `name__T1__T2`); a user name containing it
+            // would collide with an instantiation.
+            if struct_decl.name.contains("__") {
+                self.error(
+                    "E0246",
+                    format!(
+                        "struct name `{}` contains `__` — double underscores are reserved by the compiler",
+                        struct_decl.name
+                    ),
+                    struct_decl.name_span,
+                );
+                continue;
+            }
             if !struct_decl.type_params.is_empty() {
                 self.generic_structs
                     .insert(struct_decl.name.clone(), symbolic_fields(&struct_decl.fields));
@@ -397,9 +520,22 @@ impl<'a> Checker<'a> {
         // use them before their position in the file.
         for enum_decl in &program.enums {
             validate_type_params(&enum_decl.type_params, enum_decl.name_span, &mut self.diagnostics);
+            // E0246: `__` is reserved by the compiler's mangling.
+            if enum_decl.name.contains("__") {
+                self.error(
+                    "E0246",
+                    format!(
+                        "enum name `{}` contains `__` — double underscores are reserved by the compiler",
+                        enum_decl.name
+                    ),
+                    enum_decl.name_span,
+                );
+                continue;
+            }
             if !enum_decl.type_params.is_empty() {
                 self.generic_enums
                     .insert(enum_decl.name.clone(), symbolic_variants(&enum_decl.variants));
+                self.generic_enum_order.push(enum_decl.name.clone());
                 self.declared_type_params
                     .insert(enum_decl.name.clone(), enum_decl.type_params.clone());
                 // E0953 scan: payload annotations must be the enum's own
@@ -478,6 +614,19 @@ impl<'a> Checker<'a> {
 
         // Pass 1: signatures, so calls may appear before declarations.
         for function in &program.functions {
+            // E0246: `__` is reserved by the compiler's mangling
+            // (`Type__method`, `name__T1__T2`).
+            if function.name.contains("__") {
+                self.error(
+                    "E0246",
+                    format!(
+                        "function name `{}` contains `__` — double underscores are reserved by the compiler",
+                        function.name
+                    ),
+                    function.name_span,
+                );
+                continue;
+            }
             if function.name == "print" || builtin_signature(&function.name).is_some() {
                 self.error(
                     "E0302",
@@ -520,6 +669,10 @@ impl<'a> Checker<'a> {
                     .iter()
                     .map(|ty| (ty.name.clone(), ty.span));
                 self.check_type_annotation_names(param_names.chain(return_names), &own);
+                // I3: body `let q: U` annotations are scanned too, so a
+                // never-called generic cannot hide an unresolvable type.
+                let body_names = body_annotation_names(&function.body);
+                self.check_type_annotation_names(body_names.into_iter(), &own);
                 continue;
             }
 
@@ -551,7 +704,7 @@ impl<'a> Checker<'a> {
                     ret_span: function.return_type.as_ref().map(|t| t.span),
                 },
             );
-            self.pending.push(function);
+            self.pending.push((function, function.name.as_str().to_string()));
         }
 
         // Pass 1b: impl methods as desugared free functions `Type__method`.
@@ -628,7 +781,7 @@ impl<'a> Checker<'a> {
                         ret_span: method.return_type.as_ref().map(|t| t.span),
                     },
                 );
-                self.pending.push(method);
+                self.pending.push((method, desugared));
             }
         }
 
@@ -665,10 +818,11 @@ impl<'a> Checker<'a> {
             }
         }
 
-        // Pass 3: bodies.
+        // Pass 3: bodies. Each entry carries the key it was registered
+        // under (`name`, or `Type__method` for impl methods).
         let pending = std::mem::take(&mut self.pending);
-        for function in pending {
-            self.check_function(function);
+        for (function, registered_as) in pending {
+            self.check_function(function, &registered_as);
         }
     }
 
@@ -805,6 +959,31 @@ impl<'a> Checker<'a> {
             return Type::Unknown;
         }
 
+        // Concrete (non-type-param) parameters must still match their
+        // arguments — the substitution resolves type params, and the
+        // declared annotation is checked like any concrete call.
+        let saved = std::mem::replace(&mut self.substitution, substitution.clone());
+        let resolved_params: Vec<Type> = generic
+            .decl
+            .params
+            .iter()
+            .map(|param| self.resolve_type(&param.ty))
+            .collect();
+        self.substitution = saved;
+        for ((arg, arg_ty), param_ty) in args.iter().zip(arg_types).zip(&resolved_params) {
+            if !compatible(*param_ty, *arg_ty) {
+                self.error(
+                    "E0404",
+                    format!(
+                        "argument of `{callee}` expects `{}`, found `{}`",
+                        param_ty.name(),
+                        arg_ty.name()
+                    ),
+                    arg.span(),
+                );
+            }
+        }
+
         // Order the args by declaration order for the mangled name.
         let arg_list: Vec<Type> = generic
             .type_params
@@ -856,11 +1035,11 @@ impl<'a> Checker<'a> {
         )
     }
 
-    fn check_function(&mut self, function: &'a FnDecl) {
-        let Some(signature) = self.functions.get(function.name.as_str()).cloned() else {
+    fn check_function(&mut self, function: &'a FnDecl, registered_as: &str) {
+        let Some(signature) = self.functions.get(registered_as).cloned() else {
             return;
         };
-        self.current_function = function.name.as_str().to_string();
+        self.current_function = registered_as.to_string();
         self.current_return = signature.ret;
 
         self.scopes.push(HashMap::new());
@@ -881,8 +1060,7 @@ impl<'a> Checker<'a> {
             self.error_with_help(
                 "E0405",
                 format!(
-                    "function `{}` must return `{}` on every path",
-                    function.name,
+                    "function `{registered_as}` must return `{}` on every path",
                     signature.ret.name()
                 ),
                 function.name_span,
@@ -1157,13 +1335,17 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `name` is a variant of a declared generic enum, and its
-    /// variant index within that enum.
+    /// variant index within that enum. Generic enums are searched in
+    /// declaration order (not HashMap order) so resolution is
+    /// deterministic when two generic enums share a variant name.
     fn find_generic_variant(&self, name: &str) -> Option<(String, usize)> {
-        for (base, variants) in &self.generic_enums {
-            if let Some(variant_index) =
-                variants.iter().position(|(variant, _)| variant == name)
-            {
-                return Some((base.clone(), variant_index));
+        for base in &self.generic_enum_order {
+            if let Some(variants) = self.generic_enums.get(base) {
+                if let Some(variant_index) =
+                    variants.iter().position(|(variant, _)| variant == name)
+                {
+                    return Some((base.clone(), variant_index));
+                }
             }
         }
         None
@@ -2942,6 +3124,15 @@ impl Checker<'_> {
             self.rewrite_body(&mut function.body, &function.name);
         }
 
+        // Impl methods: their bodies were checked and their rewrites were
+        // recorded under the desugared `Type__method` key.
+        for impl_block in &mut materialized.impls {
+            for method in &mut impl_block.methods {
+                let desugared = format!("{}__{}", impl_block.type_name, method.name);
+                self.rewrite_body(&mut method.body, &desugared);
+            }
+        }
+
         // Bare generic variants (`let o = None`): the ident's span maps to
         // the instantiation's mangled variant name.
         for (context, span, enum_index, variant_index) in &self.bare_variant_rewrites {
@@ -2954,6 +3145,15 @@ impl Checker<'_> {
                 .find(|f| f.name == *context)
             {
                 rewrite_ident_at(&mut function.body, span, &mangled);
+            } else {
+                for impl_block in &mut materialized.impls {
+                    for method in &mut impl_block.methods {
+                        let desugared = format!("{}__{}", impl_block.type_name, method.name);
+                        if desugared == *context {
+                            rewrite_ident_at(&mut method.body, span, &mangled);
+                        }
+                    }
+                }
             }
         }
 
@@ -3086,6 +3286,7 @@ pub fn check_and_lower_program(program: &Program) -> (Vec<Diagnostic>, Program) 
         generics: HashMap::new(),
         generic_structs: HashMap::new(),
         generic_enums: HashMap::new(),
+        generic_enum_order: Vec::new(),
         declared_type_params: HashMap::new(),
         instantiated_fns: Vec::new(),
         instantiated_struct_indices: Vec::new(),
@@ -3475,10 +3676,12 @@ fn main() {
             codes("struct R { w: Float }\n\nimpl R {\n    fn area(self) -> Float {\n        return self.w\n    }\n    fn area(self) -> Float {\n        return self.w\n    }\n}\n\nfn main() {}"),
             vec!["E0243"]
         );
-        // Method clashing with a free function of the same desugared name.
+        // Method clashing with a free function of the same desugared name:
+        // the free-function form is now E0246 (reserved `__`), which
+        // supersedes the old E0244 clash report.
         assert_eq!(
             codes("struct R { w: Float }\n\nfn R__area(self: R) -> Float {\n    return self.w\n}\n\nimpl R {\n    fn area(self) -> Float {\n        return self.w\n    }\n}\n\nfn main() {}"),
-            vec!["E0244"]
+            vec!["E0246"]
         );
         assert_eq!(
             codes("impl Missing {\n    fn go(self) -> Int {\n        return 1\n    }\n}\n\nfn main() {}"),
@@ -4112,7 +4315,93 @@ fn main() {
         assert_eq!(codes("fn g(x: T) {\n}\nfn main() {\n}"), vec!["E0953"]);
     }
 
+    // ---- Review fix pass (M13) ----
+
     #[test]
+    fn method_body_is_checked_and_generic_calls_inside_methods_materialize() {
+        // C1: method bodies must be checked — an undefined variable inside
+        // `get` is caught at check time (was silently accepted).
+        assert_eq!(
+            codes(
+                "struct P {\nx: Int\n}\nimpl P {\nfn get(self) -> Int {\nreturn nope\n}\n}\nfn main() {\nlet p = P { x: 1 }\nprint(p.get())\n}",
+            ),
+            vec!["E0001"]
+        );
+    }
+
+    #[test]
+    fn method_body_generic_calls_materialize() {
+        let program = materialize(
+            "fn id<T>(x: T) -> T {\nreturn x\n}\nstruct P {\nx: Int\n}\nimpl P {\nfn get(self) -> Int {\nreturn id(self.x)\n}\n}\nfn main() {\nlet p = P { x: 1 }\nprint(p.get())\n}",
+        );
+        let get = program
+            .impls
+            .iter()
+            .flat_map(|i| i.methods.iter())
+            .find(|m| m.name == "get")
+            .unwrap();
+        let text = format!("{get:?}");
+        assert!(
+            text.contains("id__Int"),
+            "method body call not rewritten: {text}"
+        );
+    }
+
+    #[test]
+    fn generic_call_checks_concrete_params() {
+        // C2: `y: Int` receives a String — must be E0404 at check time.
+        assert_eq!(
+            codes(
+                "fn f<T>(x: T, y: Int) -> Int {\nreturn y\n}\nfn main() {\nprint(f(1, \"s\"))\n}",
+            ),
+            vec!["E0404"]
+        );
+        // Two type params solved from conflicting args is fine (each arg
+        // checked against its own param), but a concrete-param mismatch still
+        // fires.
+        assert_eq!(
+            codes(
+                "fn dup<T>(a: T, b: T) -> T {\nreturn a\n}\nfn main() {\nprint(dup(1, \"s\"))\n}",
+            ),
+            vec!["E0404"]
+        );
+    }
+
+    #[test]
+    fn mangled_names_are_reserved() {
+        // C3: a user declaration may not use the `__` mangling separator.
+        assert_eq!(
+            codes("fn id__Int() {\n}\nfn main() {\n}"),
+            vec!["E0246"]
+        );
+        assert_eq!(
+            codes("struct Pair__Int__Str {\nz: Int\n}\nfn main() {\n}"),
+            vec!["E0246"]
+        );
+        assert_eq!(
+            codes("enum E__T {\nA\n}\nfn main() {\n}"),
+            vec!["E0246"]
+        );
+    }
+
+    #[test]
+    fn body_annotations_of_never_called_generics_are_scanned() {
+        // I3: `let q: U` inside a never-called generic fn is still E0953.
+        assert_eq!(
+            codes("fn f<T>(x: T) {\nlet q: U = x\n}\nfn main() {\n}"),
+            vec!["E0953"]
+        );
+    }
+
+    #[test]
+    fn shared_variant_name_resolves_deterministically() {
+        // I2: two generic enums may share variant names; resolution is by
+        // declaration order, not HashMap iteration order.
+        ok(
+            "enum Option<T> {\nSome(T),\nNone\n}\nenum Wrap<A> {\nSome(A),\nNone\n}\nfn main() {\nlet o = Some(\"str\")\nmatch o {\nSome(v) => print(v),\nNone => print(0)\n}\n}",
+        );
+    }
+
     #[test]
     fn bare_variant_after_instantiation_is_rewritten() {
         // `Some(5)` instantiates Option__Int first; the later bare `None`

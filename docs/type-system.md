@@ -156,8 +156,8 @@ concrete type per instantiation.
 - **Limits**: a generic type (`Option<T>`, `Pair<Int, String>`) cannot be
   written in an annotation — annotations are bare identifiers. Generic
   values flow through inference and bare type-parameter parameters. A
-  generic function cannot `match` on a bare type parameter, since only an
-  enum type may be matched.
+  generic function can `match` on a bare `T` only when `T` is instantiated
+  with an enum type — only an enum may be matched.
 
 ## Planned (not implemented)
 

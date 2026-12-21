@@ -52,7 +52,7 @@ Acceptance evidence:
 
 - [x] `kyro-ir` with functions, blocks, typed instructions, terminators.
 - [x] Lowering from the checked AST; an IR validator with its own tests
-      (E0700–E0711); a temporary IR evaluator as a test oracle.
+      (E0701–E0711); a temporary IR evaluator as a test oracle.
 - [x] Faithfulness tests: AST interpreter and IR evaluator produce identical
       output on every example plus arithmetic, loops, recursion, strings,
       shadowing, short-circuit `&&`/`||`, `break`/`continue`, and error-code

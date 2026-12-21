@@ -451,8 +451,9 @@ enum Option<T> {
   identifier, so `Option<T>` or `Pair<Int, String>` cannot be written
   anywhere. Generic values flow by inference: construct them and match on
   them in the same scope, or pass them to a generic function whose parameter
-  is a bare type parameter (`fn f<T>(x: T)`). A generic function also cannot
-  `match` on a bare `T` — the checker must know the type is an enum.
+  is a bare type parameter (`fn f<T>(x: T)`). A generic function can only
+  `match` on a bare `T` when `T` is instantiated with an enum type — the
+  checker must know the matched value is an enum.
 - **Under-determined arguments** are `E0950` ("cannot infer type argument")
   with help pointing at an annotation or argument that would determine them.
 - **Instantiation model**: the checker solves each call site's type arguments,
