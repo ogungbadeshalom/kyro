@@ -18,6 +18,9 @@ pub struct ParseOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+mod load;
+pub use load::{load, LoadOutput};
+
 pub fn parse(tokens: &[Token]) -> ParseOutput {
     let mut parser = Parser {
         tokens,

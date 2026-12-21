@@ -76,6 +76,7 @@ dependencies = [
  "kyro-ast",
  "kyro-diagnostics",
  "kyro-lexer",
+ "kyro-semantics",
 ]
 
 [[package]]

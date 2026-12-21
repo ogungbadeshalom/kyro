@@ -8,3 +8,6 @@ license.workspace = true
 kyro-ast = { path = "../kyro-ast" }
 kyro-diagnostics = { path = "../kyro-diagnostics" }
 kyro-lexer = { path = "../kyro-lexer" }
+
+[dev-dependencies]
+kyro-semantics = { path = "../kyro-semantics" }

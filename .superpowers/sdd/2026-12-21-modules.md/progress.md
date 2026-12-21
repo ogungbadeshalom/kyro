@@ -10,3 +10,6 @@ Task 1: complete (commits c75cfbb, tests: cargo test --workspace → 225/225)
 
 Ruling: Task 2 — `TokenKind::Import` already existed in the lexer (defined alongside Pub/Const in an earlier milestone); no production change needed. Added the plan's pinning test `import_is_a_keyword` only (it passed immediately, as expected for existing behavior).
 Task 2: complete (commits aa3c8f0, tests: cargo test -p kyro-lexer → 19/19)
+
+Ruling: Task 3 — Token payload is `Token.text`, not a tuple variant; `import_decl` reads `name_token.text` after an `Ident` kind check. (Implementation detail, interface unchanged.)
+Task 3: complete (commits ad787ba, tests: cargo test --workspace → 229/229)
