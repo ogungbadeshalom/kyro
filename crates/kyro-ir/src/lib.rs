@@ -1056,6 +1056,9 @@ impl<'a> Lowerer<'a> {
                 self.builder.switch_to(then_block_id);
                 self.lower_block(then_block);
                 let then_continues = !self.builder.is_terminated() && !self.unreachable_tail;
+                // The arm's tail is wherever lowering ended (nested `if`/`&&`
+                // create blocks past the entry block).
+                let then_tail = self.builder.current_block();
 
                 self.builder.switch_to(else_block_id);
                 match else_branch {
@@ -1064,17 +1067,18 @@ impl<'a> Lowerer<'a> {
                     None => {}
                 }
                 let else_continues = !self.builder.is_terminated() && !self.unreachable_tail;
+                let else_tail = self.builder.current_block();
 
                 if then_continues || else_continues {
                     // At least one arm falls through: a merge block is needed
                     // and reachable from that arm.
                     let merge_block_id = self.builder.new_block();
                     if then_continues {
-                        self.builder.switch_to(then_block_id);
+                        self.builder.switch_to(then_tail);
                         self.builder.jump(merge_block_id);
                     }
                     if else_continues {
-                        self.builder.switch_to(else_block_id);
+                        self.builder.switch_to(else_tail);
                         self.builder.jump(merge_block_id);
                     }
                     self.builder.switch_to(merge_block_id);

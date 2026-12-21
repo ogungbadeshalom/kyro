@@ -1,0 +1,89 @@
+// Desktop Phase 4 acceptance: clickable button with hover/press states.
+//
+// The button is a plain rectangle whose state machine is written in
+// Kyro: track the mouse position from polled move events, press when a
+// down event lands inside, && count a click when the release lands
+// inside too. Hover/press states are just different fill colors. The
+// click count is printed when the window closes (Kyro has no Int ->
+// String conversion yet, so the label is static).
+
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_text_width(handle: Int, text: String) -> Int
+extern fn kd_frame_wait(ms: Int)
+extern fn kd_event_int(handle: Int, field: Int) -> Int
+
+// True when (px, py) is inside the box.
+fn inside(px: Int, py: Int, x: Int, y: Int, w: Int, h: Int) -> Bool {
+    return px >= x && px < x + w && py >= y && py < y + h
+}
+
+fn main() {
+    let handle = kd_window_create("Kyro Button", 480, 320)
+    kd_window_show(handle)
+
+    let w = 160
+    let h = 48
+    let x = (480 - w) / 2
+    let y = (320 - h) / 2
+
+    // Fill colors for the three button states.
+    let color_idle = 0x58A0E4
+    let color_hover = 0x74B4F0
+    let color_press = 0x2C6CB0
+
+    var mx = -1
+    var my = -1
+    var pressed = false
+    var clicks = 0
+
+    while true {
+        let tag = kd_window_poll(handle)
+        if tag == 1 {
+            break
+        }
+        if tag == 2 || tag == 3 || tag == 4 {
+            mx = kd_event_int(handle, 0)
+            my = kd_event_int(handle, 1)
+        }
+        if tag == 3 && inside(mx, my, x, y, w, h) {
+            pressed = true
+        }
+        if tag == 4 {
+            if pressed && inside(mx, my, x, y, w, h) {
+                clicks = clicks + 1
+            }
+            pressed = false
+        }
+
+        // State colors: press wins over hover, hover over idle.
+        var color = color_idle
+        if pressed {
+            color = color_press
+        } else {
+            if inside(mx, my, x, y, w, h) {
+                color = color_hover
+            }
+        }
+
+        let label = "click me"
+        let lx = x + (w - kd_text_width(handle, label)) / 2
+        let ly = y + (h - 16) / 2
+
+        kd_draw_clear(handle, 0x101820)
+        kd_draw_rect(handle, x, y, w, h, color)
+        kd_draw_text(handle, lx, ly, label)
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+    }
+
+    kd_window_destroy(handle)
+    print(clicks)
+    print("button closed cleanly")
+}

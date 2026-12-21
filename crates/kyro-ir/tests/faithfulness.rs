@@ -327,6 +327,26 @@ fn lowers_and_matches_short_circuit() {
 }
 
 #[test]
+fn lowers_and_matches_short_circuit_inside_if_arm() {
+    // Regression: an `&&` inside an if-arm left the arm's true tail block
+    // (not its entry block) unterminated, because the merge jump was
+    // emitted into the entry block instead of the tail.
+    assert_same_output("\
+fn main() {
+    var pressed = false
+    var clicks = 0
+    if pressed && clicks > 0 {
+        clicks = clicks + 1
+    }
+    pressed = false
+    print(clicks)
+    if !pressed || clicks == 1 {
+        print(\"second\")
+    }
+}");
+}
+
+#[test]
 fn lowers_and_matches_unary_operators() {
     assert_same_output("fn main() {\nprint(-5)\nprint(-1.5)\nprint(!false)\n}");
 }
