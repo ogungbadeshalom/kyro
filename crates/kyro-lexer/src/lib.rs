@@ -26,6 +26,7 @@ pub enum TokenKind {
     Enum,
     Match,
     Impl,
+    Extern,
     // Reserved for planned features. The parser rejects these with a clear message.
     Loop,
     Break,
@@ -91,6 +92,7 @@ impl TokenKind {
             Enum => "`enum`",
             Match => "`match`",
             Impl => "`impl`",
+            Extern => "`extern`",
             Loop => "`loop`",
             Break => "`break`",
             Continue => "`continue`",
@@ -545,6 +547,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "enum" => Enum,
         "match" => Match,
         "impl" => Impl,
+        "extern" => Extern,
         "loop" => Loop,
         "break" => Break,
         "continue" => Continue,
@@ -612,6 +615,23 @@ mod tests {
         assert_eq!(
             kinds("import math_utils"),
             vec![TokenKind::Import, TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn extern_is_an_implemented_keyword() {
+        assert_eq!(
+            kinds("extern fn kd_version() -> Int"),
+            vec![
+                TokenKind::Extern,
+                TokenKind::Fn,
+                TokenKind::Ident,
+                TokenKind::LParen,
+                TokenKind::RParen,
+                TokenKind::Arrow,
+                TokenKind::Ident,
+                TokenKind::Eof,
+            ]
         );
     }
 
