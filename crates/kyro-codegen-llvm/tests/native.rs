@@ -506,11 +506,14 @@ fn main() {
     b = set(b, 0, 100)
     print(b[0])
     print(b[1])
+    print(len(b))
+    let words = push([\"go\"], \"kyro\")
+    print(len(words))
 }
 ";
     assert_eq!(
         native_output(src, "kyro-native-arrays.exe"),
-        "10\n30\n60\n60\n100\n2\n".replace("\r\n", "\n")
+        "10\n30\n60\n60\n100\n2\n3\n2\n".replace("\r\n", "\n")
     );
 }
 

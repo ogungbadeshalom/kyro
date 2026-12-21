@@ -43,6 +43,7 @@ pub fn eval_builtin(
         ("floor", [Value::Float(v)]) => Value::Float(v.floor()),
         ("ceil", [Value::Float(v)]) => Value::Float(v.ceil()),
         ("len", [Value::Str(s)]) => Value::Int(s.chars().count() as i64),
+        ("len", [Value::Array(items)]) => Value::Int(items.len() as i64),
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

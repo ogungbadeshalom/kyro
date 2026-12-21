@@ -2838,6 +2838,21 @@ impl<'a> Checker<'a> {
             return Type::Unit;
         }
 
+        // `len` also accepts an `Array<T>` (element count). The String
+        // form falls through to the builtin table below.
+        if callee == "len" {
+            if let Some(Type::Array(_)) = arg_types.first() {
+                if args.len() != 1 {
+                    self.error(
+                        "E0300",
+                        format!("`len` expects 1 argument, found {}", args.len()),
+                        callee_span,
+                    );
+                }
+                return Type::Int;
+            }
+        }
+
         // Array builtins: element-type-generic. `push`/`set` return a NEW
         // array (value semantics — the input is untouched, like String `+`).
         if callee == "push" || callee == "set" {
@@ -4998,5 +5013,14 @@ fn main() {
     fn array_annotation_resolves() {
         let diags = check_src("fn main() {\nlet a: Array<Int> = [1, 2]\nprint(a[0])\n}");
         assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    #[test]
+    fn len_accepts_arrays() {
+        let diags = check_src("fn main() {\nlet a = [4, 5, 6]\nprint(len(a))\n}");
+        assert!(diags.is_empty(), "{diags:?}");
+        // Wrong arity still checked; wrong first-arg type is E0404.
+        assert_eq!(codes("fn main() {\nlet a = [1]\nlen(a, a)\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\nlen(3)\n}"), vec!["E0404"]);
     }
 }

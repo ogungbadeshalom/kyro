@@ -1,10 +1,11 @@
 # Project Status
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 13 — generics: complete.**
+**Milestone 15 — array `len`: complete** (M14 string builtins, M15 in one
+Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -216,6 +217,17 @@ input.
   annotations back onto un-annotated array `let`s so the IR keeps
   element types. Faithful across interpreter/IR/native (all three
   agree, including the out-of-bounds error).
+- String builtins (M14): `upper`/`lower`/`trim` (`String` -> `String`,
+  fresh results, ASCII) and `contains`/`starts_with`/`ends_with`
+  (`(String, String)` -> `Bool`), typed in the builtin table, implemented
+  in the interpreter/IR evaluator, and byte-compiled as LLVM runtime
+  helpers (ASCII fold loops, two-scan trim, `memcmp` searches).
+- Array `len` (M15): `len(arr: Array<T>) -> Int` — element count,
+  special-cased in the checker for arrays (String `len` unchanged),
+  IR result derived from the element code, and native codegen reads the
+  array header directly (`{len, elems[]}` layout). Exposed and fixed a
+  latent codegen bug: `String` array elements needed
+  `ptrtoint`/`inttoptr` at the helper store/read boundaries.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -323,8 +335,8 @@ standard library exists.`
 1. Continue the memory model as the language grows: drop order (ADR-0005)
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
-2. Grow the standard library beyond the string builtins (more string and
-   array helpers, more math, I/O beyond `print`); decide what deserves
-   builtin status versus user-land code.
+2. Grow the standard library beyond the string builtins and array `len`
+   (more string and array helpers, more math, I/O beyond `print`); decide
+   what deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

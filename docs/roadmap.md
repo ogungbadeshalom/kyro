@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -305,6 +305,26 @@ Acceptance evidence:
       (`kyro_desktop.lib`, path auto-discovered or `KYRO_DESKTOP_LIB`;
       `E0802` when missing). `kyro run` on an extern program fails cleanly
       with `E0954` — externs require `kyro build`.
+
+## Milestone 15 — Array `len` (Phase 8, second slice) (done)
+
+- [x] `len(arr: Array<T>) -> Int` — element count. The checker special-cases
+      `len` on arrays before the static builtin table (String `len` keeps its
+      table entry); arity is `E0300`, non-array non-string arguments are
+      `E0404`.
+- [x] Interpreter and IR evaluator implement it through the shared
+      `eval_builtin` helper; the IR validator derives the result type
+      (`Int`) from the array argument, bypassing the Str-only signature.
+- [x] Native codegen: arrays are `{ i64 len, elems... }`, so `len` compiles
+      to a load of the header field — no runtime call.
+- [x] Fixed a latent codegen bug the new test exposed: `String` array
+      elements are pointers, but the array helpers stored them into `i64`
+      slots without `ptrtoint`/`inttoptr` conversions at the store and
+      read-back boundaries (`__arr_new`, `__arr_get`, `push`, `set`).
+- [x] Tests at every layer: checker acceptance + arity/type errors, IR
+      faithfulness (interpreter and IR agree on `len` of pushed/set arrays,
+      including `String` elements), and a native output test with exact
+      expected text.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

@@ -248,6 +248,27 @@ fn validate_instruction(
                 validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
                 return;
             }
+            // `len` on an array: result is Int, the array argument stays
+            // unchecked (its static signature only covers the String form).
+            if callee == "len"
+                && args
+                    .first()
+                    .and_then(|arg| ctx.value_type(*arg))
+                    .map(|ty| matches!(ty, ValueType::Array(_)))
+                    .unwrap_or(false)
+            {
+                if args.len() != 1 {
+                    diagnostics.push(Diagnostic::error(
+                        "E0708",
+                        format!("`len` expects 1 argument(s), found {}", args.len()),
+                        *span,
+                    ));
+                }
+                for target in targets {
+                    check_value(ctx, *target, ValueType::Int, span, diagnostics);
+                }
+                return;
+            }
             match ctx.signatures.get(callee) {
                 None => diagnostics.push(Diagnostic::error(
                     "E0707",

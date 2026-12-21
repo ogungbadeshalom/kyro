@@ -1209,6 +1209,18 @@ fn emit_call(
             let _ = writeln!(out, "  {target_str} = call i64 @kyro_len(ptr {})", arg0(args));
             return;
         }
+        ("len", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // Array objects are { i64 len, elems... }; the count is the
+            // header slot.
+            let lenp = format!("%arrlenp{}", target.0);
+            let _ = writeln!(
+                out,
+                "  {lenp} = getelementptr inbounds i64, ptr {}, i64 0",
+                arg0(args)
+            );
+            let _ = writeln!(out, "  {target_str} = load i64, ptr {lenp}");
+            return;
+        }
         ("upper", 1) | ("lower", 1) | ("trim", 1) if arg0_ty == kyro_ir::ValueType::Str => {
             let helper = match callee {
                 "upper" => "kyro_str_upper",
@@ -1275,6 +1287,16 @@ fn emit_call(
                         let _ = writeln!(out, "  {wide} = zext i1 {} to i64", value_reg(*arg));
                         wide
                     }
+                    kyro_ir::ValueType::Str => {
+                        // A Str element is a ptr; slot width is i64.
+                        let raw = format!("%st{}.{}", target.0, index);
+                        let _ = writeln!(
+                            out,
+                            "  {raw} = ptrtoint ptr {} to i64",
+                            value_reg(*arg)
+                        );
+                        raw
+                    }
                     _ => value_reg(*arg),
                 };
                 let _ = writeln!(out, "  store i64 {}, ptr {}", value, slot);
@@ -1304,6 +1326,12 @@ fn emit_call(
                 kyro_ir::ValueType::Char => {
                     let _ = writeln!(out, "  {target_str} = trunc i64 {raw} to i8");
                 }
+                kyro_ir::ValueType::Str => {
+                    let _ = writeln!(
+                        out,
+                        "  {target_str} = inttoptr i64 {raw} to ptr"
+                    );
+                }
                 _ => {
                     let _ = writeln!(out, "  {target_str} = add i64 {raw}, 0");
                 }
@@ -1323,6 +1351,15 @@ fn emit_call(
                     let wide = format!("%pushw{}", target.0);
                     let _ = writeln!(out, "  {wide} = zext {} {} to i64", type_name(arg_ty), value_reg(args[1]));
                     wide
+                }
+                kyro_ir::ValueType::Str => {
+                    let raw = format!("%pushs{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {raw} = ptrtoint ptr {} to i64",
+                        value_reg(args[1])
+                    );
+                    raw
                 }
                 _ => value_reg(args[1]),
             };
@@ -1345,6 +1382,15 @@ fn emit_call(
                     let wide = format!("%setw{}", target.0);
                     let _ = writeln!(out, "  {wide} = zext {} {} to i64", type_name(arg_ty), value_reg(args[2]));
                     wide
+                }
+                kyro_ir::ValueType::Str => {
+                    let raw = format!("%sets{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {raw} = ptrtoint ptr {} to i64",
+                        value_reg(args[2])
+                    );
+                    raw
                 }
                 _ => value_reg(args[2]),
             };

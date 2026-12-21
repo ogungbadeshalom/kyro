@@ -385,6 +385,7 @@ Precedence from lowest to highest:
 | `ends_with(s: String, suffix: String) -> Bool` | Whether `s` ends with `suffix`. |
 | `push(arr: Array<T>, value: T) -> Array<T>` | A NEW array with `value` appended (value semantics: `arr` is untouched). |
 | `set(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with slot `index` replaced. Out-of-range `index` is a runtime error (`E0232`). |
+| `len(arr: Array<T>) -> Int` | Number of elements in `arr`. `len` on a `String` returns its character count. |
 
 Builtins are checked statically like user functions: arity violations are
 `E0300`, argument type violations are `E0404`, and redefining a builtin with
@@ -402,6 +403,7 @@ let a: Array<Int> = [10, 20, 30]   // literal; element type inferred from
 print(a[0])                        // index read: 10
 var b = push(a, 40)                // [10, 20, 30, 40] — a NEW array
 b = set(b, 0, 99)                  // [99, 20, 30, 40]
+print(len(b))                      // 4 (also works on strings)
 ```
 
 - **Value semantics**: arrays behave like every other Kyro value. `push` and

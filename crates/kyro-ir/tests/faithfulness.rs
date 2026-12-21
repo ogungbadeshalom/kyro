@@ -836,6 +836,9 @@ fn lowers_and_matches_array_push_set_len() {
         \x20   a = set(a, 1, 100)\n\
         \x20   print(a[1])\n\
         \x20   print(a[0])\n\
+        \x20   print(len(a))\n\
+        \x20   let words = push([\"x\"], \"yy\")\n\
+        \x20   print(len(words))\n\
         }",
     );
 }
