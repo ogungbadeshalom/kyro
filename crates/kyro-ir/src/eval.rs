@@ -235,6 +235,30 @@ impl<'a> Machine<'a> {
             return Ok(vec![Value::Unit]);
         }
 
+        // IR-only array builtins (lowered from literals/indexing):
+        // __arr_new builds the handle, __arr_get reads bounds-checked.
+        if callee == "__arr_new" {
+            return Ok(vec![Value::Array(std::rc::Rc::new(args))]);
+        }
+        if callee == "__arr_get" {
+            let (Value::Array(items), Value::Int(index)) = (&args[0], &args[1]) else {
+                return Err(Diagnostic::error(
+                    "E0233",
+                    format!("`{}` is not indexable; only arrays are", args[0].type_name()),
+                    span,
+                ));
+            };
+            let i = *index;
+            if i < 0 || i as usize >= items.len() {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("array index {i} out of bounds (length {})", items.len()),
+                    span,
+                ));
+            }
+            return Ok(vec![items[i as usize].clone()]);
+        }
+
         if let Some(value) = kyro_interpreter::eval_builtin(callee, &args, span)? {
             return Ok(vec![value]);
         }

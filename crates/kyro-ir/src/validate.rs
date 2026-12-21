@@ -219,6 +219,13 @@ fn validate_instruction(
             check_value(ctx, *target, operand_ty, span, diagnostics);
         }
         Instruction::Call { targets, callee, args, span } => {
+            // Array builtins derive their types from the arguments (they
+            // are element-generic; no static signature exists).
+            if callee == "__arr_new" || callee == "push" || callee == "set" || callee == "__arr_get"
+            {
+                validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
+                return;
+            }
             match ctx.signatures.get(callee) {
                 None => diagnostics.push(Diagnostic::error(
                     "E0707",
@@ -282,6 +289,75 @@ fn validate_instruction(
                 }
             }
         }
+    }
+}
+
+/// Validate an element-generic array builtin: the result type comes from
+/// the array argument's element code (`__arr_new` derives it from the
+/// first element). Bounds are a runtime check (E0232).
+fn validate_array_builtin(
+    ctx: &FnContext,
+    callee: &str,
+    targets: &[ValueId],
+    args: &[ValueId],
+    span: &Span,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let array_ty = match callee {
+        "__arr_new" => args
+            .first()
+            .and_then(|arg| ctx.value_type(*arg))
+            .map(|element| match element {
+                ValueType::Int => ValueType::Array(0),
+                ValueType::Float => ValueType::Array(1),
+                ValueType::Bool => ValueType::Array(2),
+                ValueType::Str => ValueType::Array(3),
+                ValueType::Char => ValueType::Array(4),
+                _ => ValueType::Array(0),
+            })
+            .unwrap_or(ValueType::Array(0)),
+        _ => args
+            .first()
+            .and_then(|arg| ctx.value_type(*arg))
+            .unwrap_or(ValueType::Array(0)),
+    };
+    let result = match callee {
+        "__arr_get" => match array_ty {
+            ValueType::Array(code) => kyro_interpreter::ARRAY_ELEMS[code],
+            _ => ValueType::Unit,
+        },
+        _ => array_ty,
+    };
+    let expected_args = match callee {
+        "__arr_new" => args.len(), // any count
+        "push" => 2,
+        "set" => 3,
+        _ => 2,
+    };
+    if callee != "__arr_new" && args.len() != expected_args {
+        diagnostics.push(Diagnostic::error(
+            "E0708",
+            format!("`{callee}` expects {expected_args} argument(s), found {}", args.len()),
+            *span,
+        ));
+    }
+    // The array argument must be an array.
+    if callee != "__arr_new" {
+        if let Some(arg_ty) = args.first().and_then(|arg| ctx.value_type(*arg)) {
+            if !matches!(arg_ty, ValueType::Array(_)) {
+                diagnostics.push(Diagnostic::error(
+                    "E0706",
+                    format!(
+                        "first argument of `{callee}` must be an array, found `{}`",
+                        arg_ty.name()
+                    ),
+                    *span,
+                ));
+            }
+        }
+    }
+    for target in targets {
+        check_value(ctx, *target, result, span, diagnostics);
     }
 }
 

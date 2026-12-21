@@ -376,10 +376,38 @@ Precedence from lowest to highest:
 | `floor(x: Float) -> Float` | Largest integer value not greater than `x`, as a `Float`. |
 | `ceil(x: Float) -> Float` | Smallest integer value not less than `x`, as a `Float`. |
 | `len(s: String) -> Int` | Number of characters in `s`. |
+| `push(arr: Array<T>, value: T) -> Array<T>` | A NEW array with `value` appended (value semantics: `arr` is untouched). |
+| `set(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with slot `index` replaced. Out-of-range `index` is a runtime error (`E0232`). |
 
 Builtins are checked statically like user functions: arity violations are
 `E0300`, argument type violations are `E0404`, and redefining a builtin with
 `fn` is `E0302`.
+
+## 9.1 Arrays (collections)
+
+`Array<T>` is a dynamic, growable sequence of a built-in value type
+(`Int`, `Float`, `Bool`, `String`, or `Char` — struct/enum elements are not
+supported yet).
+
+```kyro
+let a: Array<Int> = [10, 20, 30]   // literal; element type inferred from
+                                   // the elements when not annotated
+print(a[0])                        // index read: 10
+var b = push(a, 40)                // [10, 20, 30, 40] — a NEW array
+b = set(b, 0, 99)                  // [99, 20, 30, 40]
+```
+
+- **Value semantics**: arrays behave like every other Kyro value. `push` and
+  `set` return a new array; the input is never modified. Assigning an array
+  to another variable copies the handle; observable behavior is as if the
+  whole sequence were copied.
+- **Element typing**: all elements of a literal must share one element type
+  (`E0231`); only built-in value types may be elements (`E0230` for an
+  empty literal with no annotation, `E0231` for mixed elements).
+- **Indexing**: `arr[i]` requires an `Int` index (`E0400` otherwise) and
+  checks bounds at runtime — out of range is `E0232`, matching the
+  interpreter and native code.
+- **Only `Array<T>` reads index**: other types are not indexable (`E0233`).
 
 Values print as: `Int` in decimal; `Float` in shortest round-trip form without
 a forced `.0` (`1.0` prints as `1`); `Bool` as `true`/`false`; `String`
@@ -539,7 +567,10 @@ plain enums and the match expression as of Milestone 10a; enum payloads
 (constructors, pattern bindings) as of Milestone 10b; match guards as of
 Milestone 10.1; methods (`impl` blocks, desugared `Type__method`) as of
 Milestone 11; modules and imports as of Milestone 12; generics (functions,
-structs, enums; monomorphized at call sites) as of Milestone 13. Not yet:
-selective imports, qualified names (`mod::item`), `pub`, packages.)
+structs, enums; monomorphized at call sites) as of Milestone 13; FFI as of
+Desktop Phase 0 (`extern fn`); dynamic arrays (`Array<T>`, literals,
+indexing, `push`/`set` with value semantics) as of the collections
+milestone. Not yet: arrays of structs/enums, slices, selective imports,
+qualified names (`mod::item`), `pub`, packages.)
 
 See [roadmap.md](roadmap.md).

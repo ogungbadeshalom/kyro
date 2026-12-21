@@ -388,6 +388,17 @@ pub enum ExprKind {
         arms: Vec<MatchArm>,
         span: Span,
     },
+    /// Array literal: `[1, 2, 3]`.
+    Array {
+        elements: Vec<Expr>,
+        span: Span,
+    },
+    /// Index read: `arr[i]`.
+    Index {
+        target: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
     /// Method call: `receiver.method(args)` (M11).
     MethodCall {
         receiver: Box<Expr>,
@@ -439,6 +450,8 @@ impl ExprKind {
             | ExprKind::StructLiteral { span, .. }
             | ExprKind::Constructor { span, .. }
             | ExprKind::Match { span, .. }
+            | ExprKind::Array { span, .. }
+            | ExprKind::Index { span, .. }
             | ExprKind::MethodCall { span, .. }
             | ExprKind::Group { span, .. } => *span,
             ExprKind::FieldAssign { span, .. } => *span,

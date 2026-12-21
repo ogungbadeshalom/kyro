@@ -23,7 +23,7 @@ use kyro_interpreter::Value;
 pub mod eval;
 pub mod validate;
 
-pub use kyro_interpreter::ValueType;
+pub use kyro_interpreter::{ARRAY_ELEMS, ValueType};
 pub use validate::validate;
 pub use eval::run;
 
@@ -57,6 +57,10 @@ impl Constant {
             ValueType::Str => Constant::Str(String::new()),
             ValueType::Char => Constant::Char('\0'),
             ValueType::Unit => Constant::Unit,
+            // Arrays have no literal zero: an empty array handle. Lowering
+            // never emits this (the checker rejects uninitialized arrays);
+            // it exists to keep `zero` total.
+            ValueType::Array(_) => Constant::Int(0),
         }
     }
 
@@ -392,6 +396,9 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
     signatures.insert("chr".to_string(), vec![ValueType::Char]);
+    // Array builtins are element-generic: their result types are derived at
+    // lowering/validation time from the array argument's element code, so
+    // no static signature is registered (the validator special-cases them).
     // Extern (host) functions: their signature registers like any other
     // callee, and the module records it for codegen.
     let mut externs = Vec::new();
@@ -1512,8 +1519,40 @@ impl<'a> Lowerer<'a> {
                         return targets[targets.len() - 1];
                     }
                 }
-                // Expand struct arguments: a struct-typed parameter expects
-                // one argument per field, in field order.
+                // Array builtins are element-generic: derive the result
+                // type from the arguments the same way the validator does.
+                // (All arguments lower normally — no struct expansion.)
+                if callee == "__arr_new" || callee == "push" || callee == "set" {
+                    let mut arg_ids: Vec<ValueId> = Vec::new();
+                    for arg in args {
+                        arg_ids.push(self.lower_expr(arg));
+                    }
+                    let array_ty = if callee == "__arr_new" {
+                        let element = arg_ids
+                            .first()
+                            .map(|id| self.builder.value_type(*id))
+                            .unwrap_or(ValueType::Int);
+                        ValueType::Array(
+                            ARRAY_ELEMS
+                                .iter()
+                                .position(|elem| *elem == element)
+                                .unwrap_or(0),
+                        )
+                    } else {
+                        arg_ids
+                            .first()
+                            .map(|id| self.builder.value_type(*id))
+                            .unwrap_or(ValueType::Array(0))
+                    };
+                    let targets = self.builder.call(
+                        callee,
+                        arg_ids,
+                        vec![array_ty],
+                        *callee_span,
+                    );
+                    self.last_call_targets = targets.clone();
+                    return targets[0];
+                }
                 let mut arg_ids: Vec<ValueId> = Vec::new();
                 let expected = self.fn_params.get(callee);
                 for (arg, kind) in args.iter().zip(expected.unwrap_or(&Vec::new())) {
@@ -1693,6 +1732,46 @@ impl<'a> Lowerer<'a> {
                 value_id
             }
             ExprKind::Group { inner, .. } => self.lower_expr(inner),
+            // Array literal: a builtin call `__arr_new`, one argument per
+            // element, one Array handle out. The result's element code comes
+            // from the first element's type (the checker enforced agreement).
+            ExprKind::Array { elements, span } => {
+                let mut arg_ids = Vec::with_capacity(elements.len());
+                for element in elements {
+                    arg_ids.push(self.lower_expr(element));
+                }
+                let element = arg_ids
+                    .first()
+                    .map(|id| self.builder.value_type(*id))
+                    .unwrap_or(kyro_interpreter::ValueType::Int);
+                let code = ARRAY_ELEMS
+                    .iter()
+                    .position(|elem| *elem == element)
+                    .unwrap_or(0);
+                let targets = self.builder.call(
+                    "__arr_new",
+                    arg_ids,
+                    vec![ValueType::Array(code)],
+                    *span,
+                );
+                self.last_call_targets = targets.clone();
+                targets[0]
+            }
+            // Index read `arr[i]`: a builtin call `__arr_get(arr, i)`; the
+            // element type comes from the array value's element code.
+            ExprKind::Index { target, index, span } => {
+                let arr = self.lower_expr(target);
+                let i = self.lower_expr(index);
+                let element = match self.builder.value_type(arr) {
+                    ValueType::Array(code) => ARRAY_ELEMS[code],
+                    _ => ValueType::Unit,
+                };
+                let targets = self
+                    .builder
+                    .call("__arr_get", vec![arr, i], vec![element], *span);
+                self.last_call_targets = targets.clone();
+                targets[0]
+            }
             // Variant constructors come through Ident/Call for plain enums;
             // the dedicated Constructor node is reserved for M10b payloads.
             ExprKind::Constructor { enum_name, .. } => {

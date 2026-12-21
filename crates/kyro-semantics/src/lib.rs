@@ -27,6 +27,17 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("chr", &[Type::Int], Type::Char),
 ];
 
+/// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
+pub const ARRAY_ELEMS: &[Type] = &[Type::Int, Type::Float, Type::Bool, Type::String, Type::Char];
+
+/// The `Type::Array` payload code for an element type.
+pub fn array_code(ty: Type) -> usize {
+    ARRAY_ELEMS
+        .iter()
+        .position(|elem| *elem == ty)
+        .expect("array element types are constrained to ARRAY_ELEMS")
+}
+
 pub fn builtin_signature(name: &str) -> Option<(&'static [Type], Type)> {
     BUILTINS
         .iter()
@@ -47,6 +58,10 @@ pub enum Type {
     Struct(usize),
     /// A user-declared enum; the index points into the checker's enum table.
     Enum(usize),
+    /// A dynamic array `Array<T>` (collections). The payload is the element
+    /// type encoded as `ARRAY_CODES` index 0..ARRAY_ELEMS.len() — elements
+    /// are the built-in value types only.
+    Array(usize),
     /// Error recovery only: the type could not be determined because an error
     /// was already reported. Compatible with everything, suppresses cascades.
     Unknown,
@@ -75,6 +90,7 @@ impl Type {
             Type::Unit => "Unit",
             Type::Struct(_) => "struct",
             Type::Enum(_) => "enum",
+            Type::Array(_) => "array",
             Type::Unknown => "unknown",
         }
     }
@@ -103,7 +119,11 @@ impl Type {
             Type::Char => "Char".to_string(),
             Type::Unit => "Unit".to_string(),
             Type::Struct(i) => tables.0[i].name.clone(),
-            Type::Enum(i) => tables.1[i].name.clone(),            Type::Unknown => "Unknown".to_string(),
+            Type::Enum(i) => tables.1[i].name.clone(),
+            // `Array__Int`-style: mangled like a generic instantiation so
+            // array-handling fns are uniquely named per element type.
+            Type::Array(code) => format!("Array__{}", ARRAY_ELEMS[code].mangled(tables)),
+            Type::Unknown => "Unknown".to_string(),
         }
     }
 }
@@ -145,6 +165,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         substitution: HashMap::new(),
         rewrites: HashMap::new(),
         bare_variant_rewrites: Vec::new(),
+        let_types: HashMap::new(),
         current_function: String::new(),
         current_return: Type::Unit,
         loop_depth: 0,
@@ -419,6 +440,11 @@ struct Checker<'a> {
     /// variant index). Materialization rewrites these idents to the
     /// instantiation's mangled variant name.
     bare_variant_rewrites: Vec<(String, Span, usize, usize)>,
+    /// Inferred types of un-annotated `let` bindings, keyed by (enclosing
+    /// function context, let span start, end, file). Materialization writes
+    /// these back as annotations so the IR derives element-typed slots
+    /// (needed for array values: `let x = arr[0]`, `= push(...)`, `= set(...)`).
+    let_types: HashMap<(String, usize, usize, u32), Type>,
     current_function: String,
     current_return: Type,
     /// How many `while` bodies the checker is inside; `break`/`continue`
@@ -1153,6 +1179,26 @@ impl<'a> Checker<'a> {
         if let Some(concrete) = self.substitution.get(annotated.name.as_str()) {
             return *concrete;
         }
+        // `Array<T>`: the parser folds the element name into the annotation.
+        if let Some(element) = annotated
+            .name
+            .strip_prefix("Array<")
+            .and_then(|rest| rest.strip_suffix('>'))
+        {
+            let code = match Type::from_name(element) {
+                Some(ty) => array_code(ty),
+                None => {
+                    self.error_with_help(
+                        "E0406",
+                        format!("unknown array element type `{element}`"),
+                        annotated.span,
+                        "array elements are `Int`, `Float`, `Bool`, `String`, or `Char`",
+                    );
+                    return Type::Unknown;
+                }
+            };
+            return Type::Array(code);
+        }
         if let Some(index) = self
             .struct_table
             .iter()
@@ -1492,6 +1538,21 @@ impl<'a> Checker<'a> {
                     }
                     None => value_ty,
                 };
+                // Record the inferred type so materialization can write it
+                // back as an annotation: the IR derives slot types from
+                // annotations, and an un-annotated `let x = arr[0]` (or
+                // `= push(...)`) would otherwise lose the element type.
+                // Only arrays: every other inferred type already resolves
+                // correctly in the IR (values carry their types), and a
+                // struct/enum name annotation would collide with the IR's
+                // by-name resolution.
+                if ty.is_none() && matches!(binding_ty, Type::Array(_)) {
+                    let span = statement.span();
+                    self.let_types.insert(
+                        (self.current_function.clone(), span.start, span.end, span.file),
+                        binding_ty,
+                    );
+                }
                 self.declare(
                     name,
                     Binding {
@@ -1841,6 +1902,10 @@ impl<'a> Checker<'a> {
                 Type::Unit
             }
             ExprKind::Match { target, arms, span } => self.check_match(target, arms, *span),
+            ExprKind::Array { elements, span } => self.check_array_literal(elements, *span),
+            ExprKind::Index { target, index, span } => {
+                self.check_index(target, index, *span)
+            }
             ExprKind::MethodCall {
                 receiver,
                 method,
@@ -2242,6 +2307,87 @@ impl<'a> Checker<'a> {
                 self.error(
                     "E0214",
                     format!("`{}` has no fields; only struct values do", other.name()),
+                    span,
+                );
+                Type::Unknown
+            }
+        }
+    }
+
+    /// Array literal `[a, b, c]`: every element must share one element
+    /// type from `ARRAY_ELEMS`. Empty literals need an annotation — the
+    /// let annotation supplies it (an un-annotated empty literal is E0230).
+    fn check_array_literal(&mut self, elements: &[Expr], span: Span) -> Type {
+        let mut code: Option<usize> = None;
+        for element in elements {
+            let ty = self.check_expr(element);
+            if ty.is_unknown() {
+                continue;
+            }
+            let this = match ARRAY_ELEMS.iter().position(|elem| *elem == ty) {
+                Some(code) => code,
+                None => {
+                    self.error(
+                        "E0230",
+                        format!(
+                            "array elements must be Int, Float, Bool, String, or Char — found `{}`",
+                            ty.name()
+                        ),
+                        span,
+                    );
+                    return Type::Unknown;
+                }
+            };
+            match code {
+                None => code = Some(this),
+                Some(existing) if existing != this => {
+                    self.error(
+                        "E0231",
+                        format!(
+                            "array elements have inconsistent types: `{}` and `{}`",
+                            ARRAY_ELEMS[existing].name(),
+                            ARRAY_ELEMS[this].name()
+                        ),
+                        span,
+                    );
+                    return Type::Unknown;
+                }
+                _ => {}
+            }
+        }
+        match code {
+            Some(code) => Type::Array(code),
+            None => {
+                self.error_with_help(
+                    "E0230",
+                    "cannot infer the element type of an empty array literal",
+                    span,
+                    "add an annotation: `let a: Array<Int> = []`",
+                );
+                Type::Unknown
+            }
+        }
+    }
+
+    /// Index read `arr[i]`: the target must be an array, the index an Int;
+    /// bounds are a runtime check (E0232 at runtime).
+    fn check_index(&mut self, target: &Expr, index: &Expr, span: Span) -> Type {
+        let target_ty = self.check_expr(target);
+        let index_ty = self.check_expr(index);
+        if !index_ty.is_unknown() && index_ty != Type::Int {
+            self.error(
+                "E0400",
+                format!("array index must be `Int`, found `{}`", index_ty.name()),
+                span,
+            );
+        }
+        match target_ty {
+            Type::Array(code) => ARRAY_ELEMS[code],
+            Type::Unknown => Type::Unknown,
+            other => {
+                self.error(
+                    "E0233",
+                    format!("`{}` is not indexable; only arrays are", other.name()),
                     span,
                 );
                 Type::Unknown
@@ -2686,6 +2832,12 @@ impl<'a> Checker<'a> {
             return Type::Unit;
         }
 
+        // Array builtins: element-type-generic. `push`/`set` return a NEW
+        // array (value semantics — the input is untouched, like String `+`).
+        if callee == "push" || callee == "set" {
+            return self.check_array_builtin(callee, callee_span, args, &arg_types);
+        }
+
         if let Some((params, ret)) = builtin_signature(callee) {
             if args.len() != params.len() {
                 self.error(
@@ -2758,6 +2910,60 @@ impl<'a> Checker<'a> {
         }
 
         signature.ret
+    }
+
+    /// `push(arr, x) -> Array<T>` / `set(arr, i, x) -> Array<T>`: the
+    /// array argument fixes the element type; the element argument must
+    /// match it. The result is a new array (value semantics).
+    fn check_array_builtin(
+        &mut self,
+        callee: &str,
+        callee_span: Span,
+        args: &[Expr],
+        arg_types: &[Type],
+    ) -> Type {
+        let expected = if callee == "push" { 2 } else { 3 };
+        if args.len() != expected {
+            self.error(
+                "E0300",
+                format!("`{callee}` expects {expected} argument(s), found {}", args.len()),
+                callee_span,
+            );
+            return Type::Unknown;
+        }
+        let arr_ty = arg_types[0];
+        let Type::Array(code) = arr_ty else {
+            if !arr_ty.is_unknown() {
+                self.error(
+                    "E0233",
+                    format!("first argument of `{callee}` must be an array, found `{}`", arr_ty.name()),
+                    args[0].span(),
+                );
+            }
+            return Type::Unknown;
+        };
+        let element = ARRAY_ELEMS[code];
+        let value_index = if callee == "push" { 1 } else { 2 };
+        let value_ty = arg_types[value_index];
+        if !value_ty.is_unknown() && !compatible(element, value_ty) {
+            self.error(
+                "E0404",
+                format!(
+                    "element argument of `{callee}` expects `{}`, found `{}`",
+                    element.name(),
+                    value_ty.name()
+                ),
+                args[value_index].span(),
+            );
+        }
+        if callee == "set" && !arg_types[1].is_unknown() && arg_types[1] != Type::Int {
+            self.error(
+                "E0400",
+                format!("array index must be `Int`, found `{}`", arg_types[1].name()),
+                args[1].span(),
+            );
+        }
+        arr_ty
     }
 
     /// `recv.method(args)`: the receiver must be a struct or enum, the
@@ -2970,6 +3176,7 @@ fn type_expr_name(ty: Type, tables: (&[StructInfo], &[EnumInfo])) -> String {
     match ty {
         Type::Struct(index) => tables.0[index].name.clone(),
         Type::Enum(index) => tables.1[index].name.clone(),
+        Type::Array(code) => format!("Array<{}>", ARRAY_ELEMS[code].name()),
         _ => ty.name().to_string(),
     }
 }
@@ -3067,6 +3274,15 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Field { target, .. } => self.rewrite_expr(target, context),
+            ExprKind::Array { elements, .. } => {
+                for element in elements {
+                    self.rewrite_expr(element, context);
+                }
+            }
+            ExprKind::Index { target, index, .. } => {
+                self.rewrite_expr(target, context);
+                self.rewrite_expr(index, context);
+            }
             ExprKind::StructLiteral { struct_name, struct_span, fields, .. } => {
                 if let Some(rewritten) = self.rewrite_at(context, struct_span) {
                     struct_name.clone_from(rewritten);
@@ -3111,6 +3327,78 @@ impl Checker<'_> {
             ty.name = type_expr_name(*concrete, (&self.struct_table, &self.enum_table));
         }
     }
+
+    /// Write inferred types back as annotations on un-annotated `let`s.
+    /// The IR derives slot types from annotations, so an array-valued
+    /// `let x = arr[0]` must carry `Array<...>` into lowering.
+    fn backfill_let_types(&self, block: &mut Block, context: &str) {
+        for statement in &mut block.statements {
+            match statement {
+                Stmt::Let { ty, value, span, .. } => {
+                    if ty.is_none() {
+                        if let Some(inferred) = self
+                            .let_types
+                            .get(&(context.to_string(), span.start, span.end, span.file))
+                        {
+                            ty.replace(TypeExpr {
+                                name: type_expr_name(
+                                    *inferred,
+                                    (&self.struct_table, &self.enum_table),
+                                ),
+                                span: *span,
+                            });
+                        }
+                    }
+                    self.backfill_let_types_in_value(value, context);
+                }
+                Stmt::Assign { value, .. } => self.backfill_let_types_in_value(value, context),
+                Stmt::Expr(expr) => self.backfill_let_types_in_value(expr, context),
+                Stmt::Return { value: Some(value), .. } => {
+                    self.backfill_let_types_in_value(value, context)
+                }
+                Stmt::If { condition, then_block, else_branch, .. } => {
+                    self.backfill_let_types_in_value(condition, context);
+                    self.backfill_let_types(then_block, context);
+                    match else_branch {
+                        Some(ElseBranch::Block(block)) => self.backfill_let_types(block, context),
+                        Some(ElseBranch::If(nested)) => self.backfill_nested_if(nested, context),
+                        None => {}
+                    }
+                }
+                Stmt::While { condition, body, .. } => {
+                    self.backfill_let_types_in_value(condition, context);
+                    self.backfill_let_types(body, context);
+                }
+                Stmt::For { start, end, body, .. } => {
+                    self.backfill_let_types_in_value(start, context);
+                    self.backfill_let_types_in_value(end, context);
+                    self.backfill_let_types(body, context);
+                }
+                Stmt::Loop { body, .. } => self.backfill_let_types(body, context),
+                _ => {}
+            }
+        }
+    }
+
+    /// An else-if chain nests `Stmt::If` inside `ElseBranch::If`: recurse
+    /// through its condition/blocks directly.
+    fn backfill_nested_if(&self, nested: &mut Stmt, context: &str) {
+        if let Stmt::If { condition, then_block, else_branch, .. } = nested {
+            self.backfill_let_types_in_value(condition, context);
+            self.backfill_let_types(then_block, context);
+            match else_branch {
+                Some(ElseBranch::Block(block)) => self.backfill_let_types(block, context),
+                Some(ElseBranch::If(deeper)) => self.backfill_nested_if(deeper, context),
+                None => {}
+            }
+        }
+    }
+
+    /// Statements never nest inside expressions in Kyro except through
+    /// `match` arms (handled by check-time recursion into the same Block
+    /// structures) — so expression-level backfill walks only `match` arms'
+    /// bodies, which arrive as `Block`s here.
+    fn backfill_let_types_in_value(&self, _expr: &mut Expr, _context: &str) {}
 
     /// Build the concrete program the rest of the pipeline consumes:
     /// generic declarations dropped, instantiations appended under their
@@ -3207,6 +3495,7 @@ impl Checker<'_> {
                 self.rewrite_type_expr_name(return_type, substitution);
             }
             self.rewrite_body(&mut decl.body, mangled);
+            self.backfill_let_types(&mut decl.body, mangled);
             materialized.functions.push(decl);
         }
 
@@ -3216,6 +3505,8 @@ impl Checker<'_> {
         // pass over everything is safe.
         for function in &mut materialized.functions {
             self.rewrite_body(&mut function.body, &function.name);
+            // Inferred let annotations (arrays: `let x = arr[0]`).
+            self.backfill_let_types(&mut function.body, &function.name);
         }
 
         // Impl methods: their bodies were checked and their rewrites were
@@ -3224,6 +3515,7 @@ impl Checker<'_> {
             for method in &mut impl_block.methods {
                 let desugared = format!("{}__{}", impl_block.type_name, method.name);
                 self.rewrite_body(&mut method.body, &desugared);
+                self.backfill_let_types(&mut method.body, &desugared);
             }
         }
 
@@ -3390,6 +3682,7 @@ pub fn check_and_lower_program(program: &Program) -> (Vec<Diagnostic>, Program) 
         substitution: HashMap::new(),
         rewrites: HashMap::new(),
         bare_variant_rewrites: Vec::new(),
+        let_types: HashMap::new(),
         current_function: String::new(),
         current_return: Type::Unit,
         loop_depth: 0,
@@ -4687,5 +4980,11 @@ fn main() {
         let printed = format!("{:?}", main.body);
         assert!(printed.contains("Option__Int__Some"), "body: {printed}");
         assert!(printed.contains("Option__Int__None"), "body: {printed}");
+    }
+
+    #[test]
+    fn array_annotation_resolves() {
+        let diags = check_src("fn main() {\nlet a: Array<Int> = [1, 2]\nprint(a[0])\n}");
+        assert!(diags.is_empty(), "{diags:?}");
     }
 }

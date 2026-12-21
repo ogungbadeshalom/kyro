@@ -53,6 +53,24 @@ pub fn eval_builtin(
                 ))
             }
         },
+        ("push", [Value::Array(items), value]) => {
+            let mut next: Vec<Value> = items.as_ref().clone();
+            next.push(value.clone());
+            Value::Array(std::rc::Rc::new(next))
+        }
+        ("set", [Value::Array(items), Value::Int(index), value]) => {
+            let i = *index;
+            if i < 0 || i as usize >= items.len() {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("array index {i} out of bounds (length {})", items.len()),
+                    span,
+                ));
+            }
+            let mut next: Vec<Value> = items.as_ref().clone();
+            next[i as usize] = value.clone();
+            Value::Array(std::rc::Rc::new(next))
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -72,6 +90,9 @@ pub enum Value {
     /// The variant index follows declaration order; payloads hold only the
     /// active variant's values.
     Enum(usize, usize, Vec<Value>),
+    /// A dynamic array. Value semantics via copy-on-write: `push`/`set`
+    /// build a new Vec, sharing is invisible to Kyro code.
+    Array(std::rc::Rc<Vec<Value>>),
 }
 
 impl Value {
@@ -85,6 +106,7 @@ impl Value {
             Value::Char(_) => "Char",
             Value::Struct(_) => "struct",
             Value::Enum(..) => "enum",
+            Value::Array(_) => "array",
         }
     }
 
@@ -98,8 +120,18 @@ impl Value {
             Value::Char(v) => v.to_string(),
             Value::Struct(_) => "()".to_string(),
             Value::Enum(..) => "()".to_string(),
+            Value::Array(_) => "()".to_string(),
         }
     }
+}
+
+/// The `ValueType::Array` element code of an interpreter array value.
+fn array_code_of_items(items: &[Value]) -> usize {
+    items
+        .first()
+        .map(ValueType::of)
+        .and_then(|ty| ARRAY_ELEMS.iter().position(|elem| *elem == ty))
+        .unwrap_or(0) // empty arrays: code is unobservable
 }
 
 pub struct RunOutput {
@@ -116,7 +148,22 @@ pub enum ValueType {
     Bool,
     Str,
     Char,
+    /// A dynamic array handle (`Array<T>`). The payload is the element
+    /// code: 0=Int, 1=Float, 2=Bool, 3=Str, 4=Char (the same order as the
+    /// checker's table). The element type drives validator checks and the
+    /// interpreter's read type; native code treats arrays as opaque.
+    Array(usize),
 }
+
+/// IR-side element table for `ValueType::Array(code)`; mirrors the
+/// checker's `ARRAY_ELEMS`.
+pub const ARRAY_ELEMS: &[ValueType] = &[
+    ValueType::Int,
+    ValueType::Float,
+    ValueType::Bool,
+    ValueType::Str,
+    ValueType::Char,
+];
 
 impl ValueType {
     pub fn of(value: &Value) -> ValueType {
@@ -129,6 +176,7 @@ impl ValueType {
             Value::Char(_) => ValueType::Char,
             Value::Struct(_) => ValueType::Unit, // structs are flattened in IR
             Value::Enum(..) => ValueType::Unit, // enums are flattened in IR
+            Value::Array(items) => ValueType::Array(array_code_of_items(items)),
         }
     }
 
@@ -140,6 +188,7 @@ impl ValueType {
             ValueType::Bool => "Bool",
             ValueType::Str => "String",
             ValueType::Char => "Char",
+            ValueType::Array(_) => "Array",
         }
     }
 
@@ -151,6 +200,20 @@ impl ValueType {
             "String" => ValueType::Str,
             "Char" => ValueType::Char,
             "Unit" => ValueType::Unit,
+            // `Array<Int>` — the parser folds the element type into the
+            // annotation; `Array` bare (unknown element) never type-checks.
+            n if n.starts_with("Array<") => {
+                let element = n[6..n.len() - 1].trim();
+                let code = match element {
+                    "Int" => 0,
+                    "Float" => 1,
+                    "Bool" => 2,
+                    "String" => 3,
+                    "Char" => 4,
+                    _ => return None,
+                };
+                ValueType::Array(code)
+            }
             _ => return None,
         })
     }
@@ -791,6 +854,34 @@ impl<'a> Interpreter<'a> {
                 }
             }
             ExprKind::Group { inner, .. } => self.expression(inner),
+            ExprKind::Array { elements, .. } => {
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements {
+                    values.push(self.expression(element)?);
+                }
+                Ok(Value::Array(std::rc::Rc::new(values)))
+            }
+            ExprKind::Index { target, index, span } => {
+                let array = self.expression(target)?;
+                let index = self.expression(index)?;
+                match (array, index) {
+                    (Value::Array(items), Value::Int(i)) => {
+                        if i < 0 || i as usize >= items.len() {
+                            return Err(Diagnostic::error(
+                                "E0232",
+                                format!("array index {i} out of bounds (length {})", items.len()),
+                                *span,
+                            ));
+                        }
+                        Ok(items[i as usize].clone())
+                    }
+                    (other, _) => Err(Diagnostic::error(
+                        "E0233",
+                        format!("`{}` is not indexable; only arrays are", other.type_name()),
+                        *span,
+                    )),
+                }
+            }
             ExprKind::Match { target, arms, .. } => {
                 let value = self.expression(target)?;
                 let (enum_type, variant_index, payloads) = match value {
@@ -1028,7 +1119,20 @@ impl<'a> Interpreter<'a> {
         }
         let type_matches = value.type_name() == ty.name
             || (self.struct_names.contains(&ty.name) && matches!(value, Value::Struct(_)))
-            || (enum_names.contains(&ty.name) && matches!(value, Value::Enum(..)));
+            || (enum_names.contains(&ty.name) && matches!(value, Value::Enum(..)))
+            // `Array<T>`: the value must be an array whose elements all
+            // match the annotated element type.
+            || (ty.name.starts_with("Array<")
+                && matches!(value, Value::Array(_))
+                && {
+                    let element_name = &ty.name[6..ty.name.len() - 1];
+                    match value {
+                        Value::Array(items) => items.iter().all(|item| {
+                            item.type_name() == element_name
+                        }),
+                        _ => true,
+                    }
+                });
         if !type_matches {
             return Err(Diagnostic::error(
                 "E0404",
@@ -1205,6 +1309,12 @@ fn division_by_zero(span: Span) -> Diagnostic {
 
 fn is_known_type(name: &str) -> bool {
     matches!(name, "Int" | "Float" | "Bool" | "String" | "Char" | "Unit")
+        // `Array<T>`: known when the element type is (the runtime check
+        // verifies the value against the element type below).
+        || name.strip_prefix("Array<")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .map(is_known_type)
+            .unwrap_or(false)
 }
 
 fn value_span(statement: &Stmt) -> Span {

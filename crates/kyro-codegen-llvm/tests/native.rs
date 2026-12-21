@@ -474,6 +474,40 @@ fn main() {
 }
 
 #[test]
+fn builds_arrays_native() {
+    // Collections: literals, indexing, push/set (value semantics), and
+    // out-of-bounds behavior live in the native runtime helpers.
+    let src = "\
+fn sum(items: Array<Int>) -> Int {
+    var total = 0
+    var i = 0
+    while i < 3 {
+        total = total + items[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn main() {
+    let a: Array<Int> = [10, 20, 30]
+    print(a[0])
+    print(a[2])
+    print(sum(a))
+    var b: Array<Int> = [1, 2]
+    b = push(b, sum(a))
+    print(b[2])
+    b = set(b, 0, 100)
+    print(b[0])
+    print(b[1])
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrays.exe"),
+        "10\n30\n60\n60\n100\n2\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

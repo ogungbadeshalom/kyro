@@ -196,6 +196,21 @@ input.
   message boxes (`kd_alert`). `examples/viewer` — the exit-criterion
   app — opens a real file dialog and renders the chosen file line by
   line (verified end-to-end with synthetic-message automation).
+- Collections (dynamic arrays): `Array<T>` for the five built-in element
+  types, with `[a, b, c]` literals, `arr[i]` index reads (bounds-checked,
+  runtime `E0232`), and value-semantics `push`/`set` builtins that return
+  a new array (the input is never mutated — same model as String `+`).
+  Implemented across every layer: parser (`Array<T>` annotations folded
+  to one name, `[...]` literals, `[i]` postfix), checker (`Type::Array`
+  element codes, E0230/E0231/E0232/E0233), IR (`ValueType::Array(code)`
+  opaque handle, `__arr_new`/`__arr_get` builtin lowering with
+  element-type derivation, validator special cases), interpreter
+  (copy-on-write `Value::Array`), and native codegen (runtime helpers
+  `kyro_arr_new/get/push/set` over a `{len, elems[]}` malloc'd object;
+  out-of-bounds reports E0232 and traps). Checker writes inferred
+  annotations back onto un-annotated array `let`s so the IR keeps
+  element types. Faithful across interpreter/IR/native (all three
+  agree, including the out-of-bounds error).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -213,9 +228,9 @@ kyro-desktop repo.
 - Nested struct fields; struct methods that mutate through `self`
   (`self` is a field-wise copy); associated functions without a receiver;
   `Self` keyword.
-- Arrays, tuples, slices, selective imports, qualified names (`mod::item`),
-  `pub`, packages, generic bounds/traits and generic `impl` blocks,
-  closures, block comments.
+- Arrays of structs/enums, tuples, slices, selective imports, qualified
+  names (`mod::item`), `pub`, packages, generic bounds/traits and generic
+  `impl` blocks, closures, block comments.
 - Standard library, concurrency, FFI, package manager, formatter, test
   runner, LSP.
 - PGO profile (deferred — needs a two-phase driver and real programs).

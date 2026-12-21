@@ -800,3 +800,65 @@ fn lowers_and_matches_string_comparison() {
         }",
     );
 }
+#[test]
+fn lowers_and_matches_array_literals_and_indexing() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a: Array<Int> = [10, 20, 30]\n\
+        \x20   print(a[0])\n\
+        \x20   print(a[2])\n\
+        \x20   let words: Array<String> = [\"alpha\", \"beta\"]\n\
+        \x20   print(words[1])\n\
+        \x20   let flags: Array<Bool> = [true, false, true]\n\
+        \x20   print(flags[1])\n\
+        }",
+    );
+}
+
+#[test]
+fn lowers_and_matches_array_push_set_len() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   var a: Array<Int> = [1, 2]\n\
+        \x20   a = push(a, 3)\n\
+        \x20   a = push(a, 4)\n\
+        \x20   print(a[0] + a[1] + a[2] + a[3])\n\
+        \x20   a = set(a, 1, 100)\n\
+        \x20   print(a[1])\n\
+        \x20   print(a[0])\n\
+        }",
+    );
+}
+
+#[test]
+fn lowers_and_matches_array_in_function_and_loop() {
+    assert_same_output(
+        "\nfn sum(items: Array<Int>) -> Int {\n\
+        \x20   var total = 0\n\
+        \x20   var i = 0\n\
+        \x20   while i < 4 {\n\
+        \x20       total = total + items[i]\n\
+        \x20       i = i + 1\n\
+        \x20   }\n\
+        \x20   return total\n\
+        }\n\
+        fn main() {\n\
+        \x20   let a: Array<Int> = [5, 10, 15, 20]\n\
+        \x20   print(sum(a))\n\
+        \x20   let doubled = push(a, sum(a))\n\
+        \x20   print(doubled[4])\n\
+        }",
+    );
+}
+
+#[test]
+fn array_index_out_of_bounds_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   let a: Array<Int> = [1, 2, 3]\n\
+        \x20   print(a[7])\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0232");
+    assert_eq!(ir_code, "E0232");
+}

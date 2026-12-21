@@ -343,6 +343,83 @@ define ptr @kyro_str_copy(ptr %src) {
   ret ptr %buf
 }
 
+; ---- Arrays ----
+; Layout: ptr -> { i64 len; i64 elems[len] } (length first, elements
+; after). Elements are stored widened to i64; the IR's element type
+; decides the read-back width. Objects are never freed (Bump arena
+; semantics, like every other Kyro heap value today).
+
+; An empty-capacity array of `len` elements.
+define ptr @kyro_arr_new(i64 %len) {
+  %bytes = mul i64 %len, 8
+  %size = add i64 %bytes, 8
+  %buf = call ptr @malloc(i64 %size)
+  %lenp = getelementptr inbounds i64, ptr %buf, i64 0
+  store i64 %len, ptr %lenp
+  ret ptr %buf
+}
+
+; Bounds-checked read; returns the element widened to i64.
+define i64 @kyro_arr_get(ptr %arr, i64 %index) {
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %ok = icmp ult i64 %index, %len
+  br i1 %ok, label %in, label %out
+in:
+  %slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %elem_slot = getelementptr inbounds i64, ptr %slot, i64 %index
+  %value = load i64, ptr %elem_slot
+  ret i64 %value
+out:
+  call void @kyro_panic_bounds(i64 %index, i64 %len)
+  unreachable
+}
+
+; push: a new array one element longer, the input untouched.
+define ptr @kyro_arr_push(ptr %arr, i64 %value) {
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %new_len = add i64 %len, 1
+  %next = call ptr @kyro_arr_new(i64 %new_len)
+  %src_elems = getelementptr inbounds i64, ptr %arr, i64 1
+  %dst_elems = getelementptr inbounds i64, ptr %next, i64 1
+  %copy_bytes = mul i64 %len, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_elems, ptr %src_elems, i64 %copy_bytes, i1 false)
+  %tail = getelementptr inbounds i64, ptr %dst_elems, i64 %len
+  store i64 %value, ptr %tail
+  ret ptr %next
+}
+
+; set: a new array with slot `index` replaced; the input untouched.
+; The checker's runtime contract: out-of-bounds set is E0232.
+define ptr @kyro_arr_set(ptr %arr, i64 %index, i64 %value) {
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %ok = icmp ult i64 %index, %len
+  br i1 %ok, label %in, label %out
+in:
+  %next = call ptr @kyro_arr_new(i64 %len)
+  %src_elems = getelementptr inbounds i64, ptr %arr, i64 1
+  %dst_elems = getelementptr inbounds i64, ptr %next, i64 1
+  %copy_bytes = mul i64 %len, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_elems, ptr %src_elems, i64 %copy_bytes, i1 false)
+  %slot = getelementptr inbounds i64, ptr %dst_elems, i64 %index
+  store i64 %value, ptr %slot
+  ret ptr %next
+out:
+  call void @kyro_panic_bounds(i64 %index, i64 %len)
+  unreachable
+}
+
+; Out-of-bounds read: report E0232 and stop (matches the interpreter).
+@fmt_bounds = private unnamed_addr constant [46 x i8] c"array index %lld out of bounds (length %lld)\0A\00"
+define void @kyro_panic_bounds(i64 %index, i64 %len) {
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_bounds, i64 %index, i64 %len)
+  call void @llvm.trap()
+  ret void
+}
+declare void @llvm.trap()
+
 ; Three-way compare: strcmp semantics (-1/0/1).
 define i32 @kyro_str_cmp(ptr %a, ptr %b) {
   %la = call i64 @strlen(ptr %a)
@@ -491,6 +568,9 @@ fn type_name(ty: kyro_ir::ValueType) -> &'static str {
         kyro_ir::ValueType::Bool => "i1",
         kyro_ir::ValueType::Str => "ptr",
         kyro_ir::ValueType::Char => "i8",
+        // An array handle: a pointer to a { i64 len, [N x i64] elems }
+        // runtime object; the element code is not part of the native ABI.
+        kyro_ir::ValueType::Array(_) => "ptr",
     }
 }
 
@@ -867,6 +947,15 @@ fn emit_call(
                     value_reg(arg)
                 );
             }
+            kyro_ir::ValueType::Array(_) => {
+                // Arrays print as their address (no element formatting in
+                // the runtime yet); same shape as the other opaque values.
+                let _ = writeln!(
+                    out,
+                    "  call i32 (ptr, ...) @printf(ptr @fmt_str, ptr {})",
+                    value_reg(arg)
+                );
+            }
         }
         let _ = writeln!(out, "  {} = xor i1 false, false", target_str);
         return;
@@ -880,6 +969,7 @@ fn emit_call(
         .unwrap_or(kyro_ir::ValueType::Unit);
     let arg0 = |args: &[ValueId]| args.first().map(|a| value_reg(*a)).unwrap_or_default();
     let arg1 = |args: &[ValueId]| args.get(1).map(|a| value_reg(*a)).unwrap_or_default();
+    let arg2 = |args: &[ValueId]| args.get(2).map(|a| value_reg(*a)).unwrap_or_default();
     match (callee, args.len()) {
         ("abs", 1) if arg0_ty == kyro_ir::ValueType::Int => {
             // abs(x): pick 0-x when x < 0 else x.
@@ -936,6 +1026,121 @@ fn emit_call(
         }
         ("chr", 1) => {
             let _ = writeln!(out, "  {target_str} = trunc i64 {} to i8", arg0(args));
+            return;
+        }
+        // Array builtins go through the runtime helpers. All arrays share
+        // one object layout { i64 len, [0 x i64] elems (grows) } with 8-byte
+        // elements; the element code lives in the IR's type info only.
+        ("__arr_new", n) => {
+            // Build via kyro_arr_new(len) then store each element.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_new(i64 {})",
+                n
+            );
+            for (index, arg) in args.iter().enumerate() {
+                let slot = format!("%slot{}.{}", target.0, index);
+                let _ = writeln!(
+                    out,
+                    "  {slot} = getelementptr inbounds i64, ptr {target_str}, i64 {}",
+                    index + 1 // element 0 is the length
+                );
+                let value_ty = function
+                    .value_types
+                    .get(arg.0)
+                    .copied()
+                    .unwrap_or(kyro_ir::ValueType::Unit);
+                let value = match value_ty {
+                    kyro_ir::ValueType::Char => {
+                        let wide = format!("%ch{}.{}", target.0, index);
+                        let _ = writeln!(out, "  {wide} = zext i8 {} to i64", value_reg(*arg));
+                        wide
+                    }
+                    kyro_ir::ValueType::Bool => {
+                        let wide = format!("%bl{}.{}", target.0, index);
+                        let _ = writeln!(out, "  {wide} = zext i1 {} to i64", value_reg(*arg));
+                        wide
+                    }
+                    _ => value_reg(*arg),
+                };
+                let _ = writeln!(out, "  store i64 {}, ptr {}", value, slot);
+            }
+            return;
+        }
+        ("__arr_get", 2) => {
+            // kyro_arr_get panics with E0232 on out-of-bounds; returns the
+            // element as i64 (Bool/Char were widened on store).
+            let raw = format!("%arrget{}", target.0);
+            let _ = writeln!(
+                out,
+                "  {raw} = call i64 @kyro_arr_get(ptr {}, i64 {})",
+                arg0(args),
+                arg1(args)
+            );
+            // Narrow back to the element width when needed.
+            let element_ty = function
+                .value_types
+                .get(target.0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            match element_ty {
+                kyro_ir::ValueType::Bool => {
+                    let _ = writeln!(out, "  {target_str} = trunc i64 {raw} to i1");
+                }
+                kyro_ir::ValueType::Char => {
+                    let _ = writeln!(out, "  {target_str} = trunc i64 {raw} to i8");
+                }
+                _ => {
+                    let _ = writeln!(out, "  {target_str} = add i64 {raw}, 0");
+                }
+            }
+            return;
+        }
+        ("push", 2) => {
+            // The element argument arrives narrowed (i1/i8); widen to the
+            // runtime's i64 element slot width.
+            let arg_ty = function
+                .value_types
+                .get(args[1].0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            let value = match arg_ty {
+                kyro_ir::ValueType::Bool | kyro_ir::ValueType::Char => {
+                    let wide = format!("%pushw{}", target.0);
+                    let _ = writeln!(out, "  {wide} = zext {} {} to i64", type_name(arg_ty), value_reg(args[1]));
+                    wide
+                }
+                _ => value_reg(args[1]),
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_push(ptr {}, i64 {})",
+                arg0(args),
+                value
+            );
+            return;
+        }
+        ("set", 3) => {
+            let arg_ty = function
+                .value_types
+                .get(args[2].0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            let value = match arg_ty {
+                kyro_ir::ValueType::Bool | kyro_ir::ValueType::Char => {
+                    let wide = format!("%setw{}", target.0);
+                    let _ = writeln!(out, "  {wide} = zext {} {} to i64", type_name(arg_ty), value_reg(args[2]));
+                    wide
+                }
+                _ => value_reg(args[2]),
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_set(ptr {}, i64 {}, i64 {})",
+                arg0(args),
+                arg1(args),
+                value
+            );
             return;
         }
         _ => {}

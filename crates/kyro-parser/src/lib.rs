@@ -598,10 +598,20 @@ impl<'a> Parser<'a> {
 
     fn type_expr(&mut self) -> Option<TypeExpr> {
         let token = self.expect(TokenKind::Ident, "a type name")?;
-        Some(TypeExpr {
+        let mut ty = TypeExpr {
             name: token.text,
             span: token.span,
-        })
+        };
+        // Generic form: `Array<Int>` — the element type name folds into the
+        // annotation (`Array__Int` semantics resolve it later).
+        if ty.name == "Array" && self.at(TokenKind::Lt) {
+            self.bump();
+            let element = self.expect(TokenKind::Ident, "an element type name")?;
+            let close = self.expect(TokenKind::Gt, "`>`");
+            ty.name = format!("Array<{}>", element.text);
+            ty.span = ty.span.merge(close.map(|t| t.span).unwrap_or(element.span));
+        }
+        Some(ty)
     }
 
     fn block(&mut self) -> Block {
@@ -1018,6 +1028,11 @@ impl<'a> Parser<'a> {
                 }))
             }
             TokenKind::Ident => self.ident_or_call(),
+            // Array literal: `[1, 2, 3]`.
+            TokenKind::LBracket => {
+                let open = self.bump();
+                self.array_literal(open)
+            }
             // `match` is an expression (M10): `match target { arms }`.
             TokenKind::Match => self.match_expr(),
             TokenKind::LParen => {
@@ -1096,7 +1111,47 @@ impl<'a> Parser<'a> {
             });
         }
 
+        // Indexing: `arr[i]`, chainable and combinable with field access.
+        while self.at(TokenKind::LBracket) {
+            self.bump(); // `[`
+            self.skip_newlines();
+            let index = self.expression()?;
+            self.skip_newlines();
+            let close = self.expect(TokenKind::RBracket, "`]`");
+            let span = expr.span().merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+            expr = Expr::new(ExprKind::Index {
+                target: Box::new(expr),
+                index: Box::new(index),
+                span,
+            });
+        }
+
         Some(expr)
+    }
+
+    /// Array literal: `[expr, expr, ...]` (from `primary`).
+    fn array_literal(&mut self, open: Token) -> Option<Expr> {
+        self.skip_newlines();
+        let mut elements = Vec::new();
+        while !self.at(TokenKind::RBracket) && !self.at(TokenKind::Eof) {
+            let before = self.pos;
+            if let Some(value) = self.expression() {
+                elements.push(value);
+            }
+            if self.pos == before {
+                self.bump();
+            }
+            self.skip_newlines();
+            if self.eat(TokenKind::Comma).is_some() {
+                self.skip_newlines();
+            } else {
+                break;
+            }
+        }
+        self.skip_newlines();
+        let close = self.expect(TokenKind::RBracket, "`]`");
+        let span = open.span.merge(close.map(|t| t.span).unwrap_or_else(|| self.peek().span));
+        Some(Expr::new(ExprKind::Array { elements, span }))
     }
 
     fn struct_literal_rest(&mut self, name: Token) -> Option<Expr> {
