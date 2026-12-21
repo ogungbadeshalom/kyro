@@ -43,6 +43,16 @@ pub fn eval_builtin(
         ("floor", [Value::Float(v)]) => Value::Float(v.floor()),
         ("ceil", [Value::Float(v)]) => Value::Float(v.ceil()),
         ("len", [Value::Str(s)]) => Value::Int(s.chars().count() as i64),
+        ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
+            Some(c) => Value::Char(c),
+            None => {
+                return Err(Diagnostic::error(
+                    "E0402",
+                    format!("`chr` code {v} is not a valid character"),
+                    span,
+                ))
+            }
+        },
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -1128,6 +1138,8 @@ pub fn apply_binary(
         (Div, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
         (Rem, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
         (Add, Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
+        (Add, Value::Str(a), Value::Char(b)) => Ok(Value::Str(format!("{a}{b}"))),
+        (Add, Value::Char(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
         (Add, Value::Char(a), Value::Char(b)) => Ok(Value::Str(format!("{a}{b}"))),
         (And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(*a && *b)),
         (Or, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(*a || *b)),

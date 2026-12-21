@@ -419,6 +419,47 @@ fn main() {
 }
 
 #[test]
+fn builds_string_concat_native() {
+    // Runtime concat through the malloc-backed helper: constants,
+    // variables, and every Str/Char mix. The exe's output must match
+    // the interpreter's.
+    let src = "\
+fn main() {
+    let a = \"foo\"
+    let b = \"bar\"
+    print(a + b)
+    print(a + \"!\")
+    print(\"?\" + b)
+    print(chr(97) + chr(98))
+    let built = \"x\" + a + b
+    print(built)
+    print(built == \"xfoobar\")
+    print(\"abc\" < \"abd\")
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-concat.exe"),
+        interpreter_output(src)
+    );
+}
+
+#[test]
+fn builds_chr_native() {
+    let src = "\
+fn main() {
+    print(chr(65))
+    print(chr(97))
+    let letter = chr(66)
+    print(letter + \"!\")
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-chr.exe"),
+        interpreter_output(src)
+    );
+}
+
+#[test]
 fn builds_extern_native() {
     // Phase 0 FFI: a Kyro program calls kd_version() from the linked
     // kyro-desktop static library. The interpreter cannot execute foreign

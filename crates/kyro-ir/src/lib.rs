@@ -297,6 +297,8 @@ impl FunctionBuilder {
     }
 
     pub fn binary(&mut self, op: BinaryOp, lhs: ValueId, rhs: ValueId, span: Span) -> ValueId {
+        let lhs_ty = self.value_type(lhs);
+        let rhs_ty = self.value_type(rhs);
         let ty = match op {
             BinaryOp::Eq
             | BinaryOp::Ne
@@ -306,7 +308,15 @@ impl FunctionBuilder {
             | BinaryOp::Ge
             | BinaryOp::And
             | BinaryOp::Or => ValueType::Bool,
-            _ => self.value_type(lhs),
+            // Concatenation yields String even when both operands are
+            // Chars (Char + Char -> String, like the interpreter).
+            BinaryOp::Add
+                if matches!(lhs_ty, ValueType::Str | ValueType::Char)
+                    && matches!(rhs_ty, ValueType::Str | ValueType::Char) =>
+            {
+                ValueType::Str
+            }
+            _ => lhs_ty,
         };
         let target = self.define(ty);
         self.emit(Instruction::Binary { target, op, lhs, rhs, span });
@@ -381,6 +391,7 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("floor".to_string(), vec![ValueType::Float]);
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
+    signatures.insert("chr".to_string(), vec![ValueType::Char]);
     // Extern (host) functions: their signature registers like any other
     // callee, and the module records it for codegen.
     let mut externs = Vec::new();

@@ -39,6 +39,7 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         (vec![ValueType::Float], vec![ValueType::Float]),
     );
     signatures.insert("len".to_string(), (vec![ValueType::Str], vec![ValueType::Int]));
+    signatures.insert("chr".to_string(), (vec![ValueType::Int], vec![ValueType::Char]));
     for function in &module.functions {
         let params = function.params.iter().map(|p| p.ty).collect();
         signatures.insert(function.name.clone(), (params, function.rets.clone()));
@@ -170,8 +171,10 @@ fn validate_instruction(
                 Add | Sub | Mul | Div | Rem => match (lhs_ty, rhs_ty) {
                     (ValueType::Int, ValueType::Int)
                     | (ValueType::Float, ValueType::Float) => true,
-                    (ValueType::Str, ValueType::Str)
-                    | (ValueType::Char, ValueType::Char) => *op == Add,
+                    // Concatenation: any String/Char pair yields String.
+                    (ValueType::Str | ValueType::Char, ValueType::Str | ValueType::Char) => {
+                        *op == Add
+                    }
                     _ => false,
                 },
                 Eq | Ne | Lt | Le | Gt | Ge => lhs_ty == rhs_ty,
@@ -191,6 +194,7 @@ fn validate_instruction(
             }
             let result = match op {
                 Eq | Ne | Lt | Le | Gt | Ge | And | Or => ValueType::Bool,
+                Add if matches!(lhs_ty, ValueType::Str | ValueType::Char) => ValueType::Str,
                 _ => lhs_ty,
             };
             check_value(ctx, *target, result, span, diagnostics);

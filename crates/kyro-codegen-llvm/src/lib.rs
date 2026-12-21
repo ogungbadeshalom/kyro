@@ -300,6 +300,55 @@ define i64 @kyro_len(ptr %s) {
   %n = call i64 @strlen(ptr %s)
   ret i64 %n
 }
+
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare i32 @memcmp(ptr, ptr, i64)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+; Concatenate two NUL-terminated strings into a fresh malloc'd buffer.
+define ptr @kyro_str_concat(ptr %a, ptr %b) {
+  %la = call i64 @strlen(ptr %a)
+  %lb = call i64 @strlen(ptr %b)
+  %total = add i64 %la, %lb
+  %buf_len = add i64 %total, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  %first = getelementptr inbounds i8, ptr %buf, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %a, i64 %la, i1 false)
+  %second = getelementptr inbounds i8, ptr %buf, i64 %la
+  call void @llvm.memcpy.p0.p0.i64(ptr %second, ptr %b, i64 %lb, i1 false)
+  %end = getelementptr inbounds i8, ptr %buf, i64 %total
+  store i8 0, ptr %end
+  ret ptr %buf
+}
+
+; Box one code point (0..255 from a Kyro Char) as a NUL-terminated,
+; UTF-8-encoded heap string. Kyro Chars are single-byte values today.
+define ptr @kyro_char_str(i32 %code) {
+  %buf = call ptr @malloc(i64 2)
+  %byte = trunc i32 %code to i8
+  store i8 %byte, ptr %buf
+  %end = getelementptr inbounds i8, ptr %buf, i64 1
+  store i8 0, ptr %end
+  ret ptr %buf
+}
+
+; Three-way compare: strcmp semantics (-1/0/1).
+define i32 @kyro_str_cmp(ptr %a, ptr %b) {
+  %la = call i64 @strlen(ptr %a)
+  %lb = call i64 @strlen(ptr %b)
+  %lt = icmp ult i64 %la, %lb
+  %min = select i1 %lt, i64 %la, i64 %lb
+  %res = call i32 @memcmp(ptr %a, ptr %b, i64 %min)
+  %eq = icmp eq i32 %res, 0
+  ; When the common prefix matches, the shorter string is smaller.
+  %a_smaller = and i1 %eq, %lt
+  %bigger = icmp ugt i64 %la, %lb
+  %b_smaller = and i1 %eq, %bigger
+  %neg = select i1 %a_smaller, i32 -1, i32 %res
+  %result = select i1 %b_smaller, i32 1, i32 %neg
+  ret i32 %result
+}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -668,10 +717,71 @@ fn emit_binary(
 ) {
     use BinaryOp::*;
     let operand_ty = function.value_types.get(lhs.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
-    let is_float = operand_ty == kyro_ir::ValueType::Float;
+    let rhs_ty = function.value_types.get(rhs.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
     let lhs_str = value_reg(lhs);
     let rhs_str = value_reg(rhs);
     let target_str = value_reg(target);
+
+    // String/Char concatenation and Str comparisons go through runtime
+    // helpers — a Str is a `ptr`, so plain `add`/`icmp` would compute
+    // pointer arithmetic instead of string values.
+    if op == Add
+        && matches!(
+            (operand_ty, rhs_ty),
+            (kyro_ir::ValueType::Str | kyro_ir::ValueType::Char, kyro_ir::ValueType::Str | kyro_ir::ValueType::Char)
+        )
+    {
+        // Normalize both operands to `ptr`: a Char is widened to its
+        // i32 code point and boxed as a one-char heap string first.
+        let lhs_ptr = match operand_ty {
+            kyro_ir::ValueType::Char => {
+                let wide = format!("%catw_l{}", target.0);
+                let _ = writeln!(out, "  {wide} = zext i8 {lhs_str} to i32");
+                let boxed = format!("%catb_l{}", target.0);
+                let _ = writeln!(out, "  {boxed} = call ptr @kyro_char_str(i32 {wide})");
+                boxed
+            }
+            _ => lhs_str.clone(),
+        };
+        let rhs_ptr = match rhs_ty {
+            kyro_ir::ValueType::Char => {
+                let wide = format!("%catw_r{}", target.0);
+                let _ = writeln!(out, "  {wide} = zext i8 {rhs_str} to i32");
+                let boxed = format!("%catb_r{}", target.0);
+                let _ = writeln!(out, "  {boxed} = call ptr @kyro_char_str(i32 {wide})");
+                boxed
+            }
+            _ => rhs_str.clone(),
+        };
+        let _ = writeln!(
+            out,
+            "  {target_str} = call ptr @kyro_str_concat(ptr {lhs_ptr}, ptr {rhs_ptr})"
+        );
+        return;
+    }
+    if matches!(op, Eq | Ne | Lt | Le | Gt | Ge)
+        && operand_ty == kyro_ir::ValueType::Str
+        && rhs_ty == kyro_ir::ValueType::Str
+    {
+        let cmp_reg = format!("%strcmp{}", target.0);
+        let _ = writeln!(
+            out,
+            "  {cmp_reg} = call i32 @kyro_str_cmp(ptr {lhs_str}, ptr {rhs_str})"
+        );
+        // kyro_str_cmp returns -1/0/1; select the Bool per operation.
+        let (pred, expected): (&str, i32) = match op {
+            Eq => ("eq", 0),
+            Ne => ("ne", 0),
+            Lt => ("eq", -1),
+            Le => ("ne", 1),
+            Gt => ("eq", 1),
+            _ => ("ne", -1),
+        };
+        let _ = writeln!(out, "  {target_str} = icmp {pred} i32 {cmp_reg}, {expected}");
+        return;
+    }
+
+    let is_float = operand_ty == kyro_ir::ValueType::Float;
 
     let text = match (op, is_float) {
         (Add, false) => format!("  {target_str} = add i64 {lhs_str}, {rhs_str}"),
@@ -812,6 +922,10 @@ fn emit_call(
         }
         ("len", 1) if arg0_ty == kyro_ir::ValueType::Str => {
             let _ = writeln!(out, "  {target_str} = call i64 @kyro_len(ptr {})", arg0(args));
+            return;
+        }
+        ("chr", 1) => {
+            let _ = writeln!(out, "  {target_str} = trunc i64 {} to i8", arg0(args));
             return;
         }
         _ => {}

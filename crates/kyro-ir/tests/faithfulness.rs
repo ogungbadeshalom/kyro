@@ -756,3 +756,47 @@ fn validator_catches_an_untyped_slot_reference() {
         "expected E0702, got {diagnostics:?}"
     );
 }
+
+// ---- String ops: concat forms, chr, string comparison ----
+
+#[test]
+fn lowers_and_matches_char_concat_forms() {
+    // Str+Str, Str+Char, Char+Str, Char+Char: all yield String.
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = \"ab\"\n\
+        \x20   let b = \"cd\"\n\
+        \x20   print(a + b)\n\
+        \x20   print(a + \"e\")\n\
+        \x20   print(\"f\" + a)\n\
+        \x20   print(chr(120) + chr(121))\n\
+        }",
+    );
+}
+
+#[test]
+fn lowers_and_matches_chr_builtin() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(chr(65))\n\
+        \x20   print(chr(97))\n\
+        \x20   let letter = chr(66)\n\
+        \x20   print(letter + \"!\")\n\
+        }",
+    );
+}
+
+#[test]
+fn lowers_and_matches_string_comparison() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(\"apple\" < \"banana\")\n\
+        \x20   print(\"same\" == \"same\")\n\
+        \x20   print(\"same\" != \"other\")\n\
+        \x20   print(\"zeta\" > \"alpha\")\n\
+        \x20   if \"apple\" < \"banana\" {\n\
+        \x20       print(\"ordered\")\n\
+        \x20   }\n\
+        }",
+    );
+}

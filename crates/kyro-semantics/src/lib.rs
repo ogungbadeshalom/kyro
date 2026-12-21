@@ -24,6 +24,7 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("floor", &[Type::Float], Type::Float),
     ("ceil", &[Type::Float], Type::Float),
     ("len", &[Type::String], Type::Int),
+    ("chr", &[Type::Int], Type::Char),
 ];
 
 pub fn builtin_signature(name: &str) -> Option<(&'static [Type], Type)> {
@@ -2556,7 +2557,15 @@ impl<'a> Checker<'a> {
             _ => Unknown,
         };
         let matches = match op {
-            Add => matches!((left, right), (Int, Int) | (Float, Float) | (String, String)),
+            Add => matches!(
+                (left, right),
+                (Int, Int)
+                    | (Float, Float)
+                    | (String, String)
+                    | (String, Char)
+                    | (Char, String)
+                    | (Char, Char)
+            ),
             Sub | Mul | Div | Rem => matches!((left, right), (Int, Int) | (Float, Float)),
             Eq | Ne => left == right,
             Lt | Le | Gt | Ge => matches!(
@@ -2587,7 +2596,13 @@ impl<'a> Checker<'a> {
         }
 
         match op {
-            Add | Sub | Mul | Div | Rem | And | Or => left,
+            Add | Sub | Mul | Div | Rem | And | Or => {
+                if op == Add && matches!(left, String | Char) {
+                    String
+                } else {
+                    left
+                }
+            }
             Eq | Ne | Lt | Le | Gt | Ge => Bool,
         }
     }
