@@ -154,6 +154,24 @@ fn missing_file_is_reported() {
 }
 
 #[test]
+fn run_fails_cleanly_on_extern_programs() {
+    // The interpreter cannot execute host (C ABI) code; `kyro build` can.
+    let dir = std::env::temp_dir().join(format!("kyro-cli-extern-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("extern.kyro");
+    std::fs::write(&file, "extern fn kd_version() -> Int\n\nfn main() {\n    print(kd_version())\n}\n").unwrap();
+
+    let output = kyro(&["run", file.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    let err = stderr(&output);
+    assert!(err.contains("E0954"), "stderr: {err}");
+    assert!(err.contains("`kyro build`"), "stderr: {err}");
+}
+
+#[test]
 fn version_prints_the_crate_version() {
     let output = kyro(&["version"]);
     assert!(output.status.success());

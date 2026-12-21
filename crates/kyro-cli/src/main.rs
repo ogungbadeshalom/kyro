@@ -132,6 +132,16 @@ fn run_command(args: &[String]) -> ExitCode {
         return ExitCode::from(EXIT_ERROR);
     };
 
+    // Externs execute as native code linked by `kyro build`; the tree-walking
+    // interpreter has no implementation for them.
+    if !program.externs.is_empty() {
+        eprintln!(
+            "error[E0954]: `{}` uses extern functions, which require `kyro build` — the interpreter cannot execute host code",
+            path
+        );
+        return ExitCode::from(EXIT_ERROR);
+    }
+
     let outcome = kyro_interpreter::run(&program);
     print!("{}", outcome.output);
 
