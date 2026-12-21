@@ -7,8 +7,8 @@
 #![forbid(unsafe_code)]
 
 use kyro_ast::{
-    BinaryOp, Block, ElseBranch, EnumDecl, Expr, ExprKind, FnDecl, ImplBlock, MatchArm, Param,
-    Pattern, Program, Stmt, StructDecl, StructField, TypeExpr, UnaryOp, VariantDecl,
+    BinaryOp, Block, ElseBranch, EnumDecl, Expr, ExprKind, FnDecl, ImplBlock, ImportDecl, MatchArm,
+    Param, Pattern, Program, Stmt, StructDecl, StructField, TypeExpr, UnaryOp, VariantDecl,
 };
 use kyro_diagnostics::{Diagnostic, Span};
 use kyro_lexer::{Token, TokenKind};
@@ -158,6 +158,7 @@ impl<'a> Parser<'a> {
 
     fn program(&mut self) -> Program {
         let start = self.peek().span;
+        let mut imports = Vec::new();
         let mut functions = Vec::new();
         let mut structs = Vec::new();
         let mut enums = Vec::new();
@@ -165,7 +166,16 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         while !self.at(TokenKind::Eof) {
             let before = self.pos;
-            if self.at(TokenKind::Fn) {
+            if self.at(TokenKind::Import) {
+                if !functions.is_empty() || !structs.is_empty() || !enums.is_empty() || !impls.is_empty() {
+                    self.error("E0200", "`import` must appear before other items", self.peek().span);
+                    self.synchronize_top();
+                } else if let Some(import) = self.import_decl() {
+                    imports.push(import);
+                } else {
+                    self.synchronize_top();
+                }
+            } else if self.at(TokenKind::Fn) {
                 if let Some(function) = self.fn_decl() {
                     functions.push(function);
                 } else {
@@ -190,7 +200,7 @@ impl<'a> Parser<'a> {
                     self.synchronize_top();
                 }
             } else {
-                self.unexpected("`fn`, `struct`, `enum`, or `impl`");
+                self.unexpected("`import`, `fn`, `struct`, `enum`, or `impl`");
                 self.synchronize_top();
             }
             if self.pos == before {
@@ -199,12 +209,28 @@ impl<'a> Parser<'a> {
             self.skip_newlines();
         }
         Program {
+            imports,
             functions,
             structs,
             enums,
             impls,
             span: start.merge(self.peek().span),
         }
+    }
+
+    /// Parses `import name` (the `import` token has been peeked, not consumed).
+    fn import_decl(&mut self) -> Option<ImportDecl> {
+        self.bump(); // `import`
+        let name_token = self.peek().clone();
+        if name_token.kind != TokenKind::Ident {
+            self.error("E0200", "expected a module name after `import`", name_token.span);
+            return None;
+        }
+        self.bump();
+        Some(ImportDecl {
+            name: name_token.text,
+            name_span: name_token.span,
+        })
     }
 
     /// Parses `( args )` after an opening parenthesis has been peeked but
@@ -1055,6 +1081,31 @@ mod tests {
             .iter()
             .map(|d| d.code)
             .collect()
+    }
+
+    #[test]
+    fn parses_import_declarations() {
+        let program = clean("import math_utils\nimport other\nfn main() {}\n");
+        assert_eq!(
+            program
+                .imports
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["math_utils", "other"]
+        );
+        assert_eq!(program.functions.len(), 1);
+    }
+
+    #[test]
+    fn import_after_items_is_an_error() {
+        assert_eq!(codes("fn main() {}\nimport math_utils"), vec!["E0200"]);
+    }
+
+    #[test]
+    fn import_needs_a_name() {
+        assert_eq!(codes("import\nfn main() {}"), vec!["E0200"]);
+        assert_eq!(codes("import 5\nfn main() {}"), vec!["E0200"]);
     }
 
     #[test]

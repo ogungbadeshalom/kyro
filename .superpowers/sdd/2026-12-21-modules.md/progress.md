@@ -7,3 +7,6 @@ Ruling: work proceeds directly on main (no worktree) — the established workflo
 Pre-flight: Task 1 sets set_file/current_file/render_files; Task 4 load() and Task 5 CLI both consume. Task 3 Program.imports consumed by Task 4 loader. Interfaces consistent.
 
 Task 1: complete (commits c75cfbb, tests: cargo test --workspace → 225/225)
+
+Ruling: Task 2 — `TokenKind::Import` already existed in the lexer (defined alongside Pub/Const in an earlier milestone); no production change needed. Added the plan's pinning test `import_is_a_keyword` only (it passed immediately, as expected for existing behavior).
+Task 2: complete (commits aa3c8f0, tests: cargo test -p kyro-lexer → 19/19)

@@ -9,12 +9,22 @@ use kyro_diagnostics::Span;
 
 #[derive(Clone, Debug)]
 pub struct Program {
+    /// `import name` declarations, in source order. Resolution to files
+    /// happens in the loader, not the parser.
+    pub imports: Vec<ImportDecl>,
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     /// `impl` blocks (M11): methods attached to a struct or enum type.
     pub impls: Vec<ImplBlock>,
     pub span: Span,
+}
+
+/// One `import name` line at the top of a file.
+#[derive(Clone, Debug)]
+pub struct ImportDecl {
+    pub name: String,
+    pub name_span: Span,
 }
 
 #[derive(Clone, Debug)]
