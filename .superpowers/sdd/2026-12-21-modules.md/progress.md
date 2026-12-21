@@ -5,3 +5,5 @@ Pre-flight: Task 1→2→3→4→5 are a chain (Span.file → keyword → Progra
 Ruling: work proceeds directly on main (no worktree) — the established workflow for M1–M11 in this repo, confirmed by the user choosing "native" again after 11 milestones of main-branch commits.
 
 Pre-flight: Task 1 sets set_file/current_file/render_files; Task 4 load() and Task 5 CLI both consume. Task 3 Program.imports consumed by Task 4 loader. Interfaces consistent.
+
+Task 1: complete (commits c75cfbb, tests: cargo test --workspace → 225/225)

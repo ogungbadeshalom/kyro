@@ -608,6 +608,14 @@ mod tests {
     }
 
     #[test]
+    fn import_is_a_keyword() {
+        assert_eq!(
+            kinds("import math_utils"),
+            vec![TokenKind::Import, TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
     fn identifiers_allow_digits_and_underscores() {
         let out = lex("foo_1 _bar");
         assert_eq!(out.tokens[0].text, "foo_1");
