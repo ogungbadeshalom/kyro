@@ -2850,10 +2850,11 @@ impl<'a> Checker<'a> {
         // String `len` falls through to the builtin table below.
         if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse"
             || callee == "sum" || callee == "min" || callee == "max" || callee == "slice"
+            || callee == "sort"
         {
             if let Some(Type::Array(code)) = arg_types.first().copied() {
                 let expected = if callee == "len" || callee == "reverse" || callee == "sum"
-                    || callee == "min" || callee == "max"
+                    || callee == "min" || callee == "max" || callee == "sort"
                 {
                     1
                 } else if callee == "slice" {
@@ -2911,6 +2912,23 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                // `sort` orders elements, so only comparable element types.
+                if callee == "sort" && !ARRAY_ELEMS[code].is_unknown() {
+                    let element = ARRAY_ELEMS[code];
+                    if element != Type::Int
+                        && element != Type::Float
+                        && element != Type::String
+                    {
+                        self.error(
+                            "E0404",
+                            format!(
+                                "`sort` expects an Array<Int>, Array<Float>, or Array<String>, found `Array<{}>`",
+                                element.name()
+                            ),
+                            args[0].span(),
+                        );
+                    }
+                }
                 // `slice` takes Int start and length arguments.
                 if callee == "slice" && args.len() == 3 {
                     for (position, arg) in args.iter().enumerate().skip(1) {
@@ -2929,7 +2947,7 @@ impl<'a> Checker<'a> {
                 }
                 return match callee {
                     "contains" => Type::Bool,
-                    "reverse" | "slice" => arg_types[0],
+                    "reverse" | "slice" | "sort" => arg_types[0],
                     "sum" | "min" | "max" => ARRAY_ELEMS[code],
                     _ => Type::Int,
                 };
@@ -5309,5 +5327,35 @@ fn main() {
         // First argument must be an array: falls through to E0301.
         let non_array = codes("fn main() {\nslice(3, 0, 1)\n}");
         assert!(!non_array.is_empty(), "slice on a non-array must error");
+    }
+
+    #[test]
+    fn array_sort_is_checked() {
+        // Int, Float, and String arrays sort (ascending, fresh array).
+        let diags = check_src(
+            "fn main() {\nlet a = [3, 1, 2]\nlet s = sort(a)\nprint(s[0])\nlet f = [2.5, 1.5]\nprint(sort(f)[0])\nlet w = [\"b\", \"a\"]\nprint(sort(w)[0])\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity: exactly one argument.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nsort(a, a)\n}"),
+            vec!["E0300"]
+        );
+        // Only comparable element types order.
+        assert_eq!(
+            codes("fn main() {\nlet b = [true, false]\nsort(b)\n}"),
+            vec!["E0404"]
+        );
+        // The scalar min/max builtins still check through the table.
+        assert_eq!(
+            codes("fn main() {\nprint(min(3, 5) + max(3, 5))\n}"),
+            Vec::<String>::new()
+        );
+        // Redefining sort is allowed (like sum): it's a special-case name,
+        // not a table builtin — the user fn wins when args don't match.
+        let diags = check_src(
+            "fn sort(a: Array<Int>) -> Array<Int> {\nlet r = slice(a, 0, len(a))\nreturn r\n}\nfn main() {\nlet a = [2, 1]\nprint(sort(a)[0])\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
     }
 }

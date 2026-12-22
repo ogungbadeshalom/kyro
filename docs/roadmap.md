@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -487,6 +487,32 @@ Acceptance evidence:
       including composition with `len`/`sum` and error parity on the
       out-of-bounds `E0232`), and a native test with exact expected
       output.
+
+## Milestone 24 — Array `sort` (Phase 8, eleventh slice) (done)
+
+- [x] `sort(arr: Array<T>) -> Array<T>` — a NEW array with the elements
+      in ascending order (value semantics; the input is untouched).
+      Int/Float/Str elements order naturally; Bool/Char sort through
+      their widening (false < true, code-point order). Checker joins
+      the shared array-helper special case (arity 1, result is the
+      input array type, non-comparable element types are `E0404`).
+      Like `sum`, `sort` is a special-case name rather than a table
+      builtin, so a user function named `sort` still wins when no
+      array argument is passed.
+- [x] Interpreter: type check then `sort_by` over the `Rc` contents
+      (Int `cmp`, Float `partial_cmp`, Str byte order). Native codegen:
+      three selection-sort helpers — `kyro_arr_sort_int` (raw i64 slot
+      moves; Bool/Char ride it via their zext order),
+      `kyro_arr_sort_float` (bits loaded then `bitcast` to double,
+      since IEEE bits do not order as integers), and `kyro_arr_sort_str`
+      (`kyro_str_cmp` on `inttoptr`'d slots) — each copies the array
+      first and sorts the copy in place.
+- [x] Tests at every layer: checker acceptance (Int/Float/String,
+      arity, Bool elements rejected, scalar `min(3, 5)` still works,
+      user `fn sort` still checks), IR faithfulness (AST and IR paths
+      agree: unsorted/already-sorted/duplicates/negatives, Float and
+      Str arrays, composition with `len`/`sum`), and a native test with
+      exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

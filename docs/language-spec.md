@@ -402,6 +402,9 @@ Precedence from lowest to highest:
 | `max(arr: Array<Int>) -> Int` | The largest element. Empty and non-numeric arrays are errors (`E0402`/`E0404`). |
 | `min(arr: Array<Float>) -> Float` | The smallest element. |
 | `max(arr: Array<Float>) -> Float` | The largest element. |
+| `sort(arr: Array<Int>) -> Array<Int>` | A NEW array with the elements in ascending order (value semantics: `arr` is untouched). |
+| `sort(arr: Array<Float>) -> Array<Float>` | A NEW array with the elements in ascending order. |
+| `sort(arr: Array<String>) -> Array<String>` | A NEW array with the elements in ascending (lexicographic) order. |
 
 Builtins are checked statically like user functions: arity violations are
 `E0300`, argument type violations are `E0404`, and redefining a builtin with

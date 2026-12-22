@@ -4,10 +4,10 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 23 — array `slice`: complete** (M14 string builtins,
+**Milestone 24 — array `sort`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
-`slice` — a ten-slice Phase 8 stdlib push).
+`slice`, M24 `sort` — an eleven-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -273,6 +273,11 @@ input.
   array of `length` elements from `start` (value semantics). Out-of-bounds
   is `E0232`, the same contract as indexing and `set`; zero-length slices
   are valid. Native helper copies raw i64 slots (no per-type widening).
+- Array `sort` (M24): `sort(arr: Array<T>) -> Array<T>` — ascending order,
+  fresh array (value semantics). Int/Float/Str order naturally;
+  Bool/Char sort through their widening. Native selection sort in three
+  helpers (int/float/str — float compares as doubles, str via
+  `kyro_str_cmp`), each copying the array before sorting.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -382,8 +387,8 @@ standard library exists.`
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`), array
-   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`, and math
-   `pow`/`round`
+   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`,
+   and math `pow`/`round`
    (more string and array helpers, more math, I/O beyond `print`); decide
    what deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or

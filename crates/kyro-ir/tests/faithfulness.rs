@@ -950,6 +950,30 @@ fn slice_out_of_bounds_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_array_sort() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [3, 1, 2]\n\
+        \x20   let s = sort(a)\n\
+        \x20   print(s[0])\n\
+        \x20   print(s[2])\n\
+        \x20   print(a[0])\n\
+        \x20   let f = [2.5, 1.5, 3.5]\n\
+        \x20   print(sort(f)[1])\n\
+        \x20   let words = [\"pear\", \"apple\", \"fig\"]\n\
+        \x20   print(sort(words)[0])\n\
+        \x20   let neg = [-2, 7, -5]\n\
+        \x20   print(sort(neg)[0])\n\
+        \x20   let dup = [2, 2, 1]\n\
+        \x20   print(sort(dup)[1])\n\
+        \x20   let sorted = [1, 2, 3]\n\
+        \x20   print(len(sort(sorted)))\n\
+        \x20   print(sum(sort([5, 1, 3])))\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_find_replace() {
     assert_same_output(
         "\nfn main() {\n\

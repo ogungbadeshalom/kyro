@@ -844,6 +844,154 @@ out:
   ret ptr %next
 }
 
+; sort: selection sort ascending into a fresh array; the input is
+; untouched. Elements move as raw i64 slots for Int/Bool/Char (zext'd
+; values keep their signed order); Str slots are ptrtoint'd pointers
+; compared by content via kyro_str_cmp. Float elements need double
+; compares — see kyro_arr_sort_float (IEEE bits do not order as i64).
+define ptr @kyro_arr_sort_int(ptr %arr) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %next = call ptr @kyro_arr_new(i64 %len)
+  %src_elems = getelementptr inbounds i64, ptr %arr, i64 1
+  %dst_elems = getelementptr inbounds i64, ptr %next, i64 1
+  %bytes = mul i64 %len, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_elems, ptr %src_elems, i64 %bytes, i1 false)
+  ; Outer boundary: everything before %i is sorted.
+  br label %outer
+outer:
+  %i = phi i64 [0, %entry], [%inext, %swap]
+  %odone = icmp uge i64 %i, %len
+  %inext_pre = add i64 %i, 1
+  br i1 %odone, label %out, label %scan
+scan:
+  ; Inner scan: find the smallest element in [i+1, len); j starts at i+1.
+  %j = phi i64 [%inext_pre, %outer], [%jnext, %cmp]
+  %best = phi i64 [%i, %outer], [%bnext, %cmp]
+  %sdone = icmp uge i64 %j, %len
+  br i1 %sdone, label %swap, label %load
+load:
+  %jslot = getelementptr inbounds i64, ptr %dst_elems, i64 %j
+  %jval = load i64, ptr %jslot
+  %bslot = getelementptr inbounds i64, ptr %dst_elems, i64 %best
+  %bval = load i64, ptr %bslot
+  %take = icmp slt i64 %jval, %bval
+  %bnext = select i1 %take, i64 %j, i64 %best
+  %jnext = add i64 %j, 1
+  br label %cmp
+cmp:
+  br label %scan
+swap:
+  ; Swap the smallest element into position i.
+  %mslot = getelementptr inbounds i64, ptr %dst_elems, i64 %best
+  %mval = load i64, ptr %mslot
+  %islot = getelementptr inbounds i64, ptr %dst_elems, i64 %i
+  %ival = load i64, ptr %islot
+  store i64 %mval, ptr %islot
+  store i64 %ival, ptr %mslot
+  %inext = add i64 %i, 1
+  br label %outer
+out:
+  ret ptr %next
+}
+
+; sort over Float elements: same selection sort, compares as doubles.
+define ptr @kyro_arr_sort_float(ptr %arr) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %next = call ptr @kyro_arr_new(i64 %len)
+  %src_elems = getelementptr inbounds i64, ptr %arr, i64 1
+  %dst_elems = getelementptr inbounds i64, ptr %next, i64 1
+  %bytes = mul i64 %len, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_elems, ptr %src_elems, i64 %bytes, i1 false)
+  br label %outer
+outer:
+  %i = phi i64 [0, %entry], [%inext, %swap]
+  %odone = icmp uge i64 %i, %len
+  %inext_pre = add i64 %i, 1
+  br i1 %odone, label %out, label %scan
+scan:
+  %j = phi i64 [%inext_pre, %outer], [%jnext, %cmp]
+  %best = phi i64 [%i, %outer], [%bnext, %cmp]
+  %sdone = icmp uge i64 %j, %len
+  br i1 %sdone, label %swap, label %load
+load:
+  %jslot = getelementptr inbounds i64, ptr %dst_elems, i64 %j
+  %jbits = load i64, ptr %jslot
+  %jval = bitcast i64 %jbits to double
+  %bslot = getelementptr inbounds i64, ptr %dst_elems, i64 %best
+  %bbits = load i64, ptr %bslot
+  %bval = bitcast i64 %bbits to double
+  %take = fcmp olt double %jval, %bval
+  %bnext = select i1 %take, i64 %j, i64 %best
+  %jnext = add i64 %j, 1
+  br label %cmp
+cmp:
+  br label %scan
+swap:
+  %mslot = getelementptr inbounds i64, ptr %dst_elems, i64 %best
+  %mval = load i64, ptr %mslot
+  %islot = getelementptr inbounds i64, ptr %dst_elems, i64 %i
+  %ival = load i64, ptr %islot
+  store i64 %mval, ptr %islot
+  store i64 %ival, ptr %mslot
+  %inext = add i64 %i, 1
+  br label %outer
+out:
+  ret ptr %next
+}
+
+; sort over String elements: same selection sort; slots are ptrtoint'd
+; pointers, compared by content via kyro_str_cmp.
+define ptr @kyro_arr_sort_str(ptr %arr) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %next = call ptr @kyro_arr_new(i64 %len)
+  %src_elems = getelementptr inbounds i64, ptr %arr, i64 1
+  %dst_elems = getelementptr inbounds i64, ptr %next, i64 1
+  %bytes = mul i64 %len, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_elems, ptr %src_elems, i64 %bytes, i1 false)
+  br label %outer
+outer:
+  %i = phi i64 [0, %entry], [%inext, %swap]
+  %odone = icmp uge i64 %i, %len
+  %inext_pre = add i64 %i, 1
+  br i1 %odone, label %out, label %scan
+scan:
+  %j = phi i64 [%inext_pre, %outer], [%jnext, %cmp]
+  %best = phi i64 [%i, %outer], [%bnext, %cmp]
+  %sdone = icmp uge i64 %j, %len
+  br i1 %sdone, label %swap, label %load
+load:
+  %jslot = getelementptr inbounds i64, ptr %dst_elems, i64 %j
+  %jbits = load i64, ptr %jslot
+  %jp = inttoptr i64 %jbits to ptr
+  %bslot = getelementptr inbounds i64, ptr %dst_elems, i64 %best
+  %bbits = load i64, ptr %bslot
+  %bp = inttoptr i64 %bbits to ptr
+  %ord = call i32 @kyro_str_cmp(ptr %jp, ptr %bp)
+  %take = icmp slt i32 %ord, 0
+  %bnext = select i1 %take, i64 %j, i64 %best
+  %jnext = add i64 %j, 1
+  br label %cmp
+cmp:
+  br label %scan
+swap:
+  %mslot = getelementptr inbounds i64, ptr %dst_elems, i64 %best
+  %mval = load i64, ptr %mslot
+  %islot = getelementptr inbounds i64, ptr %dst_elems, i64 %i
+  %ival = load i64, ptr %islot
+  store i64 %mval, ptr %islot
+  store i64 %ival, ptr %mslot
+  %inext = add i64 %i, 1
+  br label %outer
+out:
+  ret ptr %next
+}
+
 ; split: a fresh Array<Str> of the parts between non-overlapping
 ; occurrences of `sep`. An empty separator is unreachable from valid
 ; programs (the checker/runtime reject it as E0402); the empty-separator
@@ -1913,6 +2061,21 @@ fn emit_call(
                 arg0(args),
                 arg1(args),
                 arg2(args)
+            );
+            return;
+        }
+        ("sort", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // Selection sort ascending into a fresh array; the input is
+            // untouched. Element type picks the comparison helper.
+            let helper = match arg0_ty {
+                kyro_ir::ValueType::Array(1) => "kyro_arr_sort_float",
+                kyro_ir::ValueType::Array(3) => "kyro_arr_sort_str",
+                _ => "kyro_arr_sort_int",
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @{helper}(ptr {})",
+                arg0(args)
             );
             return;
         }

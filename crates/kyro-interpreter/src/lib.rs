@@ -117,6 +117,36 @@ pub fn eval_builtin(
                 items[begin as usize..(begin + count) as usize].to_vec(),
             ))
         }
+        // sort: ascending order, a NEW array; the input is untouched.
+        // Int/Float/Str elements order naturally; Bool/Char sort through
+        // their widening (false<true, code-point order).
+        ("sort", [Value::Array(items)]) => {
+            if let Some(bad) = items.iter().find(|item| {
+                !matches!(
+                    item,
+                    Value::Int(_) | Value::Float(_) | Value::Str(_) | Value::Bool(_) | Value::Char(_)
+                )
+            }) {
+                return Err(Diagnostic::error(
+                    "E0404",
+                    format!(
+                        "`sort` expects an Array<Int>, Array<Float>, or Array<String>, found an element of type `{}`",
+                        bad.type_name()
+                    ),
+                    span,
+                ));
+            }
+            let mut next: Vec<Value> = items.as_ref().clone();
+            next.sort_by(|a, b| match (a, b) {
+                (Value::Int(x), Value::Int(y)) => x.cmp(y),
+                (Value::Float(x), Value::Float(y)) => {
+                    x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)
+                }
+                (Value::Str(x), Value::Str(y)) => x.cmp(y),
+                _ => std::cmp::Ordering::Equal,
+            });
+            Value::Array(std::rc::Rc::new(next))
+        }
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

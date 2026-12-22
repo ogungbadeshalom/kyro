@@ -705,6 +705,36 @@ fn main() {
 }
 
 #[test]
+fn builds_array_sort_native() {
+    // Selection sort ascending into a fresh array; the input is untouched.
+    // Int/Float/Str helpers; Bool/Char ride the int helper (zext order).
+    let src = "\
+fn main() {
+    let a = [3, 1, 2]
+    let s = sort(a)
+    print(s[0])
+    print(s[2])
+    print(a[0])
+    let f = [2.5, 1.5, 3.5]
+    print(sort(f)[1])
+    let words = [\"pear\", \"apple\", \"fig\"]
+    print(sort(words)[0])
+    let neg = [-2, 7, -5]
+    print(sort(neg)[0])
+    let dup = [2, 2, 1]
+    print(sort(dup)[1])
+    let sorted = [1, 2, 3]
+    print(len(sort(sorted)))
+    print(sum(sort([5, 1, 3])))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrsort.exe"),
+        "1\n3\n3\n2.5\napple\n-5\n2\n3\n9\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.
