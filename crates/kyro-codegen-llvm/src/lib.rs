@@ -804,6 +804,46 @@ out:
   ret double %best
 }
 
+; slice: a new array of `count` elements starting at `start`. The input
+; is untouched; elements move as raw i64 slots. Out-of-bounds start or
+; length panics E0232, like indexing and `set`.
+@msg_slice_bounds = private unnamed_addr constant [34 x i8] c"E0232: slice range out of bounds\0A\00"
+define ptr @kyro_arr_slice(ptr %arr, i64 %start, i64 %count) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  ; Valid: start >= 0, count >= 0, start + count <= len.
+  %sneg = icmp slt i64 %start, 0
+  %cneg = icmp slt i64 %count, 0
+  %end = add i64 %start, %count
+  %over = icmp sgt i64 %end, %len
+  %bad1 = or i1 %sneg, %cneg
+  %bad = or i1 %bad1, %over
+  br i1 %bad, label %oops, label %alloc
+oops:
+  call void @kyro_panic_msg(ptr @msg_slice_bounds)
+  unreachable
+alloc:
+  %next = call ptr @kyro_arr_new(i64 %count)
+  br label %copy
+copy:
+  %i = phi i64 [0, %alloc], [%next_i, %body]
+  %done = icmp uge i64 %i, %count
+  br i1 %done, label %out, label %body
+body:
+  %src_off = add i64 %start, %i
+  %src_slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %src = getelementptr inbounds i64, ptr %src_slot, i64 %src_off
+  %elem = load i64, ptr %src
+  %dst_slot = getelementptr inbounds i64, ptr %next, i64 1
+  %dst = getelementptr inbounds i64, ptr %dst_slot, i64 %i
+  store i64 %elem, ptr %dst
+  %next_i = add i64 %i, 1
+  br label %copy
+out:
+  ret ptr %next
+}
+
 ; split: a fresh Array<Str> of the parts between non-overlapping
 ; occurrences of `sep`. An empty separator is unreachable from valid
 ; programs (the checker/runtime reject it as E0402); the empty-separator
@@ -1861,6 +1901,18 @@ fn emit_call(
                 if is_float { "double" } else { "i64" },
                 arg0(args),
                 callee == "max"
+            );
+            return;
+        }
+        ("slice", 3) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // A fresh array of `count` elements from `start`; raw i64
+            // slot moves. Out-of-bounds panics E0232, like the evaluator.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_slice(ptr {}, i64 {}, i64 {})",
+                arg0(args),
+                arg1(args),
+                arg2(args)
             );
             return;
         }

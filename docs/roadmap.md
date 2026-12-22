@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -468,6 +468,25 @@ Acceptance evidence:
       non-numeric elements, scalar builtins intact), IR faithfulness
       (AST and IR paths agree, including scalar+array calls in one
       expression), and a native test with exact expected output.
+
+## Milestone 23 — Array `slice` (Phase 8, tenth slice) (done)
+
+- [x] `slice(arr: Array<T>, start: Int, length: Int) -> Array<T>` — a NEW
+      array of `length` elements starting at `start` (value semantics;
+      the input is untouched). Out-of-bounds start or length is `E0232`,
+      the same contract as indexing and `set`; zero-length slices are
+      valid. Checker joins the shared array-helper special case (arity 3,
+      Int argument types `E0400`); result type is the input array type.
+- [x] Interpreter: bounds check then a range copy of the `Rc` contents.
+      Native codegen: `kyro_arr_slice` (bounds check, `kyro_arr_new`,
+      phi-loop copy of raw i64 slots — no per-type widening needed), with
+      the out-of-bounds branch panicking via `kyro_panic_msg` so native
+      behavior matches the evaluator's `E0232`.
+- [x] Tests at every layer: checker acceptance (Int/Float/String arrays,
+      arity, non-Int args), IR faithfulness (AST and IR paths agree,
+      including composition with `len`/`sum` and error parity on the
+      out-of-bounds `E0232`), and a native test with exact expected
+      output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

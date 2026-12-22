@@ -395,6 +395,7 @@ Precedence from lowest to highest:
 | `contains(arr: Array<T>, value: T) -> Bool` | Whether any element of `arr` equals `value`. Also exists on `String`s (substring search). |
 | `index_of(arr: Array<T>, value: T) -> Int` | Index of the FIRST element equal to `value`, or `-1` when absent. |
 | `reverse(arr: Array<T>) -> Array<T>` | A NEW array with the elements in reverse order (value semantics: `arr` is untouched). |
+| `slice(arr: Array<T>, start: Int, length: Int) -> Array<T>` | A NEW array of `length` elements starting at `start`. Out-of-bounds `start`/`length` is a runtime error (`E0232`). |
 | `sum(arr: Array<Int>) -> Int` | The sum of the elements (`0` for an empty array). Int accumulation checks for overflow (`E0402`). |
 | `sum(arr: Array<Float>) -> Float` | The sum of the elements (`0.0` for an empty array). |
 | `min(arr: Array<Int>) -> Int` | The smallest element. Empty and non-numeric arrays are errors (`E0402`/`E0404`). |

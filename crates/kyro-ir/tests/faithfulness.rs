@@ -918,6 +918,38 @@ fn split_empty_separator_matches_error() {    let (ast_code, ir_code) = assert_s
 }
 
 #[test]
+fn lowers_and_matches_array_slice() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2, 3, 4, 5]\n\
+        \x20   let mid = slice(a, 1, 3)\n\
+        \x20   print(mid[0])\n\
+        \x20   print(mid[2])\n\
+        \x20   print(len(mid))\n\
+        \x20   print(a[0])\n\
+        \x20   let f = [1.5, 2.5, 3.5]\n\
+        \x20   print(slice(f, 1, 2)[0])\n\
+        \x20   let words = [\"alpha\", \"beta\", \"gamma\"]\n\
+        \x20   print(slice(words, 1, 2)[1])\n\
+        \x20   print(len(slice(a, 0, 0)))\n\
+        \x20   print(sum(slice(a, 2, 3)))\n\
+        }",
+    );
+}
+
+#[test]
+fn slice_out_of_bounds_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   let a: Array<Int> = [1, 2, 3]\n\
+        \x20   print(slice(a, 1, 5))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0232");
+    assert_eq!(ir_code, "E0232");
+}
+
+#[test]
 fn lowers_and_matches_find_replace() {
     assert_same_output(
         "\nfn main() {\n\

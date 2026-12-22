@@ -679,6 +679,32 @@ fn main() {
 }
 
 #[test]
+fn builds_array_slice_native() {
+    // slice copies `count` elements from `start` into a fresh array;
+    // raw i64 slot moves (Str/Float included). Out-of-bounds panics.
+    let src = "\
+fn main() {
+    let a = [1, 2, 3, 4, 5]
+    let mid = slice(a, 1, 3)
+    print(mid[0])
+    print(mid[2])
+    print(len(mid))
+    print(a[0])
+    let f = [1.5, 2.5, 3.5]
+    print(slice(f, 1, 2)[0])
+    let words = [\"alpha\", \"beta\", \"gamma\"]
+    print(slice(words, 1, 2)[1])
+    print(len(slice(a, 0, 0)))
+    print(sum(slice(a, 2, 3)))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrslice.exe"),
+        "2\n4\n3\n1\n2.5\ngamma\n0\n12\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

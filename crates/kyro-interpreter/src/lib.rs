@@ -98,6 +98,25 @@ pub fn eval_builtin(
         // widened values. Empty array is E0402 (no element to return).
         ("min", [Value::Array(items)]) => min_max_of(items, std::cmp::Ordering::Less, span)?,
         ("max", [Value::Array(items)]) => min_max_of(items, std::cmp::Ordering::Greater, span)?,
+        // slice: a NEW array of `length` elements starting at `start`.
+        // Out-of-bounds start/length is E0232, like indexing and `set`.
+        ("slice", [Value::Array(items), Value::Int(start), Value::Int(length)]) => {
+            let begin = *start;
+            let count = *length;
+            if begin < 0 || count < 0 || begin + count > items.len() as i64 {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!(
+                        "slice [{begin}, {count}) out of bounds (length {})",
+                        items.len()
+                    ),
+                    span,
+                ));
+            }
+            Value::Array(std::rc::Rc::new(
+                items[begin as usize..(begin + count) as usize].to_vec(),
+            ))
+        }
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

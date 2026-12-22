@@ -1,12 +1,13 @@
 # Project Status
 
 Last updated: 2026-12-22
+
 ## Current milestone
 
-**Milestone 22 — array `min`/`max`: complete** (M14 string builtins,
+**Milestone 23 — array `slice`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
-`split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max` — a
-nine-slice Phase 8 stdlib push).
+`split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
+`slice` — a ten-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -268,6 +269,10 @@ input.
   `E0402`. Native helpers carry a direction flag (one helper per
   element type) and panic with the E0402 message on empty input,
   matching the evaluator.
+- Array `slice` (M23): `slice(arr, start, length) -> Array<T>` — a fresh
+  array of `length` elements from `start` (value semantics). Out-of-bounds
+  is `E0232`, the same contract as indexing and `set`; zero-length slices
+  are valid. Native helper copies raw i64 slots (no per-type widening).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -377,7 +382,7 @@ standard library exists.`
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`), array
-   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`, and math
+   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`, and math
    `pow`/`round`
    (more string and array helpers, more math, I/O beyond `print`); decide
    what deserves builtin status versus user-land code.

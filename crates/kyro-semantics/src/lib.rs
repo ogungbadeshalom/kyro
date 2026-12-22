@@ -2849,13 +2849,15 @@ impl<'a> Checker<'a> {
         // first argument, as does `reverse` (returns a NEW array). The
         // String `len` falls through to the builtin table below.
         if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse"
-            || callee == "sum" || callee == "min" || callee == "max"
+            || callee == "sum" || callee == "min" || callee == "max" || callee == "slice"
         {
             if let Some(Type::Array(code)) = arg_types.first().copied() {
                 let expected = if callee == "len" || callee == "reverse" || callee == "sum"
                     || callee == "min" || callee == "max"
                 {
                     1
+                } else if callee == "slice" {
+                    3
                 } else {
                     2
                 };
@@ -2909,9 +2911,25 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                // `slice` takes Int start and length arguments.
+                if callee == "slice" && args.len() == 3 {
+                    for (position, arg) in args.iter().enumerate().skip(1) {
+                        if !arg_types[position].is_unknown() && arg_types[position] != Type::Int {
+                            self.error(
+                                "E0400",
+                                format!(
+                                    "`slice` argument {} must be `Int`, found `{}`",
+                                    position,
+                                    arg_types[position].name()
+                                ),
+                                arg.span(),
+                            );
+                        }
+                    }
+                }
                 return match callee {
                     "contains" => Type::Bool,
-                    "reverse" => arg_types[0],
+                    "reverse" | "slice" => arg_types[0],
                     "sum" | "min" | "max" => ARRAY_ELEMS[code],
                     _ => Type::Int,
                 };
@@ -5261,5 +5279,35 @@ fn main() {
             codes("fn min(p: Int) -> Int {\nreturn p\n}"),
             vec!["E0302", "E0500"]
         );
+    }
+
+    #[test]
+    fn array_slice_is_checked() {
+        // Int, Float, and String arrays; results index like any array.
+        let diags = check_src(
+            "fn main() {\nlet a = [1, 2, 3, 4]\nlet mid = slice(a, 1, 2)\nprint(mid[0])\nlet f = [1.5, 2.5, 3.5]\nprint(slice(f, 0, 2)[1])\nlet w = [\"a\", \"b\"]\nprint(len(slice(w, 1, 1)))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity: exactly three arguments.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nslice(a, 0)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nslice(a, 0, 1, 2)\n}"),
+            vec!["E0300"]
+        );
+        // Start and length must be Int.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1, 2]\nslice(a, 0, 1.5)\n}"),
+            vec!["E0400"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1, 2]\nslice(a, \"0\", 1)\n}"),
+            vec!["E0400"]
+        );
+        // First argument must be an array: falls through to E0301.
+        let non_array = codes("fn main() {\nslice(3, 0, 1)\n}");
+        assert!(!non_array.is_empty(), "slice on a non-array must error");
     }
 }
