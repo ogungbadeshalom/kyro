@@ -1555,7 +1555,8 @@ impl<'a> Lowerer<'a> {
                     || callee == "contains" || callee == "index_of" || callee == "reverse"
                     || callee == "sum" || callee == "min" || callee == "max"
                     || callee == "slice" || callee == "sort" || callee == "first"
-                    || callee == "last" || callee == "insert" || callee == "remove")
+                    || callee == "last" || callee == "insert" || callee == "remove"
+                    || callee == "concat")
                     && !self.fn_params.contains_key(callee)
                 {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
@@ -1597,8 +1598,8 @@ impl<'a> Lowerer<'a> {
                         },
                         // slice returns a fresh array of the same element
                         // type; sort likewise (ascending, value semantics).
-                        // insert/remove return a NEW array too.
-                        "slice" | "sort" | "insert" | "remove" => array_ty,
+                        // insert/remove/concat return a NEW array too.
+                        "slice" | "sort" | "insert" | "remove" | "concat" => array_ty,
                         // first/last return the element type.
                         "first" | "last" => match array_ty {
                             ValueType::Array(code) => ARRAY_ELEMS[code],

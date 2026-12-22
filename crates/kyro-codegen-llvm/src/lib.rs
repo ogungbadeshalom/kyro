@@ -1201,6 +1201,27 @@ out:
   ret ptr %next
 }
 
+; concat: a fresh array holding a's elements followed by b's. Raw i64
+; slot copies (no widening); both inputs untouched.
+define ptr @kyro_arr_concat(ptr %a, ptr %b) {
+entry:
+  %alp = getelementptr inbounds i64, ptr %a, i64 0
+  %alen = load i64, ptr %alp
+  %blp = getelementptr inbounds i64, ptr %b, i64 0
+  %blen = load i64, ptr %blp
+  %total = add i64 %alen, %blen
+  %next = call ptr @kyro_arr_new(i64 %total)
+  %a_elems = getelementptr inbounds i64, ptr %a, i64 1
+  %dst_elems = getelementptr inbounds i64, ptr %next, i64 1
+  %a_bytes = mul i64 %alen, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_elems, ptr %a_elems, i64 %a_bytes, i1 false)
+  %b_elems = getelementptr inbounds i64, ptr %b, i64 1
+  %b_dst = getelementptr inbounds i64, ptr %dst_elems, i64 %alen
+  %b_bytes = mul i64 %blen, 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %b_dst, ptr %b_elems, i64 %b_bytes, i1 false)
+  ret ptr %next
+}
+
 ; sort: selection sort ascending into a fresh array; the input is
 ; untouched. Elements move as raw i64 slots for Int/Bool/Char (zext'd
 ; values keep their signed order); Str slots are ptrtoint'd pointers
@@ -2597,6 +2618,16 @@ fn emit_call(
             let _ = writeln!(
                 out,
                 "  {target_str} = call ptr @kyro_arr_remove(ptr {}, i64 {})",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("concat", 2) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // a's elements followed by b's, both inputs untouched.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_concat(ptr {}, ptr {})",
                 arg0(args),
                 arg1(args)
             );

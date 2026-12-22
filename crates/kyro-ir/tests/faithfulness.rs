@@ -1211,6 +1211,28 @@ fn remove_out_of_bounds_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_array_concat() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2]\n\
+        \x20   let b = [3, 4]\n\
+        \x20   let c = concat(a, b)\n\
+        \x20   print(len(c))\n\
+        \x20   print(c[0])\n\
+        \x20   print(c[3])\n\
+        \x20   print(a[0])\n\
+        \x20   let f = concat([1.5], [2.5])\n\
+        \x20   print(f[1])\n\
+        \x20   let w = concat([\"x\"], [\"y\", \"z\"])\n\
+        \x20   print(w[2])\n\
+        \x20   print(len(concat(slice(a, 0, 0), slice(b, 0, 0))))\n\
+        \x20   print(sum(concat(a, [10])))\n\
+        \x20   print(sort(concat(b, [0]))[0])\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_array_sum() {
     assert_same_output(
         "\nfn main() {\n\

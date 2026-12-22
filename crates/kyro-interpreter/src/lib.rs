@@ -367,6 +367,11 @@ pub fn eval_builtin(
             next.remove(i as usize);
             Value::Array(std::rc::Rc::new(next))
         }
+        ("concat", [Value::Array(a), Value::Array(b)]) => {
+            let mut next: Vec<Value> = a.as_ref().clone();
+            next.extend(b.iter().cloned());
+            Value::Array(std::rc::Rc::new(next))
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))

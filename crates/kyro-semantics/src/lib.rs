@@ -2976,8 +2976,15 @@ impl<'a> Checker<'a> {
         // Array builtins: element-type-generic. `push`/`set`/`insert`/
         // `remove` return a NEW array (value semantics — the input is
         // untouched, like String `+`).
-        if callee == "push" || callee == "set" || callee == "insert" || callee == "remove" {
-            return self.check_array_builtin(callee, callee_span, args, &arg_types);
+        if callee == "push" || callee == "set" || callee == "insert" || callee == "remove"
+            || callee == "concat"
+        {
+            // Route to the array path only when the first argument is an
+            // array; otherwise a user function of the same name resolves
+            // normally (the M21 sum lesson).
+            if matches!(arg_types.first(), Some(Type::Array(_))) {
+                return self.check_array_builtin(callee, callee_span, args, &arg_types);
+            }
         }
 
         // `abs` accepts Float as well as Int: a Float argument takes the
@@ -3074,7 +3081,8 @@ impl<'a> Checker<'a> {
 
     /// `push(arr, x) -> Array<T>` / `set(arr, i, x) -> Array<T>`: the
     /// array argument fixes the element type; the element argument must
-    /// match it. The result is a new array (value semantics).
+    /// match it. `concat(a, b)` joins two `Array<T>` of the SAME element
+    /// type. All return a new array (value semantics).
     fn check_array_builtin(
         &mut self,
         callee: &str,
@@ -3086,6 +3094,7 @@ impl<'a> Checker<'a> {
             "push" => 2,
             "insert" => 3,
             "remove" => 2,
+            "concat" => 2,
             _ => 3,
         };
         if args.len() != expected {
@@ -3111,7 +3120,7 @@ impl<'a> Checker<'a> {
         let value_index = match callee {
             "push" => 1,
             "insert" => 2,
-            "remove" => usize::MAX, // no element argument
+            "remove" | "concat" => usize::MAX, // no element argument
             _ => 2,
         };
         if value_index != usize::MAX {
@@ -3126,6 +3135,36 @@ impl<'a> Checker<'a> {
                     ),
                     args[value_index].span(),
                 );
+            }
+        }
+        // concat: the second array must carry the same element type.
+        if callee == "concat" {
+            let other = arg_types[1];
+            if !other.is_unknown() {
+                match other {
+                    Type::Array(other_code) if other_code == code => {}
+                    Type::Array(other_code) => {
+                        self.error(
+                            "E0404",
+                            format!(
+                                "`concat` expects `Array<{}>`, found `Array<{}>`",
+                                element.name(),
+                                ARRAY_ELEMS[other_code].name()
+                            ),
+                            args[1].span(),
+                        );
+                    }
+                    _ => {
+                        self.error(
+                            "E0233",
+                            format!(
+                                "second argument of `concat` must be an array, found `{}`",
+                                other.name()
+                            ),
+                            args[1].span(),
+                        );
+                    }
+                }
             }
         }
         if (callee == "set" || callee == "insert" || callee == "remove")
@@ -5503,6 +5542,33 @@ fn main() {
             codes("fn main() {\nlet a = [1, 2]\ninsert(a, 0, \"x\")\n}"),
             vec!["E0404"]
         );
+    }
+
+    #[test]
+    fn array_concat_is_checked() {
+        // Int, Float, and String arrays concat; result indexes and sums.
+        let diags = check_src(
+            "fn main() {\nlet a = [1, 2]\nlet b = [3]\nlet c = concat(a, b)\nprint(c[0])\nprint(c[2])\nprint(len(c))\nlet w = concat([\"x\"], [\"y\"])\nprint(w[1])\nlet f = concat([1.5], [2.5])\nprint(f[1])\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nconcat(a)\n}"),
+            vec!["E0300"]
+        );
+        // Element types must agree.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nconcat(a, [\"x\"])\n}"),
+            vec!["E0404"]
+        );
+        // Second argument must be an array.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nconcat(a, 3)\n}"),
+            vec!["E0233"]
+        );
+        // concat is a special-case name: a user fn of that name is legal.
+        let diags = check_src("fn main() {\nprint(concat(1, 2))\n}\nfn concat(a: Int, b: Int) -> Int {\nreturn a * 10 + b\n}");
+        assert!(diags.is_empty(), "{diags:?}");
     }
 
     #[test]

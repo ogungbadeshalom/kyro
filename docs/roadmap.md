@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -654,6 +654,24 @@ decision (see `memory-model.md`) is made.
       types `E0404`), IR faithfulness (whole-string parses, negatives,
       garbage voids, whitespace, composition), and a native test with
       exact expected output.
+
+## Milestone 32 — Array `concat` (Phase 8, nineteenth slice) (done)
+
+- [x] `concat(a: Array<T>, b: Array<T>) -> Array<T>` — `a`'s elements
+      followed by `b`'s, both inputs untouched. Checker: routed through
+      `check_array_builtin` only when the first argument is an array
+      (a user function named `concat` resolves normally — the sum/sort
+      special-case lesson); element types must agree (`E0404`) and the
+      second argument must be an array (`E0233`).
+- [x] Interpreter: `Vec` clone + `extend`; IR: element-generic lowering
+      and validation with `array_ty` results; native: a two-memcpy
+      runtime helper (`kyro_arr_concat`) — raw i64 slot copies, no
+      per-type widening.
+- [x] Tests at every layer: checker acceptance (composition, arity,
+      element mismatch, user-fn shadowing), IR faithfulness (Int/Float/
+      Str elements, inputs untouched, slice-empties, sum/sort
+      composition), and a native test with exact expected output
+      (passed first run).
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

@@ -780,6 +780,34 @@ fn main() {
 }
 
 #[test]
+fn builds_array_concat_native() {
+    // concat joins two same-element arrays into a fresh one; both inputs
+    // untouched; composition with sum/sort works.
+    let src = "\
+fn main() {
+    let a = [1, 2]
+    let b = [3, 4]
+    let c = concat(a, b)
+    print(len(c))
+    print(c[0])
+    print(c[3])
+    print(a[0])
+    let f = concat([1.5], [2.5])
+    print(f[1])
+    let w = concat([\"x\"], [\"y\", \"z\"])
+    print(w[2])
+    print(len(concat(slice(a, 0, 0), slice(b, 0, 0))))
+    print(sum(concat(a, [10])))
+    print(sort(concat(b, [0]))[0])
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-concat.exe"),
+        "4\n1\n4\n1\n2.5\nz\n0\n13\n0\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_array_sum_native() {
     // Int sums accumulate as i64; Float sums as f64 (elements stored as
     // their i64 bits, read back with a bitcast).
