@@ -407,6 +407,9 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     // split/join: Array(Str) is element code 3 (kyro_semantics::ARRAY_ELEMS).
     signatures.insert("split".to_string(), vec![ValueType::Array(3)]);
     signatures.insert("join".to_string(), vec![ValueType::Str]);
+    signatures.insert("repeat".to_string(), vec![ValueType::Str]);
+    signatures.insert("pad_left".to_string(), vec![ValueType::Str]);
+    signatures.insert("pad_right".to_string(), vec![ValueType::Str]);
     signatures.insert("find".to_string(), vec![ValueType::Int]);
     signatures.insert("replace".to_string(), vec![ValueType::Str]);
     signatures.insert("substring".to_string(), vec![ValueType::Str]);

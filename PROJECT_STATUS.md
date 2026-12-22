@@ -4,11 +4,12 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 26 — string `substring`: complete** (M14 string builtins,
+**Milestone 27 — string `repeat`/`pad_left`/`pad_right`: complete**
+(M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
-`slice`, M24 `sort`, M25 `first`/`last`, M26 `substring` — a
-thirteen-slice Phase 8 stdlib push).
+`slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
+`repeat`/`pad_left`/`pad_right` — a fourteen-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -289,6 +290,11 @@ input.
   fresh string of `count` characters from `start`. Bounds contract
   matches array `slice` (`E0232` on every path); native helper is a
   bounds check → malloc → memcpy → NUL.
+- String `repeat`/`pad_left`/`pad_right` (M27): fresh strings, ASCII
+  byte-wise. `repeat` with a negative count and padding with an empty
+  `fill` are `E0402`; `width <= len(s)` copies `s`. Native helpers:
+  `kyro_str_repeat` (n memcpys) and a shared `kyro_str_pad` with a side
+  flag (cyclic fill via `srem`).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -397,7 +403,8 @@ standard library exists.`
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
-   `split`/`join`/`find`/`replace`/`substring`), array
+   `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
+   `pad_right`), array
    `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`,
    and math `pow`/`round`
    (more string and array helpers, more math, I/O beyond `print`); decide

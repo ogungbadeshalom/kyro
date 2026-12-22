@@ -483,6 +483,82 @@ alloc:
   ret ptr %buf
 }
 
+; repeat: n copies of s concatenated into a fresh buffer. Negative n
+; never reaches here (the evaluators reject it as E0402 before codegen
+; paths can produce it); n <= 0 yields "".
+define ptr @kyro_str_repeat(ptr %s, i64 %n) {
+entry:
+  %slen = call i64 @strlen(ptr %s)
+  %nonneg = icmp sgt i64 %n, 0
+  %count = select i1 %nonneg, i64 %n, i64 0
+  %raw = mul i64 %slen, %count
+  %buf_len = add i64 %raw, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %cur = phi ptr [%buf, %entry], [%curnext, %body]
+  %done = icmp uge i64 %i, %count
+  br i1 %done, label %out, label %body
+body:
+  call void @llvm.memcpy.p0.p0.i64(ptr %cur, ptr %s, i64 %slen, i1 false)
+  %curnext = getelementptr inbounds i8, ptr %cur, i64 %slen
+  %next = add i64 %i, 1
+  br label %loop
+out:
+  %term = getelementptr inbounds i8, ptr %buf, i64 %raw
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
+; pad_left/pad_right: justify s to `width` bytes with a cyclic fill on
+; the given side (ASCII byte-wise). The evaluators reject an empty fill
+; (E0402); width <= len copies s unchanged.
+define ptr @kyro_str_pad(ptr %s, i64 %width, ptr %fill, i1 %right) {
+entry:
+  %slen = call i64 @strlen(ptr %s)
+  %flen = call i64 @strlen(ptr %fill)
+  %pad_total = sub i64 %width, %slen
+  %need = icmp sgt i64 %pad_total, 0
+  %pad = select i1 %need, i64 %pad_total, i64 0
+  %buf_len = add i64 %slen, %pad
+  %buf_len1 = add i64 %buf_len, 1
+  %buf = call ptr @malloc(i64 %buf_len1)
+  br i1 %right, label %copy_body, label %pad_loop
+copy_body:
+  ; Right pad: body first at offset 0, then the cyclic pad after it.
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %s, i64 %slen, i1 false)
+  %body_end = getelementptr inbounds i8, ptr %buf, i64 %slen
+  br label %pad_loop
+pad_loop:
+  ; %dst: the byte position the next pad byte goes to (offset 0 for a
+  ; left pad, after the body for a right pad).
+  %i = phi i64 [0, %entry], [0, %copy_body], [%inext, %pbody]
+  %dst = phi ptr [%buf, %entry], [%body_end, %copy_body], [%dstnext, %pbody]
+  %pdone = icmp sge i64 %i, %pad
+  br i1 %pdone, label %pad_done, label %pbody
+pbody:
+  %rem = srem i64 %i, %flen
+  %fsrc = getelementptr inbounds i8, ptr %fill, i64 %rem
+  %fb = load i8, ptr %fsrc
+  store i8 %fb, ptr %dst
+  %dstnext = getelementptr inbounds i8, ptr %dst, i64 1
+  %inext = add i64 %i, 1
+  br label %pad_loop
+pad_done:
+  ; %dst now points at the position after the pad: for a right pad that
+  ; is the terminator; for a left pad the body goes there.
+  br i1 %right, label %out, label %copy_body_left
+copy_body_left:
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %s, i64 %slen, i1 false)
+  %left_end = getelementptr inbounds i8, ptr %dst, i64 %slen
+  br label %out
+out:
+  %endp = phi ptr [%dst, %pad_done], [%left_end, %copy_body_left]
+  store i8 0, ptr %endp
+  ret ptr %buf
+}
+
 ; starts_with: compare the first plen bytes.
 define i1 @kyro_str_starts_with(ptr %s, ptr %prefix) {
   %plen = call i64 @strlen(ptr %prefix)
@@ -2113,6 +2189,27 @@ fn emit_call(
                 arg0(args),
                 arg1(args),
                 arg2(args).expect("substring has three arguments")
+            );
+            return;
+        }
+        ("repeat", 2) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_str_repeat(ptr {}, i64 {})",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("pad_left", 3) | ("pad_right", 3) if arg0_ty == kyro_ir::ValueType::Str => {
+            // Cyclic fill justification; %right picks the side.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_str_pad(ptr {}, i64 {}, ptr {}, i1 {})",
+                arg0(args),
+                arg1(args),
+                arg2(args).expect("pad has three arguments"),
+                callee == "pad_right"
             );
             return;
         }

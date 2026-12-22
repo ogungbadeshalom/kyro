@@ -28,6 +28,29 @@ const BUILTINS: &[&str] = &["print"];
 /// not a builtin; `Err` is a runtime diagnostic. The static checker has
 /// already validated arity and argument types; the value checks below are
 /// defensive post-conditions.
+/// Pad `s` to `width` bytes with `fill` on the given side (value
+/// semantics: a fresh string). `fill` must be non-empty — the caller
+/// (eval_builtin) reports E0402 for empty fill via this helper's contract;
+/// width <= len copies s unchanged.
+fn pad_str(s: &str, width: i64, fill: &str, right: bool) -> String {
+    let len = s.len() as i64;
+    if width <= len || fill.is_empty() {
+        return s.to_string();
+    }
+    let total = (width - len) as usize;
+    let f = fill.as_bytes();
+    let mut pad = Vec::with_capacity(total);
+    for i in 0..total {
+        pad.push(f[i % f.len()]);
+    }
+    let pad = String::from_utf8(pad).expect("pad bytes come from a valid UTF-8 fill");
+    if right {
+        format!("{s}{pad}")
+    } else {
+        format!("{pad}{s}")
+    }
+}
+
 pub fn eval_builtin(
     callee: &str,
     values: &[Value],
@@ -232,6 +255,39 @@ pub fn eval_builtin(
                 ));
             }
             Value::Str(s[*start as usize..(*start + *count) as usize].to_string())
+        }
+        // repeat/pad: ASCII byte-wise (single-byte Char model). Padding is
+        // left- or right-justified to `width` with `fill` (must be
+        // non-empty, E0402); width <= len returns a fresh copy.
+        ("repeat", [Value::Str(s), Value::Int(n)]) => {
+            if *n < 0 {
+                return Err(Diagnostic::error(
+                    "E0402",
+                    format!("`repeat` count must not be negative, found {n}"),
+                    span,
+                ));
+            }
+            Value::Str(s.repeat(*n as usize))
+        }
+        ("pad_left", [Value::Str(s), Value::Int(width), Value::Str(fill)]) => {
+            if fill.is_empty() {
+                return Err(Diagnostic::error(
+                    "E0402",
+                    "`pad_left` fill must not be empty",
+                    span,
+                ));
+            }
+            Value::Str(pad_str(s, *width, fill, false))
+        }
+        ("pad_right", [Value::Str(s), Value::Int(width), Value::Str(fill)]) => {
+            if fill.is_empty() {
+                return Err(Diagnostic::error(
+                    "E0402",
+                    "`pad_right` fill must not be empty",
+                    span,
+                ));
+            }
+            Value::Str(pad_str(s, *width, fill, true))
         }
         ("push", [Value::Array(items), value]) => {
             let mut next: Vec<Value> = items.as_ref().clone();

@@ -39,6 +39,12 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("find", &[Type::String, Type::String], Type::Int),
     ("replace", &[Type::String, Type::String, Type::String], Type::String),
     ("substring", &[Type::String, Type::Int, Type::Int], Type::String),
+    // repeat(s, n) -> String; pad_left/right(s, width, fill) -> String.
+    // Padding is ASCII byte-wise (single-byte Char model); width <= len
+    // returns a fresh copy of s.
+    ("repeat", &[Type::String, Type::Int], Type::String),
+    ("pad_left", &[Type::String, Type::Int, Type::String], Type::String),
+    ("pad_right", &[Type::String, Type::Int, Type::String], Type::String),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
@@ -5267,6 +5273,33 @@ fn main() {
             "fn main() {\nlet at = find(\"abc\", \"b\")\nprint(substring(\"abc\", at, 1))\n}",
         );
         assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    #[test]
+    fn repeat_pad_are_checked() {
+        // Acceptance: results compose like any String.
+        let diags = check_src(
+            "fn main() {\nprint(repeat(\"ab\", 3))\nprint(pad_left(\"7\", 3, \"0\"))\nprint(pad_right(\"7\", 3, \".\"))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and argument types.
+        assert_eq!(codes("fn main() {\nrepeat(\"a\")\n}"), vec!["E0300"]);
+        assert_eq!(
+            codes("fn main() {\npad_left(\"a\", 3)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nrepeat(\"a\", 1.5)\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\npad_left(\"a\", 3, 2)\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\npad_right(3, 3, \".\")\n}"),
+            vec!["E0404"]
+        );
     }
 
     #[test]

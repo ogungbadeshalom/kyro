@@ -647,6 +647,30 @@ fn main() {
 }
 
 #[test]
+fn builds_repeat_pad_native() {
+    // repeat concatenates n copies; pad justifies with a cyclic fill
+    // (ASCII byte-wise); width <= len copies the input.
+    let src = "\
+fn main() {
+    print(repeat(\"ab\", 3))
+    print(repeat(\"x\", 1))
+    print(repeat(\"q\", 0))
+    print(len(repeat(\"abc\", 4)))
+    print(pad_left(\"7\", 3, \"0\"))
+    print(pad_left(\"42\", 2, \"0\"))
+    print(pad_right(\"7\", 3, \".\"))
+    print(pad_right(\"a\", 5, \"-=\"))
+    print(pad_left(\"x\", 4, \"ab\"))
+    print(\"[\" + pad_left(\"5\", 4, \" \") + \"]\")
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-repeatpad.exe"),
+        "ababab\nx\n\n12\n007\n42\n7..\na-=-=\nabax\n[   5]\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_array_sum_native() {
     // Int sums accumulate as i64; Float sums as f64 (elements stored as
     // their i64 bits, read back with a bitcast).

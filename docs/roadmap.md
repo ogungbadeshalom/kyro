@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round` + string `split`/`join`/`find`/`replace`/`substring` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -554,6 +554,23 @@ decision (see `memory-model.md`) is made.
       (edges: zero length, whole string, `find`-offset composition, plus
       the out-of-bounds error parity), and a native test with exact
       expected output.
+
+## Milestone 27 — String `repeat` + `pad_left`/`pad_right` (Phase 8, fourteenth slice) (done)
+
+- [x] `repeat(s: String, n: Int) -> String` and
+      `pad_left`/`pad_right(s: String, width: Int, fill: String) ->
+      String` — fresh strings (value semantics), ASCII byte-wise like
+      the rest of the string builtins. Static-signature path: `BUILTINS`
+      rows, `eval_builtin` arms (`repeat` with a negative count is
+      `E0402`; empty `fill` is `E0402`; `width <= len(s)` copies `s`),
+      IR signatures for lowering and validation, and two runtime
+      helpers: `kyro_str_repeat` (n memcpys into one buffer) and
+      `kyro_str_pad` (one shared helper with an `%right` flag — cyclic
+      fill bytes via `srem`, body copied first or last by side).
+- [x] Tests at every layer: checker acceptance (arity `E0300`, argument
+      types `E0404`), IR faithfulness (counts 0/1/n, cyclic fills
+      `"-="`/`"ab"`, width <= len, composition), the negative-count
+      error parity, and a native test with exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

@@ -390,6 +390,9 @@ Precedence from lowest to highest:
 | `find(s: String, needle: String) -> Int` | Byte offset of the FIRST occurrence of `needle` in `s`, or `-1` when absent. An empty `needle` matches at `0`. |
 | `replace(s: String, from: String, to: String) -> String` | A NEW string with every non-overlapping occurrence of `from` swapped for `to` (left to right). An empty `from` never matches (`s` is copied). |
 | `substring(s: String, start: Int, count: Int) -> String` | A NEW string holding `count` characters of `s` beginning at `start`. A negative `start`/`count`, or one reaching past the end, is a runtime error (`E0232`). |
+| `repeat(s: String, n: Int) -> String` | A NEW string with `n` copies of `s` concatenated. A negative `n` is a runtime error (`E0402`); `n <= 0` yields `""`. |
+| `pad_left(s: String, width: Int, fill: String) -> String` | A NEW string justified to `width` bytes with a cyclic `fill` on the left. An empty `fill` is a runtime error (`E0402`); `width <= len(s)` returns a copy of `s`. |
+| `pad_right(s: String, width: Int, fill: String) -> String` | The same, justified on the right. |
 | `push(arr: Array<T>, value: T) -> Array<T>` | A NEW array with `value` appended (value semantics: `arr` is untouched). |
 | `set(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with slot `index` replaced. Out-of-range `index` is a runtime error (`E0232`). |
 | `len(arr: Array<T>) -> Int` | Number of elements in `arr`. `len` on a `String` returns its character count. |

@@ -1062,6 +1062,35 @@ fn substring_out_of_bounds_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_repeat_pad() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(repeat(\"ab\", 3))\n\
+        \x20   print(repeat(\"x\", 1))\n\
+        \x20   print(repeat(\"q\", 0))\n\
+        \x20   print(len(repeat(\"abc\", 4)))\n\
+        \x20   print(pad_left(\"7\", 3, \"0\"))\n\
+        \x20   print(pad_left(\"42\", 2, \"0\"))\n\
+        \x20   print(pad_right(\"7\", 3, \".\"))\n\
+        \x20   print(pad_right(\"a\", 5, \"-=\"))\n\
+        \x20   print(pad_left(\"x\", 4, \"ab\"))\n\
+        \x20   print(\"[\" + pad_left(\"5\", 4, \" \") + \"]\")\n\
+        }",
+    );
+}
+
+#[test]
+fn repeat_negative_count_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   print(repeat(\"a\", 0 - 2))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0402");
+    assert_eq!(ir_code, "E0402");
+}
+
+#[test]
 fn lowers_and_matches_array_sum() {
     assert_same_output(
         "\nfn main() {\n\

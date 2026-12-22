@@ -85,6 +85,17 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
             vec![ValueType::Str, ValueType::Int, ValueType::Int],
             ValueType::Str,
         ),
+        ("repeat", vec![ValueType::Str, ValueType::Int], ValueType::Str),
+        (
+            "pad_left",
+            vec![ValueType::Str, ValueType::Int, ValueType::Str],
+            ValueType::Str,
+        ),
+        (
+            "pad_right",
+            vec![ValueType::Str, ValueType::Int, ValueType::Str],
+            ValueType::Str,
+        ),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }
