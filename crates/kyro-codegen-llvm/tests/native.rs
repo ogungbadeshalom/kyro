@@ -545,6 +545,30 @@ fn main() {
 }
 
 #[test]
+fn builds_array_reverse_native() {
+    // reverse copies elements in reverse order into a fresh array; the
+    // input is untouched. Str and Float elements move as raw i64 slots.
+    let src = "\
+fn main() {
+    let a = [1, 2, 3]
+    let r = reverse(a)
+    print(r[0])
+    print(r[2])
+    print(a[0])
+    let words = [\"alpha\", \"beta\"]
+    print(reverse(words)[0])
+    let f = [1.5, 2.5]
+    print(reverse(f)[1])
+    print(len(reverse(a)))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrrev.exe"),
+        "3\n1\n1\nbeta\n1.5\n3\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

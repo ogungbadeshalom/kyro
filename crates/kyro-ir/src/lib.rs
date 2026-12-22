@@ -1531,7 +1531,7 @@ impl<'a> Lowerer<'a> {
                 // String `contains` also lands here; its result is Bool
                 // either way, so the name-based route is safe.
                 if callee == "__arr_new" || callee == "push" || callee == "set"
-                    || callee == "contains" || callee == "index_of"
+                    || callee == "contains" || callee == "index_of" || callee == "reverse"
                 {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
                     for arg in args {
@@ -1559,6 +1559,7 @@ impl<'a> Lowerer<'a> {
                     let result_ty = match callee.as_str() {
                         "contains" => ValueType::Bool,
                         "index_of" => ValueType::Int,
+                        "reverse" => array_ty,
                         _ => array_ty,
                     };
                     let targets = self.builder.call(

@@ -4,8 +4,9 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 16 — array `contains`/`index_of`: complete** (M14 string
-builtins, M15 array `len`, M16 searches — a three-slice Phase 8 stdlib push).
+**Milestone 17 — array `reverse`: complete** (M14 string builtins,
+M15 array `len`, M16 searches, M17 reverse — a four-slice Phase 8 stdlib
+push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -234,6 +235,10 @@ input.
   (`strcmp` for String elements, widened i64 equality for scalars). Fixed
   the Float sibling of M15's latent bug: Float array elements now
   `bitcast` between `double` and `i64` at every store/read boundary.
+- Array `reverse` (M17): `reverse(arr: Array<T>) -> Array<T>` — a fresh
+  array with the elements in reverse order (value semantics). Checker
+  joins the shared array-helper special case; native helper copies i64
+  slots in reverse (no per-type widening needed).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -342,8 +347,8 @@ standard library exists.`
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins and array
-   `len`/`contains`/`index_of` (more string and array helpers, more math,
-   I/O beyond `print`); decide what deserves builtin status versus
-   user-land code.
+   `len`/`contains`/`index_of`/`reverse` (more string and array helpers,
+   more math, I/O beyond `print`); decide what deserves builtin status
+   versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

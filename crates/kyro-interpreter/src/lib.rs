@@ -54,6 +54,11 @@ pub fn eval_builtin(
                 .map(|i| i as i64)
                 .unwrap_or(-1),
         ),
+        ("reverse", [Value::Array(items)]) => {
+            let mut next: Vec<Value> = items.as_ref().clone();
+            next.reverse();
+            Value::Array(std::rc::Rc::new(next))
+        }
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

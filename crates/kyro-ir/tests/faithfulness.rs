@@ -865,6 +865,24 @@ fn lowers_and_matches_array_contains_index_of() {
 }
 
 #[test]
+fn lowers_and_matches_array_reverse() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2, 3]\n\
+        \x20   let r = reverse(a)\n\
+        \x20   print(r[0])\n\
+        \x20   print(r[2])\n\
+        \x20   print(a[0])\n\
+        \x20   let words = [\"alpha\", \"beta\"]\n\
+        \x20   print(reverse(words)[0])\n\
+        \x20   let f = [1.5, 2.5]\n\
+        \x20   print(reverse(f)[1])\n\
+        \x20   print(len(reverse(a)))\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_array_in_function_and_loop() {
     assert_same_output(
         "\nfn sum(items: Array<Int>) -> Int {\n\

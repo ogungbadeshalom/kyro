@@ -649,6 +649,33 @@ hit:
 missing:
   ret i64 -1
 }
+
+; reverse: a new array with the elements in reverse order; the input
+; untouched. Elements move as raw i64 slots (no widening concerns).
+define ptr @kyro_arr_reverse(ptr %arr) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %next = call ptr @kyro_arr_new(i64 %len)
+  br label %copy
+copy:
+  %i = phi i64 [ 0, %entry ], [ %next_i, %body ]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %out, label %body
+body:
+  %src_slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %src = getelementptr inbounds i64, ptr %src_slot, i64 %i
+  %elem = load i64, ptr %src
+  %last = sub i64 %len, 1
+  %rev = sub i64 %last, %i
+  %dst_slot = getelementptr inbounds i64, ptr %next, i64 1
+  %dst = getelementptr inbounds i64, ptr %dst_slot, i64 %rev
+  store i64 %elem, ptr %dst
+  %next_i = add i64 %i, 1
+  br label %copy
+out:
+  ret ptr %next
+}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -1304,6 +1331,16 @@ fn emit_call(
         }
         ("len", 1) if arg0_ty == kyro_ir::ValueType::Str => {
             let _ = writeln!(out, "  {target_str} = call i64 @kyro_len(ptr {})", arg0(args));
+            return;
+        }
+        ("reverse", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // A fresh array with the elements reversed; the input is
+            // untouched. Raw i64 slots move as-is (no widening).
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_reverse(ptr {})",
+                arg0(args)
+            );
             return;
         }
         ("len", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {

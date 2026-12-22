@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -349,6 +349,25 @@ Acceptance evidence:
       faithfulness across Int/String/Float arrays, and a native test with
       exact expected output (including the Float roundtrip that pins the
       bitcast fix).
+
+## Milestone 17 — Array `reverse` (Phase 8, fourth slice) (done)
+
+- [x] `reverse(arr: Array<T>) -> Array<T>`: a NEW array with the elements
+      in reverse order (value semantics — the input is untouched).
+      Element-generic; the checker joins the shared array-helper special
+      case (`len`/`contains`/`index_of`/`reverse`), arity `E0300`, and the
+      result type is the array's own type.
+- [x] Interpreter and IR evaluator share the `eval_builtin` arm (clone,
+      `Vec::reverse`, rewrap); IR lowering returns the array type from the
+      first argument, and the validator treats it as a 1-arg array builtin.
+- [x] Native codegen: one runtime helper `kyro_arr_reverse(arr)` — a fresh
+      `kyro_arr_new` object plus a reverse-order i64 slot copy (elements
+      move as raw slots, no per-type widening needed). Dispatch arm before
+      the string/`len` arms.
+- [x] Tests at every layer: checker acceptance (Int/Float/String arrays)
+      + arity errors, IR faithfulness (order, input untouched, Str/Float
+      elements, `len(reverse(a))` composition), and a native test with
+      exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

@@ -388,6 +388,7 @@ Precedence from lowest to highest:
 | `len(arr: Array<T>) -> Int` | Number of elements in `arr`. `len` on a `String` returns its character count. |
 | `contains(arr: Array<T>, value: T) -> Bool` | Whether any element of `arr` equals `value`. Also exists on `String`s (substring search). |
 | `index_of(arr: Array<T>, value: T) -> Int` | Index of the FIRST element equal to `value`, or `-1` when absent. |
+| `reverse(arr: Array<T>) -> Array<T>` | A NEW array with the elements in reverse order (value semantics: `arr` is untouched). |
 
 Builtins are checked statically like user functions: arity violations are
 `E0300`, argument type violations are `E0404`, and redefining a builtin with

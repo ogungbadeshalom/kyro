@@ -2839,11 +2839,11 @@ impl<'a> Checker<'a> {
         }
 
         // Array helpers: `len`/`contains`/`index_of` accept an `Array<T>`
-        // first argument. The String `len` falls through to the builtin
-        // table below.
-        if callee == "len" || callee == "contains" || callee == "index_of" {
+        // first argument, as does `reverse` (returns a NEW array). The
+        // String `len` falls through to the builtin table below.
+        if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse" {
             if let Some(Type::Array(code)) = arg_types.first().copied() {
-                let expected = if callee == "len" { 1 } else { 2 };
+                let expected = if callee == "len" || callee == "reverse" { 1 } else { 2 };
                 if args.len() != expected {
                     self.error(
                         "E0300",
@@ -2851,7 +2851,7 @@ impl<'a> Checker<'a> {
                         callee_span,
                     );
                 }
-                if callee != "len" && args.len() == 2 {
+                if (callee == "contains" || callee == "index_of") && args.len() == 2 {
                     let element = ARRAY_ELEMS[code];
                     let value_ty = arg_types[1];
                     if !value_ty.is_unknown() && !compatible(element, value_ty) {
@@ -2868,6 +2868,7 @@ impl<'a> Checker<'a> {
                 }
                 return match callee {
                     "contains" => Type::Bool,
+                    "reverse" => arg_types[0],
                     _ => Type::Int,
                 };
             }
@@ -5077,5 +5078,26 @@ fn main() {
             codes("fn main() {\nprint(contains(\"abc\", \"b\"))\n}"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn array_reverse_is_checked() {
+        // Accepts Int, Float, and String arrays; result type matches input.
+        let diags = check_src(
+            "fn main() {\nlet a = [1, 2, 3]\nlet b = reverse(a)\nprint(b[0])\nlet f = [1.5, 2.5]\nprint(reverse(f)[1])\nlet words = [\"a\", \"b\"]\nprint(reverse(words)[0])\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nreverse(a, a)\n}"),
+            vec!["E0300"]
+        );
+        // Non-array argument (reverse isn't in the builtin table, so it is
+        // "not a function" until an array appears... actually the special
+        // case falls through: E0233-style not-indexable does not apply to
+        // calls, so the checker reports E0404 through the fallback). Keep
+        // whichever the pipeline produces; the contract is: it errors.
+        let non_array = codes("fn main() {\nreverse(3)\n}");
+        assert!(!non_array.is_empty(), "reverse on a non-array must error");
     }
 }

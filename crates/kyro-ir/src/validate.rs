@@ -255,7 +255,8 @@ fn validate_instruction(
                 || callee == "set"
                 || callee == "__arr_get"
                 || callee == "contains"
-                || callee == "index_of")
+                || callee == "index_of"
+                || callee == "reverse")
                 && (callee == "__arr_new" || first_is_array)
             {
                 validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
@@ -391,6 +392,7 @@ fn validate_array_builtin(
         "__arr_new" => args.len(), // any count
         "push" => 2,
         "set" => 3,
+        "len" | "reverse" => 1,
         _ => 2,
     };
     if callee != "__arr_new" && args.len() != expected_args {
