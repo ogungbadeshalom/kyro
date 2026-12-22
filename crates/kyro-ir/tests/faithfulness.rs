@@ -1089,6 +1089,25 @@ fn char_at_out_of_bounds_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_to_int_to_float() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(to_int(\"42\"))\n\
+        \x20   print(to_int(\"-7\") + 1)\n\
+        \x20   print(to_int(\"12abc\"))\n\
+        \x20   print(to_int(\"abc\"))\n\
+        \x20   print(to_int(\"\"))\n\
+        \x20   print(to_float(\"2.5\") * 2.0)\n\
+        \x20   print(to_float(\"-3.25\"))\n\
+        \x20   print(to_float(\"10\"))\n\
+        \x20   print(to_float(\"nope\"))\n\
+        \x20   print(to_int(\"  99\"))\n\
+        \x20   print(len(\"x\") + to_int(\"2\"))\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_repeat_pad() {
     assert_same_output(
         "\nfn main() {\n\

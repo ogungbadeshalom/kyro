@@ -31,6 +31,10 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     // out-of-range index is E0232.
     ("char_at", &[Type::String, Type::Int], Type::Char),
     ("code_at", &[Type::String, Type::Int], Type::Int),
+    // Parsing: to_int/to_float read the WHOLE string (ASCII, optional
+    // leading '-'); a malformed or trailing-garbage string yields 0.
+    ("to_int", &[Type::String], Type::Int),
+    ("to_float", &[Type::String], Type::Float),
     ("upper", &[Type::String], Type::String),
     ("lower", &[Type::String], Type::String),
     ("trim", &[Type::String], Type::String),
@@ -5362,6 +5366,20 @@ fn main() {
             codes("fn main() {\ncode_at(3, 0)\n}"),
             vec!["E0404"]
         );
+    }
+
+    #[test]
+    fn to_int_to_float_are_checked() {
+        // Acceptance: parse results compose with arithmetic and print.
+        let diags = check_src(
+            "fn main() {\nlet n = to_int(\"42\")\nprint(n + 1)\nlet x = to_float(\"2.5\")\nprint(x * 2.0)\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and argument types.
+        assert_eq!(codes("fn main() {\nto_int()\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\nto_float(\"1\", \"2\")\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\nto_int(3)\n}"), vec!["E0404"]);
+        assert_eq!(codes("fn main() {\nto_float(true)\n}"), vec!["E0404"]);
     }
 
     #[test]

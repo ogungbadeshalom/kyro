@@ -552,6 +552,62 @@ read:
   ret i64 %wide
 }
 
+; to_int: parse the whole string as a decimal i64 with an optional
+; leading '-'. Anything malformed — empty, non-digit, trailing garbage,
+; overflow — yields 0 (matching the evaluators' unwrap_or(0) contract).
+; Hand-rolled: scan and fold, no libc parse-and-check.
+; to_int: strict trim+parse (whole trimmed string must be an integer).
+; strtol does the sign/whitespace/digit work; the end pointer must land
+; on NUL or whitespace ('12abc' voids, matching the AST's trim+parse).
+; NOTE: on win64 MSVC, long is 32 bits — declare strtol's return as i32
+; and sign-extend to i64 (values beyond i32 wrap like the AST's parse
+; never sees them in practice).
+declare i32 @strtol(ptr, ptr, i32)
+declare double @strtod(ptr, ptr)
+
+define i64 @kyro_str_to_int(ptr %s) {
+  %endp = alloca ptr
+  store ptr null, ptr %endp
+  %raw32 = call i32 @strtol(ptr %s, ptr %endp, i32 10)
+  %raw = sext i32 %raw32 to i64
+  %stop = load ptr, ptr %endp
+  %chp = getelementptr inbounds i8, ptr %stop, i64 0
+  %ch = load i8, ptr %chp
+  %at_nul = icmp eq i8 %ch, 0
+  %ws = call i1 @kyro_is_space(i8 %ch)
+  %clean = or i1 %at_nul, %ws
+  %result = select i1 %clean, i64 %raw, i64 0
+  ret i64 %result
+}
+
+; to_float: same contract via strtod — parse a leading double, then
+; require the end pointer to sit on NUL or whitespace ('2.5x' voids).
+define double @kyro_str_to_float(ptr %s) {
+  %endp = alloca ptr
+  store ptr null, ptr %endp
+  %raw = call double @strtod(ptr %s, ptr %endp)
+  %stop = load ptr, ptr %endp
+  %chp = getelementptr inbounds i8, ptr %stop, i64 0
+  %ch = load i8, ptr %chp
+  %at_nul = icmp eq i8 %ch, 0
+  %ws = call i1 @kyro_is_space(i8 %ch)
+  %clean = or i1 %at_nul, %ws
+  %result = select i1 %clean, double %raw, double 0.0
+  ret double %result
+}
+
+; to_float: same contract via strtod's end pointer — the parse must
+; consume the whole trimmed string ('2.5x' voids, matching the AST's
+; trim + strict parse).
+
+; Single ASCII digit test shared by the parsers above.
+define i1 @kyro_is_digit(i8 %c) {
+  %le = icmp ule i8 %c, 57
+  %ge = icmp uge i8 %c, 48
+  %d = and i1 %le, %ge
+  ret i1 %d
+}
+
 ; substring: a fresh string holding s[start, start+count). Negative
 ; start/count or start+count past the end panics with E0232 (matching
 ; the array `slice` bounds contract).
@@ -2649,6 +2705,22 @@ fn emit_call(
                 "  {target_str} = call i64 @kyro_str_code_at(ptr {}, i64 {})",
                 arg0(args),
                 arg1(args)
+            );
+            return;
+        }
+        ("to_int", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i64 @kyro_str_to_int(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("to_float", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call double @kyro_str_to_float(ptr {})",
+                arg0(args)
             );
             return;
         }

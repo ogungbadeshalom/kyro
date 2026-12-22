@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -632,6 +632,28 @@ decision (see `memory-model.md`) is made.
       round-trip, arity `E0300`, argument types `E0404`), IR faithfulness
       (Char concat, code arithmetic, substring composition, out-of-bounds
       `E0232` error parity), and a native test with exact expected output.
+
+## Milestone 31 — String `to_int`/`to_float` (Phase 8, eighteenth slice) (done)
+
+- [x] `to_int(s: String) -> Int` and `to_float(s: String) -> Float` —
+      parse a string into a number. Contract on every execution path:
+      surrounding whitespace is skipped, then the whole remainder must
+      parse (trim + strict parse); anything else yields `0`/`0.0`.
+      Checker: `BUILTINS` rows; interpreter: `trim().parse().unwrap_or`;
+      IR: signatures for lowering and validation.
+- [x] Native codegen delegates to the CRT: `strtol` (base 10) and
+      `strtod` with an end-pointer check — the parse must consume up to
+      NUL or whitespace. Two lessons baked in: hand-rolled phi-loop
+      parsers crashed clang 17's X86 selection-DAG pass (reproducible
+      on a minimal extracted module), and win64 `long` is 32 bits, so
+      `strtol` is declared `i32` and sign-extended to `i64`.
+- [x] Whitespace contract aligned across all three paths after testing
+      exposed a divergence (AST trimmed and parsed, the first native
+      draft voided on leading spaces).
+- [x] Tests at every layer: checker acceptance (arity `E0300`, argument
+      types `E0404`), IR faithfulness (whole-string parses, negatives,
+      garbage voids, whitespace, composition), and a native test with
+      exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

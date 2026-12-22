@@ -693,6 +693,31 @@ fn main() {
 }
 
 #[test]
+fn builds_to_int_to_float_native() {
+    // Parsing is trim+strict: surrounding whitespace is skipped, then the
+    // whole remainder must parse; trailing garbage voids (0 / 0.0).
+    let src = "\
+fn main() {
+    print(to_int(\"42\"))
+    print(to_int(\"-7\") + 1)
+    print(to_int(\"12abc\"))
+    print(to_int(\"abc\"))
+    print(to_int(\"\"))
+    print(to_float(\"2.5\") * 2.0)
+    print(to_float(\"-3.25\"))
+    print(to_float(\"10\"))
+    print(to_float(\"nope\"))
+    print(to_int(\"  99\"))
+    print(len(\"x\") + to_int(\"2\"))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-toint.exe"),
+        "42\n-6\n0\n0\n0\n5\n-3.25\n10\n0\n99\n3\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_float_abs_and_trim_variants_native() {
     // Float abs goes through llvm.fabs; trim_start/trim_end strip one
     // side only. All-whitespace inputs trim to "".

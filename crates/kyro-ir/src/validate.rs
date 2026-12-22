@@ -52,6 +52,8 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
     signatures.insert("chr".to_string(), (vec![ValueType::Int], vec![ValueType::Char]));
     signatures.insert("char_at".to_string(), (vec![ValueType::Str, ValueType::Int], vec![ValueType::Char]));
     signatures.insert("code_at".to_string(), (vec![ValueType::Str, ValueType::Int], vec![ValueType::Int]));
+    signatures.insert("to_int".to_string(), (vec![ValueType::Str], vec![ValueType::Int]));
+    signatures.insert("to_float".to_string(), (vec![ValueType::Str], vec![ValueType::Float]));
     for (name, params, ret) in [
         ("upper", vec![ValueType::Str], ValueType::Str),
         ("lower", vec![ValueType::Str], ValueType::Str),

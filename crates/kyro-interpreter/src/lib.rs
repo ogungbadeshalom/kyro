@@ -217,6 +217,10 @@ pub fn eval_builtin(
             }
             Value::Int(bytes[i as usize] as i64)
         }
+        // Parsing reads the whole string; anything malformed (or with
+        // trailing garbage) parses as 0 — no error channel for these.
+        ("to_int", [Value::Str(s)]) => Value::Int(s.trim().parse::<i64>().unwrap_or(0)),
+        ("to_float", [Value::Str(s)]) => Value::Float(s.trim().parse::<f64>().unwrap_or(0.0)),
         ("upper", [Value::Str(s)]) => Value::Str(s.to_ascii_uppercase()),
         ("lower", [Value::Str(s)]) => Value::Str(s.to_ascii_lowercase()),
         ("trim", [Value::Str(s)]) => Value::Str(s.trim().to_string()),
