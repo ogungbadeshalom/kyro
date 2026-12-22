@@ -625,6 +625,28 @@ fn main() {
 }
 
 #[test]
+fn builds_substring_native() {
+    // substring copies s[start, start+count) into a fresh NUL-terminated
+    // buffer; negative or past-the-end ranges panic with E0232.
+    let src = "\
+fn main() {
+    print(substring(\"hello\", 1, 3))
+    print(substring(\"kyro\", 0, 2) + \"!\")
+    print(substring(\"abc\", 0, 0))
+    print(len(substring(\"abcdef\", 2, 2)))
+    let at = find(\"abc\", \"b\")
+    print(substring(\"abc\", at, 1))
+    print(substring(\"edge\", 1, 3))
+    print(substring(\"solo\", 0, 4))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-substring.exe"),
+        "ell\nky!\n\n2\nb\ndge\nsolo\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_array_sum_native() {
     // Int sums accumulate as i64; Float sums as f64 (elements stored as
     // their i64 bits, read back with a bitcast).

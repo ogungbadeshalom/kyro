@@ -219,6 +219,20 @@ pub fn eval_builtin(
                 Value::Str(s.replace(from.as_str(), to.as_str()))
             }
         }
+        // substring: s[start, start+count), bytes (single-byte Char model).
+        // Negative start/count or start+count past the end is E0232,
+        // matching the array `slice` bounds contract.
+        ("substring", [Value::Str(s), Value::Int(start), Value::Int(count)]) => {
+            let slen = s.len() as i64;
+            if *start < 0 || *count < 0 || *start + *count > slen {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("substring [{start}, {count}) out of bounds (length {slen})"),
+                    span,
+                ));
+            }
+            Value::Str(s[*start as usize..(*start + *count) as usize].to_string())
+        }
         ("push", [Value::Array(items), value]) => {
             let mut next: Vec<Value> = items.as_ref().clone();
             next.push(value.clone());

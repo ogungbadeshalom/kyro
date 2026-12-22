@@ -4,11 +4,11 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 25 — array `first`/`last`: complete** (M14 string builtins,
+**Milestone 26 — string `substring`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
-`slice`, M24 `sort`, M25 `first`/`last` — a twelve-slice Phase 8 stdlib
-push).
+`slice`, M24 `sort`, M25 `first`/`last`, M26 `substring` — a
+thirteen-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -285,6 +285,10 @@ input.
   functions, like `sum`/`sort`); native `kyro_arr_edge_{int,float,str}`
   helpers with a direction flag; Bool/Char narrow via `trunc` at the
   call site.
+- String `substring` (M26): `substring(s, start, count) -> String` — a
+  fresh string of `count` characters from `start`. Bounds contract
+  matches array `slice` (`E0232` on every path); native helper is a
+  bounds check → malloc → memcpy → NUL.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -393,7 +397,7 @@ standard library exists.`
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
-   `split`/`join`/`find`/`replace`), array
+   `split`/`join`/`find`/`replace`/`substring`), array
    `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`,
    and math `pow`/`round`
    (more string and array helpers, more math, I/O beyond `print`); decide

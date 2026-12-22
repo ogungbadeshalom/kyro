@@ -455,6 +455,34 @@ copy:
   ret ptr %buf
 }
 
+; substring: a fresh string holding s[start, start+count). Negative
+; start/count or start+count past the end panics with E0232 (matching
+; the array `slice` bounds contract).
+@msg_substring_bounds = private unnamed_addr constant [38 x i8] c"E0232: substring range out of bounds\0A\00"
+
+define ptr @kyro_str_substring(ptr %s, i64 %start, i64 %count) {
+entry:
+  %slen = call i64 @strlen(ptr %s)
+  %neg_start = icmp slt i64 %start, 0
+  %neg_count = icmp slt i64 %count, 0
+  %past = add i64 %start, %count
+  %beyond = icmp ugt i64 %past, %slen
+  %bad_a = or i1 %neg_start, %neg_count
+  %bad = or i1 %bad_a, %beyond
+  br i1 %bad, label %out_of_bounds, label %alloc
+out_of_bounds:
+  call void @kyro_panic_msg(ptr @msg_substring_bounds)
+  unreachable
+alloc:
+  %buf_len = add i64 %count, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  %from = getelementptr inbounds i8, ptr %s, i64 %start
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %from, i64 %count, i1 false)
+  %term = getelementptr inbounds i8, ptr %buf, i64 %count
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
 ; starts_with: compare the first plen bytes.
 define i1 @kyro_str_starts_with(ptr %s, ptr %prefix) {
   %plen = call i64 @strlen(ptr %prefix)
@@ -1882,7 +1910,7 @@ fn emit_call(
         .unwrap_or(kyro_ir::ValueType::Unit);
     let arg0 = |args: &[ValueId]| args.first().map(|a| value_reg(*a)).unwrap_or_default();
     let arg1 = |args: &[ValueId]| args.get(1).map(|a| value_reg(*a)).unwrap_or_default();
-    let arg2 = |args: &[ValueId]| args.get(2).map(|a| value_reg(*a)).unwrap_or_default();
+    let arg2 = |args: &[ValueId]| args.get(2).map(|a| value_reg(*a));
     match (callee, args.len()) {
         ("abs", 1) if arg0_ty == kyro_ir::ValueType::Int => {
             // abs(x): pick 0-x when x < 0 else x.
@@ -2077,6 +2105,17 @@ fn emit_call(
             );
             return;
         }
+        ("substring", 3) if arg0_ty == kyro_ir::ValueType::Str => {
+            // Fresh string s[start, start+count); bounds-checked (E0232).
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_str_substring(ptr {}, i64 {}, i64 {})",
+                arg0(args),
+                arg1(args),
+                arg2(args).expect("substring has three arguments")
+            );
+            return;
+        }
         ("sum", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
             // Numeric accumulation: pick the helper by element code
             // (0 = Int, 1 = Float). Float sums come back as double,
@@ -2118,7 +2157,7 @@ fn emit_call(
                 "  {target_str} = call ptr @kyro_arr_slice(ptr {}, i64 {}, i64 {})",
                 arg0(args),
                 arg1(args),
-                arg2(args)
+                arg2(args).expect("slice has three arguments")
             );
             return;
         }
@@ -2186,7 +2225,7 @@ fn emit_call(
                 "  {target_str} = call ptr @kyro_str_replace(ptr {}, ptr {}, ptr {})",
                 arg0(args),
                 arg1(args),
-                arg2(args)
+                arg2(args).expect("replace has three arguments")
             );
             return;
         }

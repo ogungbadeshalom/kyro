@@ -38,6 +38,7 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("join", &[Type::Array(3), Type::String], Type::String),
     ("find", &[Type::String, Type::String], Type::Int),
     ("replace", &[Type::String, Type::String, Type::String], Type::String),
+    ("substring", &[Type::String, Type::Int, Type::Int], Type::String),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
@@ -5238,6 +5239,34 @@ fn main() {
             codes("fn main() {\nreplace(\"a\", \"b\", 3)\n}"),
             vec!["E0404"]
         );
+    }
+
+    #[test]
+    fn substring_is_checked() {
+        // (String, Int, Int) -> String; results compose like any String.
+        let diags = check_src(
+            "fn main() {\nprint(substring(\"hello\", 1, 3))\nlet head = substring(\"kyro\", 0, 2)\nprint(head + \"!\")\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and argument types.
+        assert_eq!(codes("fn main() {\nsubstring(\"a\")\n}"), vec!["E0300"]);
+        assert_eq!(
+            codes("fn main() {\nsubstring(\"a\", 0, 1, 2)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nsubstring(\"a\", 0, 1.5)\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\nsubstring(3, 0, 1)\n}"),
+            vec!["E0404"]
+        );
+        // Index arithmetic into substring stays Int-typed.
+        let diags = check_src(
+            "fn main() {\nlet at = find(\"abc\", \"b\")\nprint(substring(\"abc\", at, 1))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
     }
 
     #[test]

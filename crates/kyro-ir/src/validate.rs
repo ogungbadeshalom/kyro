@@ -80,6 +80,11 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
             vec![ValueType::Str, ValueType::Str, ValueType::Str],
             ValueType::Str,
         ),
+        (
+            "substring",
+            vec![ValueType::Str, ValueType::Int, ValueType::Int],
+            ValueType::Str,
+        ),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }

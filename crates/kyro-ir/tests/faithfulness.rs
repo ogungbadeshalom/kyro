@@ -1035,6 +1035,33 @@ fn lowers_and_matches_find_replace() {
 }
 
 #[test]
+fn lowers_and_matches_substring() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(substring(\"hello\", 1, 3))\n\
+        \x20   print(substring(\"kyro\", 0, 2) + \"!\")\n\
+        \x20   print(substring(\"abc\", 0, 0))\n\
+        \x20   print(len(substring(\"abcdef\", 2, 2)))\n\
+        \x20   let at = find(\"abc\", \"b\")\n\
+        \x20   print(substring(\"abc\", at, 1))\n\
+        \x20   print(substring(\"edge\", 1, 3))\n\
+        \x20   print(substring(\"solo\", 0, 4))\n\
+        }",
+    );
+}
+
+#[test]
+fn substring_out_of_bounds_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   print(substring(\"abc\", 1, 5))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0232");
+    assert_eq!(ir_code, "E0232");
+}
+
+#[test]
 fn lowers_and_matches_array_sum() {
     assert_same_output(
         "\nfn main() {\n\

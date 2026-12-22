@@ -409,6 +409,7 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("join".to_string(), vec![ValueType::Str]);
     signatures.insert("find".to_string(), vec![ValueType::Int]);
     signatures.insert("replace".to_string(), vec![ValueType::Str]);
+    signatures.insert("substring".to_string(), vec![ValueType::Str]);
     // Array builtins are element-generic: their result types are derived at
     // lowering/validation time from the array argument's element code, so
     // no static signature is registered (the validator special-cases them).

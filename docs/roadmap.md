@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round` + string `split`/`join`/`find`/`replace`/`substring` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -536,6 +536,23 @@ decision (see `memory-model.md`) is made.
       `sort`/`reverse`, arity, shadowing), IR faithfulness (all five
       element types, single-element arrays, plus the empty-`E0402` error
       parity via a zero-length `slice`), and a native test with exact
+      expected output.
+
+## Milestone 26 — String `substring` (Phase 8, thirteenth slice) (done)
+
+- [x] `substring(s: String, start: Int, count: Int) -> String` — a fresh
+      string holding `count` characters from `start` (bytes, matching the
+      single-byte `Char` model). Static-signature path: one `BUILTINS`
+      row, an `eval_builtin` arm, IR signatures for lowering and
+      validation, and a runtime helper `kyro_str_substring` (bounds
+      check → malloc → memcpy → NUL).
+- [x] Bounds contract matches the array `slice`: negative `start`/`count`
+      or `start + count` past the end panics `E0232` on every execution
+      path (interpreter, IR evaluator, native).
+- [x] Tests at every layer: checker acceptance (arity `E0300`, argument
+      types `E0404`, composition with `find` and `+`), IR faithfulness
+      (edges: zero length, whole string, `find`-offset composition, plus
+      the out-of-bounds error parity), and a native test with exact
       expected output.
 
 Further milestones are deliberately left coarse until the memory model
