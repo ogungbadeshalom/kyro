@@ -955,6 +955,42 @@ fn lowers_and_matches_array_sum() {
 }
 
 #[test]
+fn lowers_and_matches_array_min_max() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [3, 1, 2]\n\
+        \x20   print(min(a))\n\
+        \x20   print(max(a))\n\
+        \x20   let f = [1.5, 2.5]\n\
+        \x20   print(min(f))\n\
+        \x20   print(max(f))\n\
+        \x20   print(max(f) - min(f))\n\
+        \x20   let singles = set([7], 0, 9)\n\
+        \x20   print(min(singles))\n\
+        \x20   let neg = [-5, 2]\n\
+        \x20   print(max(neg))\n\
+        \x20   print(min(max(a), 2))\n\
+        \x20   let scaled = push(a, 10)\n\
+        \x20   print(max(scaled))\n\
+        }",
+    );
+}
+
+#[test]
+fn min_max_scalar_builtin_still_lowers() {
+    // The pre-existing scalar min/max (Int, Int) builtins keep working
+    // through the static-signature path; arrays take the generic path.
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(min(3, 5))\n\
+        \x20   print(max(3, 5))\n\
+        \x20   let a = [4, 2]\n\
+        \x20   print(min(a) + max(1, 9))\n\
+        }",
+    );
+}
+
+#[test]
 fn user_sum_function_still_lowers() {
     // A user `fn sum(p: Point)` takes the normal call path (struct arg
     // expansion), not the array-builtin shortcut.

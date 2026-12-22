@@ -1543,7 +1543,7 @@ impl<'a> Lowerer<'a> {
                 // arguments.
                 if (callee == "__arr_new" || callee == "push" || callee == "set"
                     || callee == "contains" || callee == "index_of" || callee == "reverse"
-                    || callee == "sum")
+                    || callee == "sum" || callee == "min" || callee == "max")
                     && !self.fn_params.contains_key(callee)
                 {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
@@ -1576,6 +1576,11 @@ impl<'a> Lowerer<'a> {
                         // sum: Int for Array<Int>, Float for Array<Float>.
                         "sum" => match array_ty {
                             ValueType::Array(1) => ValueType::Float,
+                            _ => ValueType::Int,
+                        },
+                        // min/max return the element type.
+                        "min" | "max" => match array_ty {
+                            ValueType::Array(code) => ARRAY_ELEMS[code],
                             _ => ValueType::Int,
                         },
                         _ => array_ty,

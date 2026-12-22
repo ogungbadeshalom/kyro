@@ -3,10 +3,10 @@
 Last updated: 2026-12-22
 ## Current milestone
 
-**Milestone 21 — array `sum`: complete** (M14 string builtins,
+**Milestone 22 — array `min`/`max`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
-`split`/`join`, M20 `find`/`replace`, M21 `sum` — an eight-slice
-Phase 8 stdlib push).
+`split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max` — a
+nine-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -262,6 +262,12 @@ input.
   Name resolution stays checker-consistent: a user `fn sum` takes the
   normal call path (the fix uncovered a struct-argument expansion
   regression in the lowering shortcut).
+- Array `min`/`max` (M22): extend the scalar `min(a, b)`/`max(a, b)`
+  builtins by first-argument type — `min`/`max` over `Array<Int|Float>`
+  return the element type. Non-numeric elements `E0404`, empty array
+  `E0402`. Native helpers carry a direction flag (one helper per
+  element type) and panic with the E0402 message on empty input,
+  matching the evaluator.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -371,9 +377,9 @@ standard library exists.`
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`), array
-   `len`/`contains`/`index_of`/`reverse`/`sum`, and math `pow`/`round`
-   (more
-   string and array helpers, more math, I/O beyond `print`); decide what
-   deserves builtin status versus user-land code.
+   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`, and math
+   `pow`/`round`
+   (more string and array helpers, more math, I/O beyond `print`); decide
+   what deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

@@ -734,6 +734,76 @@ out:
   ret i64 %acc
 }
 
+; min/max over Int elements: phi-loop fold. The direction picks which
+; side wins ties (`less` keeps the earlier element for min). Empty array
+; panics with E0402 (no element to return), like the evaluator.
+@msg_minmax_empty = private unnamed_addr constant [52 x i8] c"E0402: `min`/`max` of an empty array has no result\0A\00"
+define i64 @kyro_arr_minmax_int(ptr %arr, i1 %is_max) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %bad, label %first
+bad:
+  call void @kyro_panic_msg(ptr @msg_minmax_empty)
+  unreachable
+first:
+  %slot0 = getelementptr inbounds i64, ptr %arr, i64 1
+  %seed = load i64, ptr %slot0
+  br label %loop
+loop:
+  %i = phi i64 [1, %first], [%next, %body]
+  %best = phi i64 [%seed, %first], [%bnext, %body]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %out, label %body
+body:
+  %eslot = getelementptr inbounds i64, ptr %slot0, i64 %i
+  %val = load i64, ptr %eslot
+  ; For min keep the smaller: val < best. For max: val > best.
+  %lt = icmp slt i64 %val, %best
+  %gt = icmp sgt i64 %val, %best
+  %take = select i1 %is_max, i1 %gt, i1 %lt
+  %bnext = select i1 %take, i64 %val, i64 %best
+  %next = add i64 %i, 1
+  br label %loop
+out:
+  ret i64 %best
+}
+
+; min/max over Float elements: same fold, bits read back as doubles.
+define double @kyro_arr_minmax_float(ptr %arr, i1 %is_max) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %bad, label %first
+bad:
+  call void @kyro_panic_msg(ptr @msg_minmax_empty)
+  unreachable
+first:
+  %slot0 = getelementptr inbounds i64, ptr %arr, i64 1
+  %bits0 = load i64, ptr %slot0
+  %seed = bitcast i64 %bits0 to double
+  br label %loop
+loop:
+  %i = phi i64 [1, %first], [%next, %body]
+  %best = phi double [%seed, %first], [%bnext, %body]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %out, label %body
+body:
+  %eslot = getelementptr inbounds i64, ptr %slot0, i64 %i
+  %bits = load i64, ptr %eslot
+  %val = bitcast i64 %bits to double
+  %lt = fcmp olt double %val, %best
+  %gt = fcmp ogt double %val, %best
+  %take = select i1 %is_max, i1 %gt, i1 %lt
+  %bnext = select i1 %take, double %val, double %best
+  %next = add i64 %i, 1
+  br label %loop
+out:
+  ret double %best
+}
+
 ; split: a fresh Array<Str> of the parts between non-overlapping
 ; occurrences of `sep`. An empty separator is unreachable from valid
 ; programs (the checker/runtime reject it as E0402); the empty-separator
@@ -1772,6 +1842,25 @@ fn emit_call(
                 "  {target_str} = call {} @{helper}(ptr {})",
                 if is_float { "double" } else { "i64" },
                 arg0(args)
+            );
+            return;
+        }
+        ("min", 1) | ("max", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // Element fold: one helper per element type, direction flag
+            // picks min vs max. Empty arrays panic (E0402), like the
+            // evaluator.
+            let is_float = matches!(arg0_ty, kyro_ir::ValueType::Array(1));
+            let helper = if is_float {
+                "kyro_arr_minmax_float"
+            } else {
+                "kyro_arr_minmax_int"
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call {} @{helper}(ptr {}, i1 {})",
+                if is_float { "double" } else { "i64" },
+                arg0(args),
+                callee == "max"
             );
             return;
         }

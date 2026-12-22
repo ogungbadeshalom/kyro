@@ -397,6 +397,10 @@ Precedence from lowest to highest:
 | `reverse(arr: Array<T>) -> Array<T>` | A NEW array with the elements in reverse order (value semantics: `arr` is untouched). |
 | `sum(arr: Array<Int>) -> Int` | The sum of the elements (`0` for an empty array). Int accumulation checks for overflow (`E0402`). |
 | `sum(arr: Array<Float>) -> Float` | The sum of the elements (`0.0` for an empty array). |
+| `min(arr: Array<Int>) -> Int` | The smallest element. Empty and non-numeric arrays are errors (`E0402`/`E0404`). |
+| `max(arr: Array<Int>) -> Int` | The largest element. Empty and non-numeric arrays are errors (`E0402`/`E0404`). |
+| `min(arr: Array<Float>) -> Float` | The smallest element. |
+| `max(arr: Array<Float>) -> Float` | The largest element. |
 
 Builtins are checked statically like user functions: arity violations are
 `E0300`, argument type violations are `E0404`, and redefining a builtin with

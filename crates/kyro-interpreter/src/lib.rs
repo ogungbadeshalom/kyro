@@ -94,6 +94,10 @@ pub fn eval_builtin(
                 Value::Int(0)
             }
         }
+        // min/max over numeric elements: fold with PartialOrd on the
+        // widened values. Empty array is E0402 (no element to return).
+        ("min", [Value::Array(items)]) => min_max_of(items, std::cmp::Ordering::Less, span)?,
+        ("max", [Value::Array(items)]) => min_max_of(items, std::cmp::Ordering::Greater, span)?,
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {
@@ -175,6 +179,53 @@ pub fn eval_builtin(
         _ => return Ok(None),
     };
     Ok(Some(value))
+}
+
+/// Fold an array to its min (`want == Less`) or max (`want == Greater`).
+/// Numeric elements only; empty arrays are E0402 (nothing to return).
+fn min_max_of(items: &[Value], want: std::cmp::Ordering, span: Span) -> Result<Value, Diagnostic> {
+    let mut best: Option<Value> = None;
+    for item in items {
+        match item {
+            Value::Int(_) | Value::Float(_) => {}
+            other => {
+                return Err(Diagnostic::error(
+                    "E0404",
+                    format!(
+                        "`min`/`max` expects Int or Float elements, found `{}`",
+                        other.type_name()
+                    ),
+                    span,
+                ))
+            }
+        }
+        best = Some(match best {
+            None => item.clone(),
+            Some(current) => {
+                let take = match (&current, item) {
+                    (Value::Int(a), Value::Int(b)) => b.cmp(a) == want,
+                    (Value::Float(a), Value::Float(b)) => {
+                        b.partial_cmp(a) == Some(want)
+                    }
+                    // Mixed Int/Float cannot occur: arrays are homogeneous.
+                    _ => false,
+                };
+                if take {
+                    item.clone()
+                } else {
+                    current
+                }
+            }
+        });
+    }
+    match best {
+        Some(value) => Ok(value),
+        None => Err(Diagnostic::error(
+            "E0402",
+            "`min`/`max` of an empty array has no result",
+            span,
+        )),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

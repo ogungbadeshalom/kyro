@@ -649,6 +649,36 @@ fn main() {
 }
 
 #[test]
+fn builds_array_min_max_native() {
+    // min/max fold over numeric elements (Int via icmp, Float via fcmp
+    // on bitcast values); empty arrays panic E0402 like the evaluator.
+    let src = "\
+fn main() {
+    let a = [3, 1, 2]
+    print(min(a))
+    print(max(a))
+    let f = [1.5, 2.5]
+    print(min(f))
+    print(max(f))
+    print(max(f) - min(f))
+    let singles = set([7], 0, 9)
+    print(min(singles))
+    let neg = [-5, 2]
+    print(max(neg))
+    print(min(max(a), 2))
+    let scaled = push(a, 10)
+    print(max(scaled))
+    print(min(3, 5))
+    print(max(3, 5))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrminmax.exe"),
+        "1\n3\n1.5\n2.5\n1\n9\n2\n2\n10\n3\n5\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

@@ -278,7 +278,7 @@ fn validate_instruction(
                 || callee == "contains"
                 || callee == "index_of"
                 || callee == "reverse"
-                || callee == "sum")
+                || callee == "sum" || callee == "min" || callee == "max")
                 && (callee == "__arr_new" || first_is_array)
             {
                 validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
@@ -413,13 +413,18 @@ fn validate_array_builtin(
             ValueType::Array(1) => ValueType::Float,
             _ => ValueType::Int,
         },
+        // min/max return the element type.
+        "min" | "max" => match array_ty {
+            ValueType::Array(code) => kyro_interpreter::ARRAY_ELEMS[code],
+            _ => ValueType::Int,
+        },
         _ => array_ty,
     };
     let expected_args = match callee {
         "__arr_new" => args.len(), // any count
         "push" => 2,
         "set" => 3,
-        "len" | "reverse" | "sum" => 1,
+        "len" | "reverse" | "sum" | "min" | "max" => 1,
         _ => 2,
     };
     if callee != "__arr_new" && args.len() != expected_args {

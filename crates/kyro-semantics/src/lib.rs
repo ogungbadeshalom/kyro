@@ -2849,10 +2849,12 @@ impl<'a> Checker<'a> {
         // first argument, as does `reverse` (returns a NEW array). The
         // String `len` falls through to the builtin table below.
         if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse"
-            || callee == "sum"
+            || callee == "sum" || callee == "min" || callee == "max"
         {
             if let Some(Type::Array(code)) = arg_types.first().copied() {
-                let expected = if callee == "len" || callee == "reverse" || callee == "sum" {
+                let expected = if callee == "len" || callee == "reverse" || callee == "sum"
+                    || callee == "min" || callee == "max"
+                {
                     1
                 } else {
                     2
@@ -2893,10 +2895,24 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                // `min`/`max` compare elements, so numeric only as well.
+                if (callee == "min" || callee == "max") && !ARRAY_ELEMS[code].is_unknown() {
+                    let element = ARRAY_ELEMS[code];
+                    if element != Type::Int && element != Type::Float {
+                        self.error(
+                            "E0404",
+                            format!(
+                                "`{callee}` expects an Array<Int> or Array<Float>, found `Array<{}>`",
+                                element.name()
+                            ),
+                            args[0].span(),
+                        );
+                    }
+                }
                 return match callee {
                     "contains" => Type::Bool,
                     "reverse" => arg_types[0],
-                    "sum" => ARRAY_ELEMS[code],
+                    "sum" | "min" | "max" => ARRAY_ELEMS[code],
                     _ => Type::Int,
                 };
             }
@@ -5209,5 +5225,41 @@ fn main() {
             "struct P { x: Int, y: Int }\nfn sum(p: P) -> Int {\nreturn p.x + p.y\n}\nfn main() {\nlet p = P { x: 3, y: 4 }\nprint(sum(p))\n}",
         );
         assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    #[test]
+    fn array_min_max_are_checked() {
+        // Int and Float arrays; results usable in expressions.
+        let diags = check_src(
+            "fn main() {\nlet a = [3, 1, 2]\nprint(min(a))\nprint(max(a))\nlet f = [1.5, 2.5]\nprint(max(f) - min(f))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nmin(a, a)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nmax()\n}"),
+            vec!["E0300"]
+        );
+        // Non-numeric elements are rejected (comparison is undefined).
+        assert_eq!(
+            codes("fn main() {\nlet w = [\"a\"]\nmin(w)\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet b = [true]\nmax(b)\n}"),
+            vec!["E0404"]
+        );
+        // Scalar min/max (the pre-existing Int builtin) still works.
+        let diags = check_src("fn main() {\nprint(min(3, 5))\nprint(max(3, 5))\n}");
+        assert!(diags.is_empty(), "{diags:?}");
+        // Redefining min/max is still E0302 (they are builtins); E0500
+        // follows for the missing main.
+        assert_eq!(
+            codes("fn min(p: Int) -> Int {\nreturn p\n}"),
+            vec!["E0302", "E0500"]
+        );
     }
 }
