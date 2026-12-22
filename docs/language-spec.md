@@ -385,6 +385,8 @@ Precedence from lowest to highest:
 | `contains(s: String, needle: String) -> Bool` | Whether `needle` occurs anywhere in `s`. |
 | `starts_with(s: String, prefix: String) -> Bool` | Whether `s` begins with `prefix`. |
 | `ends_with(s: String, suffix: String) -> Bool` | Whether `s` ends with `suffix`. |
+| `split(s: String, sep: String) -> Array<Str>` | A NEW array of the parts of `s` between non-overlapping occurrences of `sep`. An empty `sep` is a runtime error (`E0402`). |
+| `join(arr: Array<Str>, sep: String) -> String` | The elements of `arr` concatenated with `sep` between them. An empty array joins to `""`. |
 | `push(arr: Array<T>, value: T) -> Array<T>` | A NEW array with `value` appended (value semantics: `arr` is untouched). |
 | `set(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with slot `index` replaced. Out-of-range `index` is a runtime error (`E0232`). |
 | `len(arr: Array<T>) -> Int` | Number of elements in `arr`. `len` on a `String` returns its character count. |

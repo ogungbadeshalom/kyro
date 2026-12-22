@@ -678,6 +678,171 @@ body:
 out:
   ret ptr %next
 }
+
+; split: a fresh Array<Str> of the parts between non-overlapping
+; occurrences of `sep`. An empty separator never matches (one part: a
+; copy of the whole string) — the language rejects it as E0402 anyway.
+define ptr @kyro_str_split(ptr %s, ptr %sep) {
+entry:
+  %slen = call i64 @strlen(ptr %s)
+  %plen = call i64 @strlen(ptr %sep)
+  %no_sep = icmp eq i64 %plen, 0
+  br i1 %no_sep, label %single, label %count
+single:
+  %buf1 = call ptr @kyro_arr_new(i64 1)
+  %cp = call ptr @kyro_str_copy(ptr %s)
+  %slot1 = getelementptr inbounds i64, ptr %buf1, i64 1
+  %bits1 = ptrtoint ptr %cp to i64
+  store i64 %bits1, ptr %slot1
+  ret ptr %buf1
+count:
+  br label %cloop
+cloop:
+  ; Scan non-overlapping matches: after a hit, skip the separator.
+  %i = phi i64 [0, %count], [%iskip, %chit], [%inext, %cno]
+  %found = phi i64 [0, %count], [%fnext, %chit], [%found, %cno]
+  %cdone = icmp sgt i64 %i, %slen
+  br i1 %cdone, label %alloc, label %ccheck
+ccheck:
+  %room = sub i64 %slen, %i
+  %fits = icmp uge i64 %room, %plen
+  br i1 %fits, label %ccmp, label %cno
+ccmp:
+  %pos = getelementptr inbounds i8, ptr %s, i64 %i
+  %r = call i32 @memcmp(ptr %pos, ptr %sep, i64 %plen)
+  %eq = icmp eq i32 %r, 0
+  br i1 %eq, label %chit, label %cno
+chit:
+  %fnext = add i64 %found, 1
+  %iskip = add i64 %i, %plen
+  br label %cloop
+cno:
+  %inext = add i64 %i, 1
+  br label %cloop
+alloc:
+  %parts = add i64 %found, 1
+  %arr = call ptr @kyro_arr_new(i64 %parts)
+  br label %floop
+floop:
+  ; fi: byte position the current part starts at; k: part index.
+  %fi = phi i64 [0, %alloc], [%fjnext, %fhit], [%fi, %flast]
+  %k = phi i64 [0, %alloc], [%knext, %fhit], [%klast, %flast]
+  %fdone = icmp uge i64 %k, %parts
+  br i1 %fdone, label %out, label %fscan
+fscan:
+  br label %sloop
+sloop:
+  %j = phi i64 [%fi, %fscan], [%jnext, %sno]
+  %sdone = icmp sgt i64 %j, %slen
+  br i1 %sdone, label %flast, label %scheck
+scheck:
+  %sroom = sub i64 %slen, %j
+  %sfits = icmp uge i64 %sroom, %plen
+  br i1 %sfits, label %scmp, label %sno
+scmp:
+  %spos = getelementptr inbounds i8, ptr %s, i64 %j
+  %sr = call i32 @memcmp(ptr %spos, ptr %sep, i64 %plen)
+  %seq = icmp eq i32 %sr, 0
+  br i1 %seq, label %fhit, label %sno
+fhit:
+  ; Part [fi, j): copy into a fresh NUL-terminated buffer.
+  %partlen = sub i64 %j, %fi
+  %buflen = add i64 %partlen, 1
+  %pbuf = call ptr @malloc(i64 %buflen)
+  %from = getelementptr inbounds i8, ptr %s, i64 %fi
+  call void @llvm.memcpy.p0.p0.i64(ptr %pbuf, ptr %from, i64 %partlen, i1 false)
+  %pterm = getelementptr inbounds i8, ptr %pbuf, i64 %partlen
+  store i8 0, ptr %pterm
+  %dst1 = getelementptr inbounds i64, ptr %arr, i64 1
+  %kslot = getelementptr inbounds i64, ptr %dst1, i64 %k
+  %pbits = ptrtoint ptr %pbuf to i64
+  store i64 %pbits, ptr %kslot
+  %fjnext = add i64 %j, %plen
+  %knext = add i64 %k, 1
+  br label %floop
+sno:
+  %jnext = add i64 %j, 1
+  br label %sloop
+flast:
+  ; No further separator: the part runs to the end of the string.
+  %lastlen = sub i64 %slen, %fi
+  %lbuflen = add i64 %lastlen, 1
+  %lbuf = call ptr @malloc(i64 %lbuflen)
+  %lfrom = getelementptr inbounds i8, ptr %s, i64 %fi
+  call void @llvm.memcpy.p0.p0.i64(ptr %lbuf, ptr %lfrom, i64 %lastlen, i1 false)
+  %lterm = getelementptr inbounds i8, ptr %lbuf, i64 %lastlen
+  store i8 0, ptr %lterm
+  %ldst = getelementptr inbounds i64, ptr %arr, i64 1
+  %lslot = getelementptr inbounds i64, ptr %ldst, i64 %k
+  %lbits = ptrtoint ptr %lbuf to i64
+  store i64 %lbits, ptr %lslot
+  %klast = add i64 %k, 1
+  br label %floop
+out:
+  ret ptr %arr
+}
+
+; join: concatenate the string elements with `sep` between them into a
+; fresh buffer. The element type is guaranteed Array<Str> by the checker.
+define ptr @kyro_arr_join(ptr %arr, ptr %sep) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %count = load i64, ptr %lenp
+  %slen = call i64 @strlen(ptr %sep)
+  br label %total
+total:
+  ; Total bytes: sum of part lengths plus sep * (count - 1).
+  %i = phi i64 [0, %entry], [%inext, %tbody]
+  %sum = phi i64 [0, %entry], [%sumnext, %tbody]
+  %tdone = icmp uge i64 %i, %count
+  br i1 %tdone, label %alloc, label %tbody
+tbody:
+  %slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %eslot = getelementptr inbounds i64, ptr %slot, i64 %i
+  %ebits = load i64, ptr %eslot
+  %ep = inttoptr i64 %ebits to ptr
+  %el = call i64 @strlen(ptr %ep)
+  %sumnext = add i64 %sum, %el
+  %inext = add i64 %i, 1
+  br label %total
+alloc:
+  %has = icmp sgt i64 %count, 0
+  %seps0 = sub i64 %count, 1
+  %seps = select i1 %has, i64 %seps0, i64 0
+  %septotal = mul i64 %slen, %seps
+  %raw = add i64 %sum, %septotal
+  %buf_len = add i64 %raw, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  br label %copy
+copy:
+  %ci = phi i64 [0, %alloc], [%cinext, %csep]
+  %cur = phi ptr [%buf, %alloc], [%curnext, %csep]
+  %cdone = icmp uge i64 %ci, %count
+  br i1 %cdone, label %out, label %cbody
+cbody:
+  %cslot = getelementptr inbounds i64, ptr %arr, i64 1
+  %ceslot = getelementptr inbounds i64, ptr %cslot, i64 %ci
+  %cebits = load i64, ptr %ceslot
+  %cep = inttoptr i64 %cebits to ptr
+  %cpl = call i64 @strlen(ptr %cep)
+  call void @llvm.memcpy.p0.p0.i64(ptr %cur, ptr %cep, i64 %cpl, i1 false)
+  %after = getelementptr inbounds i8, ptr %cur, i64 %cpl
+  %last = sub i64 %count, 1
+  %is_last = icmp eq i64 %ci, %last
+  br i1 %is_last, label %cend, label %csep
+csep:
+  call void @llvm.memcpy.p0.p0.i64(ptr %after, ptr %sep, i64 %slen, i1 false)
+  %curnext = getelementptr inbounds i8, ptr %after, i64 %slen
+  %cinext = add i64 %ci, 1
+  br label %copy
+cend:
+  store i8 0, ptr %after
+  ret ptr %buf
+out:
+  ; Empty array joins to "".
+  store i8 0, ptr %buf
+  ret ptr %buf
+}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -1391,6 +1556,26 @@ fn emit_call(
                 out,
                 "  {target_str} = call ptr @{helper}(ptr {})",
                 arg0(args)
+            );
+            return;
+        }
+        ("split", 2) if arg0_ty == kyro_ir::ValueType::Str => {
+            // A fresh Array<Str> of the parts; element code 3 = Str.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_str_split(ptr {}, ptr {})",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("join", 2) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // Concatenate the string elements with `sep` between them.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_join(ptr {}, ptr {})",
+                arg0(args),
+                arg1(args)
             );
             return;
         }

@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` + math `pow`/`round` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` + math `pow`/`round` + string `split`/`join` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -384,6 +384,27 @@ Acceptance evidence:
 - [x] Tests at every layer: checker acceptance, IR faithfulness (including
       `pow(9.0, 0.5) == sqrt(9.0)` and negative rounding), and a native test
       with exact expected output (which exposed the float-negation bug).
+
+## Milestone 19 — String `split` + `join` (Phase 8, sixth slice) (done)
+
+- [x] `split(s: String, sep: String) -> Array<Str>` and
+      `join(arr: Array<Str>, sep: String) -> String` — the string↔array
+      bridge. Static-signature path: `BUILTINS` rows (returning
+      `Array<Str>`, the first builtin with an array result type),
+      `eval_builtin` arms (empty separator is `E0402`; join maps
+      non-string elements through their display form defensively),
+      IR signatures for lowering and validation, and two runtime
+      helpers: `kyro_str_split` (count scan + fill scan building
+      NUL-terminated parts into an array object) and `kyro_arr_join`
+      (size pass + copy pass).
+- [x] Value semantics throughout: `split` and `join` always return fresh
+      heap objects; the inputs are untouched.
+- [x] Tests at every layer: checker acceptance (split results index and
+      push like any `Array<Str>`; arity `E0300`, argument and element
+      types `E0404`), IR faithfulness (AST and IR paths agree, including
+      empty parts, `join([])`, composition with `push`, and the
+      empty-separator `E0402` error parity), and a native test with
+      exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

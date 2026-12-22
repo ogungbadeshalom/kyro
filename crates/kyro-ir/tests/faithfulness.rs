@@ -887,6 +887,38 @@ fn lowers_and_matches_array_reverse() {
 }
 
 #[test]
+fn lowers_and_matches_split_join() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let parts = split(\"a,b,c\", \",\")\n\
+        \x20   print(len(parts))\n\
+        \x20   print(parts[0])\n\
+        \x20   print(parts[2])\n\
+        \x20   print(join(parts, \"-\"))\n\
+        \x20   print(join([\"\"], \",\"))\n\
+        \x20   let words = split(\"one two three\", \" \")\n\
+        \x20   print(join(words, \"\"))\n\
+        \x20   print(split(\"a,,b\", \",\")[1] == \"\")\n\
+        \x20   print(len(split(\"single\", \",\")))\n\
+        \x20   let doubled = push(split(\"x\", \",\"), \"y\")\n\
+        \x20   print(join(doubled, \"+\"))\n\
+        }",
+    );
+}
+
+#[test]
+fn split_empty_separator_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   let parts = split(\"a,b\", \"\")\n\
+        \x20   print(parts)\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0402");
+    assert_eq!(ir_code, "E0402");
+}
+
+#[test]
 fn lowers_and_matches_array_in_function_and_loop() {
     assert_same_output(
         "\nfn sum(items: Array<Int>) -> Int {\n\

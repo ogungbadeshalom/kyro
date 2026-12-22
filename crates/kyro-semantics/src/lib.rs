@@ -33,6 +33,9 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("contains", &[Type::String, Type::String], Type::Bool),
     ("starts_with", &[Type::String, Type::String], Type::Bool),
     ("ends_with", &[Type::String, Type::String], Type::Bool),
+    // 3 = Array<Str> (ARRAY_ELEMS index of String; array_code() is not const).
+    ("split", &[Type::String, Type::String], Type::Array(3)),
+    ("join", &[Type::Array(3), Type::String], Type::String),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
@@ -5104,5 +5107,37 @@ fn main() {
         // whichever the pipeline produces; the contract is: it errors.
         let non_array = codes("fn main() {\nreverse(3)\n}");
         assert!(!non_array.is_empty(), "reverse on a non-array must error");
+    }
+
+    #[test]
+    fn split_join_are_checked() {
+        // split: (String, String) -> Array<Str>; join the reverse.
+        let diags = check_src(
+            "fn main() {\nlet parts = split(\"a,b,c\", \",\")\nprint(len(parts))\nprint(join(parts, \"-\"))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // split results index and push like any Array<Str>.
+        let diags = check_src(
+            "fn main() {\nlet parts = split(\"x y\", \" \")\nprint(parts[0])\nlet more = push(parts, \"z\")\nprint(len(more))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and argument types.
+        assert_eq!(
+            codes("fn main() {\nsplit(\"a\")\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet parts = split(\"a\", \",\")\njoin(parts, 3)\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\njoin(\"a\", \",\")\n}"),
+            vec!["E0404"]
+        );
+        // Wrong element type into join.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1, 2]\njoin(a, \",\")\n}"),
+            vec!["E0404"]
+        );
     }
 }

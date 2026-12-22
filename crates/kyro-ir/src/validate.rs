@@ -67,6 +67,13 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
             vec![ValueType::Str, ValueType::Str],
             ValueType::Bool,
         ),
+        // Array(Str) is element code 3 (kyro_semantics::ARRAY_ELEMS).
+        ("split", vec![ValueType::Str, ValueType::Str], ValueType::Array(3)),
+        (
+            "join",
+            vec![ValueType::Array(3), ValueType::Str],
+            ValueType::Str,
+        ),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }

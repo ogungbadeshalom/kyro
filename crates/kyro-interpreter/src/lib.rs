@@ -83,6 +83,30 @@ pub fn eval_builtin(
         ("ends_with", [Value::Str(s), Value::Str(suffix)]) => {
             Value::Bool(s.ends_with(suffix.as_str()))
         }
+        // split with an empty separator is an error (E0402): it would
+        // produce an infinite list of "" in Rust's split semantics.
+        ("split", [Value::Str(s), Value::Str(sep)]) => {
+            if sep.is_empty() {
+                return Err(Diagnostic::error(
+                    "E0402",
+                    "`split` separator must not be empty",
+                    span,
+                ));
+            }
+            Value::Array(std::rc::Rc::new(
+                s.split(sep.as_str()).map(|part| Value::Str(part.to_string())).collect(),
+            ))
+        }
+        ("join", [Value::Array(items), Value::Str(sep)]) => {
+            let parts: Vec<String> = items
+                .iter()
+                .map(|item| match item {
+                    Value::Str(s) => s.clone(),
+                    other => other.display(),
+                })
+                .collect();
+            Value::Str(parts.join(sep.as_str()))
+        }
         ("push", [Value::Array(items), value]) => {
             let mut next: Vec<Value> = items.as_ref().clone();
             next.push(value.clone());

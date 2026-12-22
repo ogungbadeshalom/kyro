@@ -573,6 +573,32 @@ fn main() {
 }
 
 #[test]
+fn builds_split_join_native() {
+    // split -> fresh Array<Str> of NUL-terminated parts; join concatenates
+    // the string elements with the separator between them.
+    let src = "\
+fn main() {
+    let parts = split(\"a,b,c\", \",\")
+    print(len(parts))
+    print(parts[0])
+    print(parts[2])
+    print(join(parts, \"-\"))
+    print(join([\"\"], \",\"))
+    let words = split(\"one two three\", \" \")
+    print(join(words, \"\"))
+    print(split(\"a,,b\", \",\")[1] == \"\")
+    print(len(split(\"single\", \",\")))
+    let doubled = push(split(\"x\", \",\"), \"y\")
+    print(join(doubled, \"+\"))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-splitjoin.exe"),
+        "3\na\nc\na-b-c\n\nonetwothree\ntrue\n1\nx+y\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

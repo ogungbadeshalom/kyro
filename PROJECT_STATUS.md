@@ -1,12 +1,11 @@
 # Project Status
 
 Last updated: 2026-12-22
-
 ## Current milestone
 
-**Milestone 18 — math `pow`/`round`: complete** (M14 string builtins,
-M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round` — a
-five-slice Phase 8 stdlib push).
+**Milestone 19 — string `split`/`join`: complete** (M14 string builtins,
+M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
+`split`/`join` — a six-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -245,6 +244,12 @@ input.
   round-half-away-from-zero. Fixed latent float-negation bug: unary minus
   on a `Float` now emits `fneg double` instead of an illegal
   `sub double 0, x`.
+- String `split`/`join` (M19): the string↔array bridge.
+  `split(s, sep) -> Array<Str>` (empty separator is `E0402`) and
+  `join(arr, sep) -> String` (empty array joins to `""`). First builtins
+  with an array result type; native helpers `kyro_str_split` (count +
+  fill scans, NUL-terminated parts) and `kyro_arr_join` (size + copy
+  passes).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -352,9 +357,9 @@ standard library exists.`
 1. Continue the memory model as the language grows: drop order (ADR-0005)
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
-2. Grow the standard library beyond the string builtins, array
-   `len`/`contains`/`index_of`/`reverse`, and math `pow`/`round` (more
-   string and array helpers, more math, I/O beyond `print`); decide what
-   deserves builtin status versus user-land code.
+2. Grow the standard library beyond the string builtins (incl.
+   `split`/`join`), array `len`/`contains`/`index_of`/`reverse`, and math
+   `pow`/`round` (more string and array helpers, more math, I/O beyond
+   `print`); decide what deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.
