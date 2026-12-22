@@ -147,6 +147,18 @@ pub fn eval_builtin(
             });
             Value::Array(std::rc::Rc::new(next))
         }
+        // first/last: the boundary element; empty arrays are a runtime
+        // error (E0402), matching min/max's empty rule.
+        ("first", [Value::Array(items)]) => {
+            items.first().cloned().ok_or_else(|| {
+                Diagnostic::error("E0402", "`first` of an empty array has no result", span)
+            })?
+        }
+        ("last", [Value::Array(items)]) => {
+            items.last().cloned().ok_or_else(|| {
+                Diagnostic::error("E0402", "`last` of an empty array has no result", span)
+            })?
+        }
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

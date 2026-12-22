@@ -992,6 +992,64 @@ out:
   ret ptr %next
 }
 
+; first/last: the boundary element, widened to i64. Empty arrays panic
+; (E0402), like min/max. One helper serves both via the direction flag;
+; Float reads back through its bits, Str through inttoptr.
+@msg_firstlast_empty = private unnamed_addr constant [55 x i8] c"E0402: `first`/`last` of an empty array has no result\0A\00"
+define i64 @kyro_arr_edge_int(ptr %arr, i1 %is_last) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %bad, label %pick
+bad:
+  call void @kyro_panic_msg(ptr @msg_firstlast_empty)
+  unreachable
+pick:
+  %last_index = add i64 %len, -1
+  %index = select i1 %is_last, i64 %last_index, i64 0
+  %slot0 = getelementptr inbounds i64, ptr %arr, i64 1
+  %eslot = getelementptr inbounds i64, ptr %slot0, i64 %index
+  %value = load i64, ptr %eslot
+  ret i64 %value
+}
+define double @kyro_arr_edge_float(ptr %arr, i1 %is_last) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %bad, label %pick
+bad:
+  call void @kyro_panic_msg(ptr @msg_firstlast_empty)
+  unreachable
+pick:
+  %last_index = add i64 %len, -1
+  %index = select i1 %is_last, i64 %last_index, i64 0
+  %slot0 = getelementptr inbounds i64, ptr %arr, i64 1
+  %eslot = getelementptr inbounds i64, ptr %slot0, i64 %index
+  %bits = load i64, ptr %eslot
+  %value = bitcast i64 %bits to double
+  ret double %value
+}
+define ptr @kyro_arr_edge_str(ptr %arr, i1 %is_last) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %bad, label %pick
+bad:
+  call void @kyro_panic_msg(ptr @msg_firstlast_empty)
+  unreachable
+pick:
+  %last_index = add i64 %len, -1
+  %index = select i1 %is_last, i64 %last_index, i64 0
+  %slot0 = getelementptr inbounds i64, ptr %arr, i64 1
+  %eslot = getelementptr inbounds i64, ptr %slot0, i64 %index
+  %bits = load i64, ptr %eslot
+  %value = inttoptr i64 %bits to ptr
+  ret ptr %value
+}
+
 ; split: a fresh Array<Str> of the parts between non-overlapping
 ; occurrences of `sep`. An empty separator is unreachable from valid
 ; programs (the checker/runtime reject it as E0402); the empty-separator
@@ -2077,6 +2135,49 @@ fn emit_call(
                 "  {target_str} = call ptr @{helper}(ptr {})",
                 arg0(args)
             );
+            return;
+        }
+        ("first", 1) | ("last", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // The boundary element, widened on store and narrowed back
+            // here. Empty arrays panic (E0402), like the evaluator.
+            let element = function
+                .value_types
+                .get(target.0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            // Narrowing cases (Bool/Char) call into a raw i64 register
+            // first; Int/Float/Str call straight into the target register.
+            match element {
+                kyro_ir::ValueType::Bool | kyro_ir::ValueType::Char => {
+                    let raw = format!("%arredge{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {raw} = call i64 @kyro_arr_edge_int(ptr {}, i1 {})",
+                        arg0(args),
+                        callee == "last"
+                    );
+                    if element == kyro_ir::ValueType::Bool {
+                        let _ = writeln!(out, "  {target_str} = trunc i64 {raw} to i1");
+                    } else {
+                        let _ = writeln!(out, "  {target_str} = trunc i64 {raw} to i8");
+                    }
+                }
+                _ => {
+                    let (helper, ret) = match (arg0_ty, element) {
+                        (kyro_ir::ValueType::Array(1), _) | (_, kyro_ir::ValueType::Float) => {
+                            ("kyro_arr_edge_float", "double")
+                        }
+                        (_, kyro_ir::ValueType::Str) => ("kyro_arr_edge_str", "ptr"),
+                        _ => ("kyro_arr_edge_int", "i64"),
+                    };
+                    let _ = writeln!(
+                        out,
+                        "  {target_str} = call {ret} @{helper}(ptr {}, i1 {})",
+                        arg0(args),
+                        callee == "last"
+                    );
+                }
+            }
             return;
         }
         ("replace", 3) if arg0_ty == kyro_ir::ValueType::Str => {

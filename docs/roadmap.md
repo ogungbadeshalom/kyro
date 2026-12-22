@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -513,6 +513,30 @@ Acceptance evidence:
       agree: unsorted/already-sorted/duplicates/negatives, Float and
       Str arrays, composition with `len`/`sum`), and a native test with
       exact expected output.
+
+Further milestones are deliberately left coarse until the memory model
+decision (see `memory-model.md`) is made.
+
+## Milestone 25 — Array `first`/`last` (Phase 8, twelfth slice) (done)
+
+- [x] `first(arr: Array<T>) -> T` and `last(arr: Array<T>) -> T` — the
+      boundary element. Element-generic special-case names (like
+      `sum`/`sort`: user functions may shadow them). Empty arrays are a
+      runtime error (`E0402`), matching `min`/`max`'s empty rule.
+- [x] Checker joins the shared array-helper special case (arity 1, result
+      is the element type); interpreter arms return `items.first()/last()`
+      with the `E0402` error; IR lowering/validation register the element
+      result type.
+- [x] Native codegen: one `kyro_arr_edge_{int,float,str}` helper per
+      element read-back (direction flag picks first vs last; empty panics
+      via the shared `kyro_panic_msg`). Bool/Char narrow through
+      `trunc` at the call site; Float/Str read back through
+      bitcast/inttoptr.
+- [x] Tests at every layer: checker acceptance (composition with
+      `sort`/`reverse`, arity, shadowing), IR faithfulness (all five
+      element types, single-element arrays, plus the empty-`E0402` error
+      parity via a zero-length `slice`), and a native test with exact
+      expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

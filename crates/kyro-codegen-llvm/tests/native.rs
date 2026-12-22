@@ -735,6 +735,37 @@ fn main() {
 }
 
 #[test]
+fn builds_array_first_last_native() {
+    // first/last return the boundary element widened on store, narrowed
+    // back on read (Bool/Char trunc, Str inttoptr, Float bitcast). Empty
+    // arrays panic E0402 like the evaluator.
+    let src = "\
+fn main() {
+    let a = [3, 1, 2]
+    print(first(a))
+    print(last(a))
+    let f = [1.5, 2.5]
+    print(first(f) + last(f))
+    let words = [\"x\", \"y\"]
+    print(last(words))
+    let b: Array<Bool> = [true, false]
+    print(first(b))
+    print(last(b))
+    let c: Array<Char> = ['m', 'n']
+    print(first(c))
+    print(first(sort(a)))
+    print(last(reverse(a)))
+    let single = [9]
+    print(first(single) == last(single))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arredge.exe"),
+        "3\n2\n4\ny\ntrue\nfalse\nm\n1\n3\ntrue\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

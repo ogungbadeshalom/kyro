@@ -4,10 +4,11 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 24 — array `sort`: complete** (M14 string builtins,
+**Milestone 25 — array `first`/`last`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
-`slice`, M24 `sort` — an eleven-slice Phase 8 stdlib push).
+`slice`, M24 `sort`, M25 `first`/`last` — a twelve-slice Phase 8 stdlib
+push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -278,6 +279,12 @@ input.
   Bool/Char sort through their widening. Native selection sort in three
   helpers (int/float/str — float compares as doubles, str via
   `kyro_str_cmp`), each copying the array before sorting.
+- Array `first`/`last` (M25): the boundary element, typed as the element
+  type. Empty arrays are a runtime error (`E0402`), matching
+  `min`/`max`. Element-generic special-case names (shadowable by user
+  functions, like `sum`/`sort`); native `kyro_arr_edge_{int,float,str}`
+  helpers with a direction flag; Bool/Char narrow via `trunc` at the
+  call site.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -387,7 +394,7 @@ standard library exists.`
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`), array
-   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`,
+   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`,
    and math `pow`/`round`
    (more string and array helpers, more math, I/O beyond `print`); decide
    what deserves builtin status versus user-land code.

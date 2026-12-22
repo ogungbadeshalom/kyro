@@ -2846,15 +2846,17 @@ impl<'a> Checker<'a> {
         }
 
         // Array helpers: `len`/`contains`/`index_of` accept an `Array<T>`
-        // first argument, as does `reverse` (returns a NEW array). The
-        // String `len` falls through to the builtin table below.
+        // first argument, as does `reverse` (returns a NEW array), as do
+        // `first`/`last` (the first/last element; empty is a runtime error).
+        // The String `len` falls through to the builtin table below.
         if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse"
             || callee == "sum" || callee == "min" || callee == "max" || callee == "slice"
-            || callee == "sort"
+            || callee == "sort" || callee == "first" || callee == "last"
         {
             if let Some(Type::Array(code)) = arg_types.first().copied() {
                 let expected = if callee == "len" || callee == "reverse" || callee == "sum"
                     || callee == "min" || callee == "max" || callee == "sort"
+                    || callee == "first" || callee == "last"
                 {
                     1
                 } else if callee == "slice" {
@@ -2948,7 +2950,7 @@ impl<'a> Checker<'a> {
                 return match callee {
                     "contains" => Type::Bool,
                     "reverse" | "slice" | "sort" => arg_types[0],
-                    "sum" | "min" | "max" => ARRAY_ELEMS[code],
+                    "sum" | "min" | "max" | "first" | "last" => ARRAY_ELEMS[code],
                     _ => Type::Int,
                 };
             }
@@ -5355,6 +5357,39 @@ fn main() {
         // not a table builtin — the user fn wins when args don't match.
         let diags = check_src(
             "fn sort(a: Array<Int>) -> Array<Int> {\nlet r = slice(a, 0, len(a))\nreturn r\n}\nfn main() {\nlet a = [2, 1]\nprint(sort(a)[0])\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    #[test]
+    fn array_first_last_are_checked() {
+        // Int, Float, and String arrays expose first/last; the result is
+        // the element type, so it indexes/composes like one.
+        let diags = check_src(
+            "fn main() {\nlet a = [3, 1, 2]\nprint(first(a))\nprint(last(a))\nlet f = [1.5, 2.5]\nprint(first(f) + last(f))\nlet w = [\"x\", \"y\"]\nprint(last(w))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Composition with other array helpers.
+        let diags = check_src(
+            "fn main() {\nlet a = [5, 2, 8]\nprint(first(sort(a)))\nprint(last(reverse(a)))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity: exactly one argument.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nfirst(a, a)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nlast()\n}"),
+            vec!["E0301"]
+        );
+        // Non-array argument errors (first/last aren't table builtins, so
+        // they fall through to user-fn lookup and report not-a-function).
+        let non_array = codes("fn main() {\nfirst(3)\n}");
+        assert!(!non_array.is_empty(), "first on a non-array must error");
+        // Redefining first/last is allowed (special-case names, like sum).
+        let diags = check_src(
+            "fn first(a: Array<Int>) -> Int {\nreturn slice(a, 0, 1)[0]\n}\nfn main() {\nlet a = [7, 8]\nprint(first(a))\n}",
         );
         assert!(diags.is_empty(), "{diags:?}");
     }

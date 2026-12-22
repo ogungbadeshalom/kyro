@@ -1544,7 +1544,8 @@ impl<'a> Lowerer<'a> {
                 if (callee == "__arr_new" || callee == "push" || callee == "set"
                     || callee == "contains" || callee == "index_of" || callee == "reverse"
                     || callee == "sum" || callee == "min" || callee == "max"
-                    || callee == "slice" || callee == "sort")
+                    || callee == "slice" || callee == "sort" || callee == "first"
+                    || callee == "last")
                     && !self.fn_params.contains_key(callee)
                 {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
@@ -1587,6 +1588,11 @@ impl<'a> Lowerer<'a> {
                         // slice returns a fresh array of the same element
                         // type; sort likewise (ascending, value semantics).
                         "slice" | "sort" => array_ty,
+                        // first/last return the element type.
+                        "first" | "last" => match array_ty {
+                            ValueType::Array(code) => ARRAY_ELEMS[code],
+                            _ => ValueType::Int,
+                        },
                         _ => array_ty,
                     };
                     let targets = self.builder.call(

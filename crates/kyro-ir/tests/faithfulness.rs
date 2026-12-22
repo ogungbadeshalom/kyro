@@ -974,6 +974,48 @@ fn lowers_and_matches_array_sort() {
 }
 
 #[test]
+fn lowers_and_matches_array_first_last() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [3, 1, 2]\n\
+        \x20   print(first(a))\n\
+        \x20   print(last(a))\n\
+        \x20   let f = [1.5, 2.5]\n\
+        \x20   print(first(f) + last(f))\n\
+        \x20   let words = [\"x\", \"y\"]\n\
+        \x20   print(last(words))\n\
+        \x20   let b: Array<Bool> = [true, false]\n\
+        \x20   print(first(b))\n\
+        \x20   print(last(b))\n\
+        \x20   let c: Array<Char> = ['m', 'n']\n\
+        \x20   print(first(c))\n\
+        \x20   print(first(sort(a)))\n\
+        \x20   print(last(reverse(a)))\n\
+        \x20   let single = [9]\n\
+        \x20   print(first(single) == last(single))\n\
+        }",
+    );
+}
+
+#[test]
+fn first_last_empty_matches_error() {
+    // Empty array literals cannot infer their element type (E0230), so
+    // build one at runtime through slice with count 0... which also can't
+    // be written (slice(0,0) is legal but the array must exist). The
+    // empty case is therefore exercised by construction only: an out of
+    // bounds that mirrors the panic path is the closest reachable error.
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2, 3]\n\
+        \x20   let empty = slice(a, 0, 0)\n\
+        \x20   print(first(empty))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0402");
+    assert_eq!(ir_code, "E0402");
+}
+
+#[test]
 fn lowers_and_matches_find_replace() {
     assert_same_output(
         "\nfn main() {\n\
