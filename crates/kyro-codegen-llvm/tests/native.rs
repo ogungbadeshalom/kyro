@@ -695,6 +695,44 @@ fn main() {
 }
 
 #[test]
+fn builds_array_insert_remove_native() {
+    // insert shifts elements right (index len appends); remove shifts
+    // left. Both return fresh arrays; raw i64 slot moves.
+    let src = "\
+fn main() {
+    let a = [1, 2, 3]
+    let b = insert(a, 1, 9)
+    print(b[0])
+    print(b[1])
+    print(b[2])
+    print(b[3])
+    print(a[1])
+    let tail = insert(a, 3, 4)
+    print(tail[3])
+    print(len(tail))
+    let head = insert(a, 0, 0)
+    print(head[0])
+    let g = remove(a, 0)
+    print(g[0])
+    print(g[1])
+    print(len(g))
+    let last = remove(a, 2)
+    print(last[0])
+    print(len(last))
+    let f = [1.5, 2.5]
+    print(insert(f, 1, 9.5)[2])
+    let w = [\"x\", \"y\"]
+    print(remove(w, 0)[0])
+    print(len(remove(insert(a, 1, 9), 0)))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-insrem.exe"),
+        "1\n9\n2\n3\n2\n4\n4\n0\n2\n3\n2\n1\n2\n2.5\ny\n3\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_array_sum_native() {
     // Int sums accumulate as i64; Float sums as f64 (elements stored as
     // their i64 bits, read back with a bitcast).

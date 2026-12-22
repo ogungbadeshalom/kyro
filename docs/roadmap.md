@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -591,6 +591,31 @@ decision (see `memory-model.md`) is made.
       faithfulness (both execution paths agree on negative/positive
       floats, mixed whitespace, no-op trims, all-whitespace to empty),
       and a native test with exact expected output.
+
+## Milestone 29 — Array `insert`/`remove` (Phase 8, sixteenth slice) (done)
+
+- [x] `insert(arr: Array<T>, index: Int, value: T) -> Array<T>` and
+      `remove(arr: Array<T>, index: Int) -> Array<T>` — the rest of the
+      mutation family after `push`/`set`. Value semantics throughout;
+      bounds are `E0232` (insert accepts 0..=len, remove 0..=len−1).
+      Checker: both route through `check_array_builtin` (arity, Int
+      index, element-type checks alongside `push`/`set`); interpreter:
+      `Vec::insert`/`Vec::remove` on a cloned `Rc`; IR: element-generic
+      lowering/validation with `array_ty` results; native: two helpers
+      (`kyro_arr_insert` shifts right with a hole-fill copy loop,
+      `kyro_arr_remove` shifts left via a per-slot +0/+1 select).
+- [x] Native bugs found and fixed during testing: `kyro_arr_remove`'s
+      source-offset select picked the INDEX instead of the shift step
+      (reading `src[k+index]` instead of `src[k+1]`), corrupting every
+      shifted read; `kyro_arr_insert`'s skip block also dropped the
+      element at the hole (fixed to store the value and the shifted
+      element, advancing the destination by two). Both diagnosed by
+      reading the generated `.ll` and comparing against the AST output.
+- [x] Tests at every layer: checker acceptance (arity `E0300`, index
+      `E0400`, element `E0404`, insert-at-len appends), IR faithfulness
+      (shift behavior in both directions, input untouched, Float/Str
+      elements, composition, out-of-bounds `E0232` error parity), and a
+      native test with exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

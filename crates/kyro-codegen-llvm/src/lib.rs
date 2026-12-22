@@ -1009,6 +1009,106 @@ out:
   ret ptr %next
 }
 
+; insert: a new array with `value` at `index`, later elements shifted
+; right. Index 0..=len is legal (len appends); anything else panics with
+; E0232. The input is untouched. Raw i64 slot moves.
+@msg_insert_bounds = private unnamed_addr constant [35 x i8] c"E0232: insert index out of bounds\0A\00"
+define ptr @kyro_arr_insert(ptr %arr, i64 %index, i64 %value) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %neg = icmp slt i64 %index, 0
+  %over = icmp sgt i64 %index, %len
+  %bad = or i1 %neg, %over
+  br i1 %bad, label %oops, label %alloc
+oops:
+  call void @kyro_panic_msg(ptr @msg_insert_bounds)
+  unreachable
+alloc:
+  %new_len = add i64 %len, 1
+  %next = call ptr @kyro_arr_new(i64 %new_len)
+  br label %copy
+copy:
+  ; Read src slot i; store to dst slot i when i < index, i+1 when i >=
+  ; index (skipping the value slot), and store the value at index.
+  %i = phi i64 [0, %alloc], [%next_i, %advance]
+  %dst_i = phi i64 [0, %alloc], [%next_dst_i, %advance]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %place, label %body
+body:
+  %src_slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %src = getelementptr inbounds i64, ptr %src_slot, i64 %i
+  %elem = load i64, ptr %src
+  %at_hole = icmp eq i64 %i, %index
+  br i1 %at_hole, label %skip, label %keep
+keep:
+  %dst_slot = getelementptr inbounds i64, ptr %next, i64 1
+  %dst = getelementptr inbounds i64, ptr %dst_slot, i64 %dst_i
+  store i64 %elem, ptr %dst
+  %kept_dst_i = add i64 %dst_i, 1
+  br label %advance
+skip:
+  ; dst_i == index here: lay the value into the hole, then the element
+  ; that was at the hole shifts right behind it.
+  %vslot = getelementptr inbounds i64, ptr %next, i64 1
+  %vdst = getelementptr inbounds i64, ptr %vslot, i64 %dst_i
+  store i64 %value, ptr %vdst
+  %hshift = getelementptr inbounds i64, ptr %vslot, i64 %dst_i
+  %hdst = getelementptr inbounds i64, ptr %hshift, i64 1
+  store i64 %elem, ptr %hdst
+  %skipped_dst_i = add i64 %dst_i, 2
+  br label %advance
+advance:
+  %next_dst_i = phi i64 [%kept_dst_i, %keep], [%skipped_dst_i, %skip]
+  %next_i = add i64 %i, 1
+  br label %copy
+place:
+  %tail_slot = getelementptr inbounds i64, ptr %next, i64 1
+  %tail = getelementptr inbounds i64, ptr %tail_slot, i64 %index
+  store i64 %value, ptr %tail
+  ret ptr %next
+}
+
+; remove: a new array without the element at `index`; the rest shifts
+; left. Out-of-range index panics with E0232. Raw i64 slot moves.
+@msg_remove_bounds = private unnamed_addr constant [35 x i8] c"E0232: remove index out of bounds\0A\00"
+define ptr @kyro_arr_remove(ptr %arr, i64 %index) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %neg = icmp slt i64 %index, 0
+  %over = icmp sge i64 %index, %len
+  %bad = or i1 %neg, %over
+  br i1 %bad, label %oops, label %alloc
+oops:
+  call void @kyro_panic_msg(ptr @msg_remove_bounds)
+  unreachable
+alloc:
+  %new_len = sub i64 %len, 1
+  %next = call ptr @kyro_arr_new(i64 %new_len)
+  br label %copy
+copy:
+  ; dst slot k takes src slot k when k < index, else k+1.
+  %k = phi i64 [0, %alloc], [%next_k, %body]
+  %done = icmp uge i64 %k, %new_len
+  br i1 %done, label %out, label %body
+body:
+  ; src_off = k for k < index, k+1 for k >= index (skip the hole).
+  %shift = icmp sge i64 %k, %index
+  %step = select i1 %shift, i64 1, i64 0
+  %src_off = add i64 %k, %step
+  %src_slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %src = getelementptr inbounds i64, ptr %src_slot, i64 %src_off
+  %elem = load i64, ptr %src
+  %dst_slot = getelementptr inbounds i64, ptr %next, i64 1
+  %dst = getelementptr inbounds i64, ptr %dst_slot, i64 %k
+  store i64 %elem, ptr %dst
+  %next_k = add i64 %k, 1
+  br label %copy
+out:
+  ret ptr %next
+}
+
 ; sort: selection sort ascending into a fresh array; the input is
 ; untouched. Elements move as raw i64 slots for Int/Bool/Char (zext'd
 ; values keep their signed order); Str slots are ptrtoint'd pointers
@@ -2328,6 +2428,74 @@ fn emit_call(
                 arg0(args),
                 arg1(args),
                 arg2(args).expect("slice has three arguments")
+            );
+            return;
+        }
+        ("insert", 3) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // A fresh array with `value` placed at `index`; elements at
+            // and after the index shift right. Index len appends. The
+            // value widens per element type, like the array helpers.
+            let element_ty = function
+                .value_types
+                .get(args[2].0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            let wide = match element_ty {
+                kyro_ir::ValueType::Bool => {
+                    let r = format!("%insw{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {r} = zext i1 {} to i64",
+                        arg2(args).expect("insert has three arguments")
+                    );
+                    r
+                }
+                kyro_ir::ValueType::Char => {
+                    let r = format!("%insw{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {r} = zext i8 {} to i64",
+                        arg2(args).expect("insert has three arguments")
+                    );
+                    r
+                }
+                kyro_ir::ValueType::Str => {
+                    let r = format!("%insw{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {r} = ptrtoint ptr {} to i64",
+                        arg2(args).expect("insert has three arguments")
+                    );
+                    r
+                }
+                kyro_ir::ValueType::Float => {
+                    let r = format!("%insw{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {r} = bitcast double {} to i64",
+                        arg2(args).expect("insert has three arguments")
+                    );
+                    r
+                }
+                _ => arg2(args).expect("insert has three arguments"),
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_insert(ptr {}, i64 {}, i64 {})",
+                arg0(args),
+                arg1(args),
+                wide
+            );
+            return;
+        }
+        ("remove", 2) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // A fresh array with the element at `index` gone; later
+            // elements shift left.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_arr_remove(ptr {}, i64 {})",
+                arg0(args),
+                arg1(args)
             );
             return;
         }

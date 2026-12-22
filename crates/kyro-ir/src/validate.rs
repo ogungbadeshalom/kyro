@@ -300,7 +300,7 @@ fn validate_instruction(
                 || callee == "reverse"
                 || callee == "sum" || callee == "min" || callee == "max"
                 || callee == "slice" || callee == "sort" || callee == "first"
-                || callee == "last")
+                || callee == "last" || callee == "insert" || callee == "remove")
                 && (callee == "__arr_new" || first_is_array)
             {
                 validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
@@ -454,8 +454,9 @@ fn validate_array_builtin(
             ValueType::Array(code) => kyro_interpreter::ARRAY_ELEMS[code],
             _ => ValueType::Int,
         },
-        // slice and sort return fresh arrays of the same element type.
-        "slice" | "sort" => array_ty,
+        // slice and sort return fresh arrays of the same element type, as
+        // do insert/remove.
+        "slice" | "sort" | "insert" | "remove" => array_ty,
         // first/last return the element type.
         "first" | "last" => match array_ty {
             ValueType::Array(code) => kyro_interpreter::ARRAY_ELEMS[code],
@@ -467,6 +468,8 @@ fn validate_array_builtin(
         "__arr_new" => args.len(), // any count
         "push" => 2,
         "set" => 3,
+        "insert" => 3,
+        "remove" => 2,
         "slice" => 3,
         "len" | "reverse" | "sum" | "min" | "max" | "sort" | "first" | "last" => 1,
         _ => 2,

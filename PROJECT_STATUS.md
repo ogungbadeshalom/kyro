@@ -4,13 +4,13 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 28 — float `abs` + `trim_start`/`trim_end`: complete**
+**Milestone 29 — array `insert`/`remove`: complete**
 (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
-`repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims — a
-fifteen-slice Phase 8 stdlib push).
+`repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
+`insert`/`remove` — a sixteen-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -300,6 +300,11 @@ input.
   (Float goes through `llvm.fabs.f64`; the checker, IR lowering, and IR
   validation all derive the result from the argument). `trim_start`/
   `trim_end` strip one side, ASCII byte-wise like `trim`.
+- Array `insert`/`remove` (M29): the rest of the mutation family.
+  `insert(a, i, v)` shifts right (index len appends), `remove(a, i)`
+  shifts left; both fresh arrays, bounds `E0232`. Two native helper bugs
+  fixed during testing (remove's shift select picked the index; insert's
+  skip block dropped the hole element).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -410,7 +415,7 @@ standard library exists.`
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`), array
-   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`,
+   `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`,
    and math `pow`/`round`/float `abs`
    (more string and array helpers, more math, I/O beyond `print`); decide
    what deserves builtin status versus user-land code.

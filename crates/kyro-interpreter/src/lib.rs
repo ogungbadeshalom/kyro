@@ -310,6 +310,35 @@ pub fn eval_builtin(
             next[i as usize] = value.clone();
             Value::Array(std::rc::Rc::new(next))
         }
+        // insert: value goes AT `index`, shifting the rest right; index
+        // 0..=len is legal (len appends). remove: the element at `index`
+        // is dropped, everything after shifts left.
+        ("insert", [Value::Array(items), Value::Int(index), value]) => {
+            let i = *index;
+            if i < 0 || i as usize > items.len() {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("insert index {i} out of bounds (length {})", items.len()),
+                    span,
+                ));
+            }
+            let mut next: Vec<Value> = items.as_ref().clone();
+            next.insert(i as usize, value.clone());
+            Value::Array(std::rc::Rc::new(next))
+        }
+        ("remove", [Value::Array(items), Value::Int(index)]) => {
+            let i = *index;
+            if i < 0 || i as usize >= items.len() {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("remove index {i} out of bounds (length {})", items.len()),
+                    span,
+                ));
+            }
+            let mut next: Vec<Value> = items.as_ref().clone();
+            next.remove(i as usize);
+            Value::Array(std::rc::Rc::new(next))
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))

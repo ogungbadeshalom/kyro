@@ -2965,9 +2965,10 @@ impl<'a> Checker<'a> {
             }
         }
 
-        // Array builtins: element-type-generic. `push`/`set` return a NEW
-        // array (value semantics — the input is untouched, like String `+`).
-        if callee == "push" || callee == "set" {
+        // Array builtins: element-type-generic. `push`/`set`/`insert`/
+        // `remove` return a NEW array (value semantics — the input is
+        // untouched, like String `+`).
+        if callee == "push" || callee == "set" || callee == "insert" || callee == "remove" {
             return self.check_array_builtin(callee, callee_span, args, &arg_types);
         }
 
@@ -3073,7 +3074,12 @@ impl<'a> Checker<'a> {
         args: &[Expr],
         arg_types: &[Type],
     ) -> Type {
-        let expected = if callee == "push" { 2 } else { 3 };
+        let expected = match callee {
+            "push" => 2,
+            "insert" => 3,
+            "remove" => 2,
+            _ => 3,
+        };
         if args.len() != expected {
             self.error(
                 "E0300",
@@ -3094,20 +3100,30 @@ impl<'a> Checker<'a> {
             return Type::Unknown;
         };
         let element = ARRAY_ELEMS[code];
-        let value_index = if callee == "push" { 1 } else { 2 };
-        let value_ty = arg_types[value_index];
-        if !value_ty.is_unknown() && !compatible(element, value_ty) {
-            self.error(
-                "E0404",
-                format!(
-                    "element argument of `{callee}` expects `{}`, found `{}`",
-                    element.name(),
-                    value_ty.name()
-                ),
-                args[value_index].span(),
-            );
+        let value_index = match callee {
+            "push" => 1,
+            "insert" => 2,
+            "remove" => usize::MAX, // no element argument
+            _ => 2,
+        };
+        if value_index != usize::MAX {
+            let value_ty = arg_types[value_index];
+            if !value_ty.is_unknown() && !compatible(element, value_ty) {
+                self.error(
+                    "E0404",
+                    format!(
+                        "element argument of `{callee}` expects `{}`, found `{}`",
+                        element.name(),
+                        value_ty.name()
+                    ),
+                    args[value_index].span(),
+                );
+            }
         }
-        if callee == "set" && !arg_types[1].is_unknown() && arg_types[1] != Type::Int {
+        if (callee == "set" || callee == "insert" || callee == "remove")
+            && !arg_types[1].is_unknown()
+            && arg_types[1] != Type::Int
+        {
             self.error(
                 "E0400",
                 format!("array index must be `Int`, found `{}`", arg_types[1].name()),
@@ -5412,6 +5428,38 @@ fn main() {
         // First argument must be an array: falls through to E0301.
         let non_array = codes("fn main() {\nslice(3, 0, 1)\n}");
         assert!(!non_array.is_empty(), "slice on a non-array must error");
+    }
+
+    #[test]
+    fn array_insert_remove_are_checked() {
+        // Int, Float, and String arrays; insert at len appends.
+        let diags = check_src(
+            "fn main() {\nlet a = [1, 2, 3]\nlet b = insert(a, 1, 9)\nprint(b[1])\nprint(len(insert(a, 3, 4)))\nlet f = [1.5]\nprint(insert(f, 0, 2.5)[0])\nlet w = [\"a\"]\nprint(remove(w, 0)[0] == \"\")\nlet gone = remove([1, 2, 3], 0)\nprint(len(gone))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity: insert takes three, remove takes two.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\ninsert(a, 0)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nremove(a)\n}"),
+            vec!["E0300"]
+        );
+        // Index must be Int.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1, 2]\ninsert(a, 0.5, 3)\n}"),
+            vec!["E0400"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1, 2]\nremove(a, \"0\")\n}"),
+            vec!["E0400"]
+        );
+        // Element type must match.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1, 2]\ninsert(a, 0, \"x\")\n}"),
+            vec!["E0404"]
+        );
     }
 
     #[test]

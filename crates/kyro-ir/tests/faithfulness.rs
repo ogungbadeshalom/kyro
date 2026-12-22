@@ -1109,6 +1109,62 @@ fn lowers_and_matches_float_abs_and_trim_variants() {
 }
 
 #[test]
+fn lowers_and_matches_array_insert_remove() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2, 3]\n\
+        \x20   let b = insert(a, 1, 9)\n\
+        \x20   print(b[0])\n\
+        \x20   print(b[1])\n\
+        \x20   print(b[2])\n\
+        \x20   print(b[3])\n\
+        \x20   print(a[1])\n\
+        \x20   let tail = insert(a, 3, 4)\n\
+        \x20   print(tail[3])\n\
+        \x20   print(len(tail))\n\
+        \x20   let head = insert(a, 0, 0)\n\
+        \x20   print(head[0])\n\
+        \x20   let g = remove(a, 0)\n\
+        \x20   print(g[0])\n\
+        \x20   print(g[1])\n\
+        \x20   print(len(g))\n\
+        \x20   let last = remove(a, 2)\n\
+        \x20   print(last[0])\n\
+        \x20   print(len(last))\n\
+        \x20   let f = [1.5, 2.5]\n\
+        \x20   print(insert(f, 1, 9.5)[2])\n\
+        \x20   let w = [\"x\", \"y\"]\n\
+        \x20   print(remove(w, 0)[0])\n\
+        \x20   print(len(remove(insert(a, 1, 9), 0)))\n\
+        }",
+    );
+}
+
+#[test]
+fn insert_out_of_bounds_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2]\n\
+        \x20   print(insert(a, 3, 9))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0232");
+    assert_eq!(ir_code, "E0232");
+}
+
+#[test]
+fn remove_out_of_bounds_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2]\n\
+        \x20   print(remove(a, 2))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0232");
+    assert_eq!(ir_code, "E0232");
+}
+
+#[test]
 fn lowers_and_matches_array_sum() {
     assert_same_output(
         "\nfn main() {\n\

@@ -398,6 +398,8 @@ Precedence from lowest to highest:
 | `pad_right(s: String, width: Int, fill: String) -> String` | The same, justified on the right. |
 | `push(arr: Array<T>, value: T) -> Array<T>` | A NEW array with `value` appended (value semantics: `arr` is untouched). |
 | `set(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with slot `index` replaced. Out-of-range `index` is a runtime error (`E0232`). |
+| `insert(arr: Array<T>, index: Int, value: T) -> Array<T>` | A NEW array with `value` at `index`, later elements shifted right. `index` 0..=len is legal (len appends); anything else is `E0232`. |
+| `remove(arr: Array<T>, index: Int) -> Array<T>` | A NEW array without the element at `index`, later elements shifted left. Out-of-range `index` is `E0232`. |
 | `len(arr: Array<T>) -> Int` | Number of elements in `arr`. `len` on a `String` returns its character count. |
 | `contains(arr: Array<T>, value: T) -> Bool` | Whether any element of `arr` equals `value`. Also exists on `String`s (substring search). |
 | `index_of(arr: Array<T>, value: T) -> Int` | Index of the FIRST element equal to `value`, or `-1` when absent. |
