@@ -608,6 +608,15 @@ define i1 @kyro_is_digit(i8 %c) {
   ret i1 %d
 }
 
+; Release a heap string's buffer. Literals were copied at binding time
+; (kyro_str_copy), so every pointer that reaches here owns malloc'd
+; memory. Static data never reaches a Drop.
+
+define void @kyro_drop(ptr %s) {
+  call void @free(ptr %s)
+  ret void
+}
+
 ; substring: a fresh string holding s[start, start+count). Negative
 ; start/count or start+count past the end panics with E0232 (matching
 ; the array `slice` bounds contract).
@@ -2079,6 +2088,17 @@ fn emit_instruction(
         Instruction::Call { targets, callee, args, .. } => {
             emit_call(out, function, targets, callee, args, extern_names);
         }
+        Instruction::Drop { value, ty, .. } => {
+            // Only pointer values own heap memory today; the free helper
+            // ignores everything else (its call sites are type-driven).
+            if *ty == kyro_ir::ValueType::Str {
+                let _ = writeln!(
+                    out,
+                    "  call void @kyro_drop(ptr {})",
+                    value_reg(*value)
+                );
+            }
+        }
     }
 }
 
@@ -3032,6 +3052,16 @@ fn emit_call(
             args_text.join(", ")
         );
         let _ = writeln!(out, "  {target_str} = call ptr @kyro_str_copy(ptr {raw})");
+        return;
+    }
+    // Lowering-internal: bind a static literal into owned memory (the
+    // interpreter/evaluator treat this as a no-op).
+    if callee == "str_copy" {
+        let _ = writeln!(
+            out,
+            "  {target_str} = call ptr @kyro_str_copy(ptr {})",
+            arg0(args)
+        );
         return;
     }
     let ret = type_name(function_ty);

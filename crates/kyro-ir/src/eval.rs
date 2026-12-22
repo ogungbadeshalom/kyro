@@ -201,6 +201,8 @@ impl<'a> Machine<'a> {
             Instruction::Store { target, value, .. } => {
                 frame.slots[target.0] = registers[value.0].clone();
             }
+            // Interpreter values are owned/Rc — releasing is automatic.
+            Instruction::Drop { .. } => {}
             Instruction::Binary { target, op, lhs, rhs, span } => {
                 let left = registers[lhs.0].clone();
                 let right = registers[rhs.0].clone();
@@ -239,6 +241,11 @@ impl<'a> Machine<'a> {
         // __arr_new builds the handle, __arr_get reads bounds-checked.
         if callee == "__arr_new" {
             return Ok(vec![Value::Array(std::rc::Rc::new(args))]);
+        }
+        // Lowering-internal: bind a literal into owned memory. Interpreter
+        // values are already owned (Rc/String) — nothing to do.
+        if callee == "str_copy" {
+            return Ok(vec![args[0].clone()]);
         }
         if callee == "__arr_get" {
             let (Value::Array(items), Value::Int(index)) = (&args[0], &args[1]) else {

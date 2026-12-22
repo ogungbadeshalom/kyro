@@ -17,6 +17,11 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut signatures: HashMap<String, (Vec<ValueType>, Vec<ValueType>)> = HashMap::new();
     signatures.insert("print".to_string(), (vec![], vec![ValueType::Unit]));
+    // Lowering-internal: binds a static literal into owned memory.
+    signatures.insert(
+        "str_copy".to_string(),
+        (vec![ValueType::Str], vec![ValueType::Str]),
+    );
     // `abs` is overloaded: the validator accepts Int or Float arguments and
     // derives the result from the argument type.
     signatures.insert("abs".to_string(), (vec![ValueType::Int], vec![ValueType::Int]));
@@ -225,6 +230,20 @@ fn validate_instruction(
                         "cannot store `{}` into a slot of `{}`",
                         value_ty.name(),
                         slot_ty.name()
+                    ),
+                    *span,
+                ));
+            }
+        }
+        Instruction::Drop { value, ty, span } => {
+            let value_ty = ctx.value_type(*value).unwrap_or(ValueType::Unit);
+            if value_ty != *ty {
+                diagnostics.push(Diagnostic::error(
+                    "E0705",
+                    format!(
+                        "drop type `{}` does not match the value's `{}`",
+                        ty.name(),
+                        value_ty.name()
                     ),
                     *span,
                 ));

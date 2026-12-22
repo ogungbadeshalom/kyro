@@ -141,6 +141,15 @@ pub enum Instruction {
         args: Vec<ValueId>,
         span: Span,
     },
+    /// Release heap memory owned by `value` (String today). A no-op in
+    /// the interpreter and IR evaluator (values are owned/Rc there);
+    /// native codegen emits a `free`. Emitted at scope exit in reverse
+    /// declaration order by the lowerer (ADR-0005 drop order).
+    Drop {
+        value: ValueId,
+        ty: ValueType,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +309,12 @@ impl FunctionBuilder {
         self.emit(Instruction::Store { target, value, span });
     }
 
+    /// Emit a Drop for `value`. The type is read from the value register.
+    pub fn drop(&mut self, value: ValueId, span: Span) {
+        let ty = self.value_type(value);
+        self.emit(Instruction::Drop { value, ty, span });
+    }
+
     pub fn binary(&mut self, op: BinaryOp, lhs: ValueId, rhs: ValueId, span: Span) -> ValueId {
         let lhs_ty = self.value_type(lhs);
         let rhs_ty = self.value_type(rhs);
@@ -388,6 +403,9 @@ impl FunctionBuilder {
 pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     let mut signatures: HashMap<String, Vec<ValueType>> = HashMap::new();
     signatures.insert("print".to_string(), vec![ValueType::Unit]);
+    // Lowering-internal: binds a static literal into owned memory (native
+    // free at drop time); a no-op in the interpreter/evaluator.
+    signatures.insert("str_copy".to_string(), vec![ValueType::Str]);
     signatures.insert("abs".to_string(), vec![ValueType::Int]);
     signatures.insert("min".to_string(), vec![ValueType::Int]);
     signatures.insert("max".to_string(), vec![ValueType::Int]);
@@ -692,6 +710,7 @@ fn lower_function(
         fn_params,
         struct_scopes: vec![HashMap::new()],
         scopes: vec![HashMap::new()],
+        drop_scopes: vec![Vec::new()],
         diagnostics: Vec::new(),
         unreachable_tail: false,
         loop_stack: Vec::new(),
@@ -735,6 +754,13 @@ fn lower_function(
                 .add_slot(&param.name, ty, false, param.name_span);
             lowerer.builder.add_param(&param.name, ty, slot, param.span);
             lowerer.declare(&param.name, slot);
+            // User functions own their String parameters (M33 move rule):
+            // the parameter is dropped at function exit.
+            if ty == ValueType::Str {
+                if let Some(scope) = lowerer.drop_scopes.last_mut() {
+                    scope.push((param.name.clone(), slot));
+                }
+            }
         }
     }
 
@@ -744,6 +770,7 @@ fn lower_function(
         // Checked non-Unit functions always return; this terminator is only
         // reached for `Unit` functions that fall off the end.
         let unit = lowerer.builder.constant(Constant::Unit, function.name_span);
+        lowerer.emit_all_drops(function.name_span, &[]);
         lowerer.builder.ret(vec![unit], function.name_span);
     }
 
@@ -777,12 +804,17 @@ struct Lowerer<'a> {
     ret_structs: &'a HashMap<String, String>,
     /// Field list of the enclosing function's struct return type, if any.
     return_struct: Option<Vec<(String, ValueType)>>,
+    /// Heap-owning bindings per scope, in declaration order: (name, slot).
+    /// Scope exit drops them in reverse; Return/Break/Continue emit the
+    /// pending drops of every open scope (ADR-0005 drop order).
+    drop_scopes: Vec<Vec<(String, SlotId)>>,
 }
 
 impl<'a> Lowerer<'a> {
     fn lower_block(&mut self, block: &AstBlock) {
         self.scopes.push(HashMap::new());
         self.struct_scopes.push(HashMap::new());
+        self.drop_scopes.push(Vec::new());
         for statement in &block.statements {
             if self.builder.is_terminated() || self.unreachable_tail {
                 // Dead code after a terminator is dropped.
@@ -790,8 +822,46 @@ impl<'a> Lowerer<'a> {
             }
             self.lower_statement(statement);
         }
+        self.emit_scope_drops();
+        self.drop_scopes.pop();
         self.struct_scopes.pop();
         self.scopes.pop();
+    }
+
+    /// Emit Drop instructions for every heap-owning binding still alive in
+    /// the open scopes, outermost-last (reverse declaration order within a
+    /// scope, innermost scope first). Used before Return/Break/Continue.
+    /// `exclude` skips slots whose values flow out (a moved-out return
+    /// value still owns its buffer on the native path).
+    fn emit_all_drops(&mut self, span: Span, exclude: &[SlotId]) {
+        let pending: Vec<SlotId> = self
+            .drop_scopes
+            .iter()
+            .flatten()
+            .map(|(_, slot)| *slot)
+            .filter(|slot| !exclude.contains(slot))
+            .collect();
+        for slot in pending.into_iter().rev() {
+            let value = self.builder.load(slot, span);
+            self.builder.drop(value, span);
+        }
+    }
+
+    /// Emit Drops for the current scope's bindings (reverse declaration
+    /// order) at a normal scope exit. Nothing here yet — the pending drops
+    /// flow through `emit_all_drops` for terminators; plain fall-through
+    /// scope exits drop inline so they run before the caller's own drops.
+    fn emit_scope_drops(&mut self) {
+        let pending: Vec<SlotId> = self
+            .drop_scopes
+            .last()
+            .map(|scope| scope.iter().map(|(_, slot)| *slot).collect())
+            .unwrap_or_default();
+        let span = Span::default();
+        for slot in pending.into_iter().rev() {
+            let value = self.builder.load(slot, span);
+            self.builder.drop(value, span);
+        }
     }
 
     fn lower_statement(&mut self, statement: &Stmt) {
@@ -884,6 +954,30 @@ impl<'a> Lowerer<'a> {
                 let slot = self.builder.add_slot(name, slot_ty, *mutable, *name_span);
                 self.builder.store(slot, value_id, *name_span);
                 self.declare(name, slot);
+                // String bindings own their heap buffer at scope exit, so
+                // the slot must hold a UNIQUE copy: bind through str_copy.
+                // A literal is static data (never free-able); anything else
+                // may be a shared pointer. Only a str_copy result is already
+                // a fresh owned allocation.
+                if slot_ty == ValueType::Str {
+                    let already_owned = matches!(
+                        value.kind.as_ref(),
+                        ExprKind::Call { callee, .. }
+                            if callee == "str_copy"
+                    );
+                    if !already_owned {
+                        let owned = self.builder.call(
+                            "str_copy",
+                            vec![value_id],
+                            vec![ValueType::Str],
+                            *name_span,
+                        );
+                        self.builder.store(slot, owned[0], *name_span);
+                    }
+                    if let Some(scope) = self.drop_scopes.last_mut() {
+                        scope.push((name.clone(), slot));
+                    }
+                }
                 // A plain-enum binding (M10a single-tag representation) still
                 // needs to resolve as a method receiver (M11): register its
                 // type in `struct_scopes` without a flattened layout.
@@ -973,7 +1067,36 @@ impl<'a> Lowerer<'a> {
 
                 let value_id = self.lower_expr(value);
                 match self.lookup(name) {
-                    Some(slot) => self.builder.store(slot, value_id, *name_span),
+                    Some(slot) => {
+                        // String slots own their buffer uniquely: the old
+                        // value is dropped before the overwrite, and the
+                        // incoming value is copied in (fresh allocs from
+                        // str_copy pass through unchanged).
+                        let is_string_slot = self.function_slot_is_str(slot);
+                        if is_string_slot {
+                            let old = self.builder.load(slot, *name_span);
+                            self.builder.drop(old, *name_span);
+                            let already_owned = matches!(
+                                value.kind.as_ref(),
+                                ExprKind::Call { callee, .. }
+                                    if callee == "str_copy"
+                            );
+                            let incoming = if already_owned {
+                                value_id
+                            } else {
+                                let owned = self.builder.call(
+                                    "str_copy",
+                                    vec![value_id],
+                                    vec![ValueType::Str],
+                                    *name_span,
+                                );
+                                owned[0]
+                            };
+                            self.builder.store(slot, incoming, *name_span);
+                        } else {
+                            self.builder.store(slot, value_id, *name_span);
+                        }
+                    }
                     None => self.error(
                         "E0704",
                         format!("assignment to unknown slot `{name}`"),
@@ -1080,6 +1203,18 @@ impl<'a> Lowerer<'a> {
                         values.push(self.builder.constant(Constant::Unit, *span));
                     }
                 }
+                // A return leaves every open scope: drop what this function
+                // still owns. A value returned by name (`return x`) moves
+                // out — its slot keeps owning the buffer and is excluded.
+                let mut moved_out: Vec<SlotId> = Vec::new();
+                if let Some(Expr { kind, .. }) = value {
+                    if let ExprKind::Ident { name, .. } = kind.as_ref() {
+                        if let Some(slot) = self.lookup(name) {
+                            moved_out.push(slot);
+                        }
+                    }
+                }
+                self.emit_all_drops(*span, &moved_out);
                 self.builder.ret(values, *span);
             }
             Stmt::If {
@@ -1155,7 +1290,11 @@ impl<'a> Lowerer<'a> {
                 self.builder.switch_to(end_block);
             }
             Stmt::Break { span } => match self.loop_stack.last() {
-                Some(&(_, end_block)) => self.builder.jump(end_block),
+                Some(&(_, end_block)) => {
+                    // Leaving the loop (and every open scope inside it).
+                    self.emit_all_drops(*span, &[]);
+                    self.builder.jump(end_block);
+                }
                 None => self.error(
                     "E0704",
                     "lowering assumption violated: `break` outside a loop reached the IR",
@@ -1163,7 +1302,12 @@ impl<'a> Lowerer<'a> {
                 ),
             },
             Stmt::Continue { span } => match self.loop_stack.last() {
-                Some(&(condition_block, _)) => self.builder.jump(condition_block),
+                Some(&(condition_block, _)) => {
+                    // Continue leaves the iteration's scopes; loop variables
+                    // live in the enclosing scope and are not dropped here.
+                    self.emit_all_drops(*span, &[]);
+                    self.builder.jump(condition_block);
+                }
                 None => self.error(
                     "E0704",
                     "lowering assumption violated: `continue` outside a loop reached the IR",
@@ -2140,9 +2284,20 @@ impl<'a> Lowerer<'a> {
         None
     }
 
-    fn declare(&mut self, name: &str, slot: SlotId) {        if let Some(scope) = self.scopes.last_mut() {
+    fn declare(&mut self, name: &str, slot: SlotId) {
+        if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), slot);
         }
+    }
+
+    /// Whether `slot` holds a String (heap-owning, uniquely owned).
+    fn function_slot_is_str(&self, slot: SlotId) -> bool {
+        self.builder
+            .function
+            .slots
+            .get(slot.0)
+            .map(|s| s.ty == ValueType::Str)
+            .unwrap_or(false)
     }
 
     fn lookup(&self, name: &str) -> Option<SlotId> {

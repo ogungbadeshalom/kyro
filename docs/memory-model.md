@@ -105,3 +105,10 @@ open questions below are answered or deferred there.
 - Therefore use-after-move is impossible in checked programs; the other
   safety properties still hold vacuously (there is no heap access yet). Do
   not cite them as a Kyro feature.
+- Drop order (M34): heap-owning bindings (`String` today) are dropped at
+  scope exit in reverse declaration order, and before `return`, `break`,
+  and `continue`. The IR carries an explicit `Drop` instruction; native
+  codegen emits real `free` calls (string literals are copied into owned
+  memory at binding time, so static data is never freed). Aggregates
+  (arrays of strings, structs with string fields) are not dropped yet —
+  their element pointers still share buffers — see `roadmap.md` M35.

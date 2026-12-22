@@ -336,6 +336,79 @@ fn main() {
 }
 
 #[test]
+fn drops_run_at_scope_exit() {
+    // Drops are invisible to output (they free memory), but the program
+    // must behave identically on all three paths with drops interleaved:
+    // normal scope exit, early return past live bindings, and break out
+    // of a loop that owns strings.
+    assert_same_output("\
+fn main() {
+    let a = \"one\"
+    if true {
+        let inner = \"two\"
+        print(inner)
+    }
+    print(a)
+    var b = \"seed\"
+    var i = 0
+    while i < 3 {
+        let per = \"turn\"
+        print(per + a)
+        i = i + 1
+        if i == 2 {
+            break
+        }
+    }
+    print(b)
+}
+
+fn early(s: String) -> Int {
+    let n = len(s)
+    let marker = \"x\"
+    if n > 2 {
+        return n
+    }
+    return 0
+}
+
+fn main2() {
+    print(early(\"hello\"))
+    print(early(\"ab\"))
+}
+");
+}
+
+#[test]
+fn string_copy_on_rebind_stays_faithful() {
+    // Every String binding owns a unique copy on the native path; these
+    // aliasing patterns must not change observable behavior. Rebinding a
+    // string moves it (M33), so the source is used once, then revived by
+    // assignment to a fresh value.
+    assert_same_output("\
+fn main() {
+    let s = \"shared\"
+    let t = s
+    print(t)
+    var u = \"first\"
+    u = \"second\"
+    print(u)
+    print(t)
+}
+
+fn echo(word: String) -> String {
+    let doubled = word + word
+    return doubled
+}
+
+fn main2() {
+    print(echo(\"ab\"))
+    let got = echo(\"z\")
+    print(got)
+}
+");
+}
+
+#[test]
 fn lowers_and_matches_short_circuit() {
     assert_same_output("fn main() {\nprint(false && (1 == 2))\nprint(true || (1 == 2))\n}");
 }

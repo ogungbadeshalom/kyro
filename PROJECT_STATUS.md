@@ -4,17 +4,17 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 33 — string move semantics: complete** (M14 string builtins,
+**Milestone 34 — drop order: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
 `repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
-`concat`, M33 string move semantics — nineteen stdlib slices plus the
-first post-ADR-0005 memory-model slice).
-Next: drop order (now enforceable for `String`), borrow ergonomics if
-read-copies cost too much, or the next language feature — each needs
-design input.
+`concat`, M33 string move semantics, M34 drop order — nineteen stdlib
+slices plus two post-ADR-0005 memory-model slices).
+Next: drop order for aggregates (arrays of strings, structs with string
+fields — element-level copies first), borrow ergonomics if read-copies
+cost too much, or the next language feature — each needs design input.
 
 ## Completed features
 
@@ -78,7 +78,12 @@ design input.
   `String` joins the move rule — heap-owning values move at `let`/assign/
   `return`/user-function arguments (`E0900` on use after move), while
   `print`, concat, all string builtins, comparisons, and string-typed
-  payloads take implicit read-copies (binding stays usable).
+  payloads take implicit read-copies (binding stays usable). Drop order
+  (Milestone 34): String bindings drop at scope exit in reverse
+  declaration order and before `return`/`break`/`continue` — an explicit
+  IR `Drop` instruction, real `free` in native codegen, `str_copy` at
+  binding time so literals and shared pointers never alias (double-free
+  impossible in checked programs); aggregates deferred (M35).
 - Enums and match (Milestone 10a): `enum` declarations with variants
   (payload types parsed for M10b), bare-variant construction, and the
   `match` expression — target evaluated once, arms in source order, `_`
@@ -338,7 +343,9 @@ kyro-desktop repo.
 
 ## Not implemented
 
-- References, heap allocation, drop order (no value owns heap memory yet).
+- References, heap allocation by hand, drop order for aggregates
+  (arrays of strings / structs with string fields — string bindings
+  themselves drop as of M34).
 - Nested struct fields; struct methods that mutate through `self`
   (`self` is a field-wise copy); associated functions without a receiver;
   `Self` keyword.
@@ -429,10 +436,10 @@ standard library exists.`
 
 ## Next tasks
 
-1. Continue the memory model as the language grows: drop order (ADR-0005)
-   is now enforceable for `String` (it moves — M33); arrays and structs
-   with string fields follow the same pattern, plus deterministic drop
-   order once the runtime owns freeing.
+1. Continue the memory model: drop order now covers `String` bindings
+   (M33 moves, M34 drops); aggregates (arrays of strings, structs with
+   string fields) need element-level unique copies before their inner
+   strings can drop (M35).
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

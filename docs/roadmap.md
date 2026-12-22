@@ -15,7 +15,7 @@ records the evidence.
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
-| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33) done; rest planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33) + drop order (M34) done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
@@ -697,6 +697,39 @@ decision (see `memory-model.md`) is made.
       read-only struct-field and array-element payloads.
 - [x] Docs: language spec §6 move section, memory model "what is true
       today", this section, project status.
+
+## Milestone 34 — Drop order (memory model) (done)
+
+- [x] Heap-owning bindings (`String` today) drop at scope exit in reverse
+      declaration order, and before `return`, `break`, and `continue`.
+      The design (approved 2026-12-22) is ADR-0005's ownership core made
+      real: static drops computed by the IR lowerer (which re-derives the
+      owning bindings from let types and user-fn parameters — no checker
+      transport needed), real `free` calls in native codegen, and no
+      change to interpreter/evaluator semantics (their values are
+      owned/Rc).
+- [x] The IR carries an explicit `Drop { value, ty }` instruction so all
+      three execution paths share the semantics; the validator checks
+      the type; the evaluator treats it as a no-op.
+- [x] Uniqueness on the native path: every String binding is bound
+      through a lowering-internal `str_copy` call (→ `kyro_str_copy`)
+      unless the value is already a fresh owned allocation, and `var`
+      assignment drops the old buffer before overwriting. This is what
+      makes `free` safe — literals are copied off static data, rebinding
+      never aliases. `return name` moves the slot's buffer out and is
+      excluded from the return-path drops.
+- [x] Scope call (ponytail): aggregates (`Array<Str>`, structs with
+      string fields) and unbound expression temporaries are deferred —
+      array/struct elements share buffers through shallow copies, so
+      deep ownership needs element-level copies first (M35).
+- [x] Tests: IR faithfulness for drops at plain/loop/conditional scope
+      exits and early returns (`drops_run_at_scope_exit`), aliasing
+      patterns (`string_copy_on_rebind_stays_faithful`), a native
+      drop-pressure test (50 iterations of bind/rebind/concat through a
+      loop, functions consuming strings — runs to completion with exit 0
+      and matches the interpreter), and the full existing suite (372
+      tests) unchanged — drops are invisible except through memory
+      behavior.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

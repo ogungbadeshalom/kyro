@@ -1,4 +1,4 @@
-//! Native compilation faithfulness: Kyro source -> LLVM IR -> clang -> exe.
+﻿//! Native compilation faithfulness: Kyro source -> LLVM IR -> clang -> exe.
 //! The compiled program's stdout must match the interpreter's.
 
 use kyro_codegen_llvm::compile;
@@ -473,7 +473,7 @@ fn main() {
 fn builds_extern_native() {
     // Phase 0 FFI: a Kyro program calls kd_version() from the linked
     // kyro-desktop static library. The interpreter cannot execute foreign
-    // code — only `kyro build` can.
+    // code â€” only `kyro build` can.
     let src = "\
 extern fn kd_version() -> Int
 
@@ -1008,3 +1008,47 @@ fn main() {
     }
 }
 
+
+#[test]
+fn builds_drop_order_native() {
+    // Drop-order pressure: strings bound in loops, conditionally moved,
+    // revived, and passed to functions. The exe must run to completion
+    // (exit 0 — a double-free or use-after-free aborts) and match the
+    // interpreter exactly.
+    let src = "\
+fn main() {
+    var greeting = \"loop\"
+    var i = 0
+    while i < 50 {
+        let per = repeat(\"x\", 3)
+        greeting = greeting + per
+        i = i + 1
+    }
+    print(len(greeting))
+    print(greeting == greeting)
+    let revived = \"before\"
+    var revived = revived
+    revived = \"after\"
+    print(revived)
+}
+
+fn consume(word: String) -> Int {
+    let n = len(word)
+    if n > 3 {
+        return n
+    }
+    return 0
+}
+
+fn main2() {
+    let big = repeat(\"ab\", 10)
+    print(consume(big))
+    let small = \"no\"
+    print(consume(small))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-drop.exe"),
+        interpreter_output(src)
+    );
+}

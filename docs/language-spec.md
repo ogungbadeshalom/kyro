@@ -222,6 +222,14 @@ fn main() {
   to a `var` (`r = Point { ... }`) gives it a fresh owner and makes it
   usable again. Reading a field (`q.x`) copies that field and does not move
   the struct.
+- **Drop order (M34)**: a binding that owns heap memory (`String` today) is
+  **dropped** — its buffer is released — when its scope exits, in reverse
+  declaration order; drops also run before `return`, `break`, and
+  `continue`. A moved binding is not dropped again (the move rule already
+  prevents use-after-move, so no double free is possible in checked
+  programs). String literals are copied into owned memory when bound, so
+  dropping never releases static data. Arrays of strings and structs with
+  string fields do not drop their inner strings yet (see the roadmap).
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
 - **Structs as return values** (Milestone 8): a function whose return type is
