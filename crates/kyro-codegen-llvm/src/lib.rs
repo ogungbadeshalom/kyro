@@ -455,6 +455,67 @@ copy:
   ret ptr %buf
 }
 
+; trim_start: strip leading whitespace only (the lead scan of trim).
+define ptr @kyro_str_trim_start(ptr %s) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  br label %lead
+lead:
+  %start = phi i64 [0, %entry], [%snext, %leads]
+  %lead_done = icmp sge i64 %start, %len
+  br i1 %lead_done, label %copy, label %leads_check
+leads_check:
+  %s2 = getelementptr inbounds i8, ptr %s, i64 %start
+  %sc = load i8, ptr %s2
+  %s_ws = call i1 @kyro_is_space(i8 %sc)
+  br i1 %s_ws, label %leads, label %copy
+leads:
+  %snext = add i64 %start, 1
+  br label %lead
+copy:
+  %out_len = sub i64 %len, %start
+  %buf_len = add i64 %out_len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  %from = getelementptr inbounds i8, ptr %s, i64 %start
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %from, i64 %out_len, i1 false)
+  %term = getelementptr inbounds i8, ptr %buf, i64 %out_len
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
+; trim_end: strip trailing whitespace only (the trail scan of trim).
+define ptr @kyro_str_trim_end(ptr %s) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  %last = add i64 %len, -1
+  br label %trail
+trail:
+  %stop = phi i64 [%last, %entry], [%tnext, %trails]
+  %trail_done = icmp slt i64 %stop, 0
+  br i1 %trail_done, label %empty, label %trails_check
+trails_check:
+  %t2 = getelementptr inbounds i8, ptr %s, i64 %stop
+  %tc = load i8, ptr %t2
+  %t_ws = call i1 @kyro_is_space(i8 %tc)
+  br i1 %t_ws, label %trails, label %copy
+trails:
+  %tnext = add i64 %stop, -1
+  br label %trail
+empty:
+  %ebuf = call ptr @malloc(i64 1)
+  store i8 0, ptr %ebuf
+  ret ptr %ebuf
+copy:
+  ; stop is the last non-space byte; the length is stop + 1.
+  %out_len = add i64 %stop, 1
+  %buf_len = add i64 %out_len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %s, i64 %out_len, i1 false)
+  %term = getelementptr inbounds i8, ptr %buf, i64 %out_len
+  store i8 0, ptr %term
+  ret ptr %buf
+}
+
 ; substring: a fresh string holding s[start, start+count). Negative
 ; start/count or start+count past the end panics with E0232 (matching
 ; the array `slice` bounds contract).
@@ -2005,6 +2066,14 @@ fn emit_call(
             );
             return;
         }
+        ("abs", 1) if arg0_ty == kyro_ir::ValueType::Float => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call double @llvm.fabs.f64(double {})",
+                arg0(args)
+            );
+            return;
+        }
         ("min", 2) | ("max", 2) if arg0_ty == kyro_ir::ValueType::Int => {
             let pick_lower = callee == "min";
             let cmp = if pick_lower { "slt" } else { "sgt" };
@@ -2139,10 +2208,14 @@ fn emit_call(
             let _ = writeln!(out, "  {target_str} = load i64, ptr {lenp}");
             return;
         }
-        ("upper", 1) | ("lower", 1) | ("trim", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+        ("upper", 1) | ("lower", 1) | ("trim", 1) | ("trim_start", 1) | ("trim_end", 1)
+            if arg0_ty == kyro_ir::ValueType::Str =>
+        {
             let helper = match callee {
                 "upper" => "kyro_str_upper",
                 "lower" => "kyro_str_lower",
+                "trim_start" => "kyro_str_trim_start",
+                "trim_end" => "kyro_str_trim_end",
                 _ => "kyro_str_trim",
             };
             let _ = writeln!(

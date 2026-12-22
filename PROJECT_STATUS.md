@@ -4,12 +4,13 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 27 — string `repeat`/`pad_left`/`pad_right`: complete**
+**Milestone 28 — float `abs` + `trim_start`/`trim_end`: complete**
 (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
-`repeat`/`pad_left`/`pad_right` — a fourteen-slice Phase 8 stdlib push).
+`repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims — a
+fifteen-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -295,6 +296,10 @@ input.
   `fill` are `E0402`; `width <= len(s)` copies `s`. Native helpers:
   `kyro_str_repeat` (n memcpys) and a shared `kyro_str_pad` with a side
   flag (cyclic fill via `srem`).
+- Float `abs` + one-sided trims (M28): `abs` is an argument-type overload
+  (Float goes through `llvm.fabs.f64`; the checker, IR lowering, and IR
+  validation all derive the result from the argument). `trim_start`/
+  `trim_end` strip one side, ASCII byte-wise like `trim`.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -404,9 +409,9 @@ standard library exists.`
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
-   `pad_right`), array
+   `pad_right`/`trim_start`/`trim_end`), array
    `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`,
-   and math `pow`/`round`
+   and math `pow`/`round`/float `abs`
    (more string and array helpers, more math, I/O beyond `print`); decide
    what deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or

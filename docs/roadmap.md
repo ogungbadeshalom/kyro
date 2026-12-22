@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -571,6 +571,26 @@ decision (see `memory-model.md`) is made.
       types `E0404`), IR faithfulness (counts 0/1/n, cyclic fills
       `"-="`/`"ab"`, width <= len, composition), the negative-count
       error parity, and a native test with exact expected output.
+
+## Milestone 28 — Float `abs` + `trim_start`/`trim_end` (Phase 8, fifteenth slice) (done)
+
+- [x] `abs(x: Float) -> Float` — an overload of the existing Int `abs`,
+      resolved by argument type (the `min`/`max` scalar-vs-array pattern).
+      Checker: a Float first argument takes the Float overload before the
+      `BUILTINS` table is consulted; interpreter gets an `f64::abs` arm;
+      the IR derives the result type from the argument in both lowering
+      and validation; native codegen emits `llvm.fabs.f64` (the
+      declaration already existed for other float intrinsics).
+- [x] `trim_start(s)` / `trim_end(s)` — one-sided trims, ASCII
+      byte-wise like `trim`. Table builtins with fresh-result value
+      semantics; native helpers reuse `kyro_is_space` with a single scan
+      each (trim_start skips the lead, trim_end stops at the last
+      non-space byte; all-whitespace input yields `""`).
+- [x] Tests at every layer: checker acceptance (Float `abs` accepted,
+      Int `abs(-1.5)` E0404 behavior preserved via the table), IR
+      faithfulness (both execution paths agree on negative/positive
+      floats, mixed whitespace, no-op trims, all-whitespace to empty),
+      and a native test with exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

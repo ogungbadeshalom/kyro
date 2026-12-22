@@ -671,6 +671,30 @@ fn main() {
 }
 
 #[test]
+fn builds_float_abs_and_trim_variants_native() {
+    // Float abs goes through llvm.fabs; trim_start/trim_end strip one
+    // side only. All-whitespace inputs trim to "".
+    let src = "\
+fn main() {
+    print(abs(-2.5))
+    print(abs(3.25))
+    print(abs(-7) + abs(2))
+    print(trim_start(\"  hi \"))
+    print(trim_end(\"  hi \"))
+    print(trim_start(\"\\t\\n x\"))
+    print(trim_end(\"x \\r\\n\"))
+    print(trim_start(\"nospace\"))
+    print(trim_end(\"nospace\"))
+    print(len(trim_start(\"   \")))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-floatabs.exe"),
+        "2.5\n3.25\n9\nhi \n  hi\nx\nx\nnospace\nnospace\n0\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_array_sum_native() {
     // Int sums accumulate as i64; Float sums as f64 (elements stored as
     // their i64 bits, read back with a bitcast).

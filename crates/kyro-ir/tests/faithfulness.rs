@@ -1091,6 +1091,24 @@ fn repeat_negative_count_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_float_abs_and_trim_variants() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(abs(-2.5))\n\
+        \x20   print(abs(3.25))\n\
+        \x20   print(abs(-7) + abs(2))\n\
+        \x20   print(trim_start(\"  hi \"))\n\
+        \x20   print(trim_end(\"  hi \"))\n\
+        \x20   print(trim_start(\"\\t\\n x\"))\n\
+        \x20   print(trim_end(\"x \\r\\n\"))\n\
+        \x20   print(trim_start(\"nospace\"))\n\
+        \x20   print(trim_end(\"nospace\"))\n\
+        \x20   print(len(trim_start(\"   \")))\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_array_sum() {
     assert_same_output(
         "\nfn main() {\n\

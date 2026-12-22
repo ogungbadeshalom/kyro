@@ -30,6 +30,8 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("upper", &[Type::String], Type::String),
     ("lower", &[Type::String], Type::String),
     ("trim", &[Type::String], Type::String),
+    ("trim_start", &[Type::String], Type::String),
+    ("trim_end", &[Type::String], Type::String),
     ("contains", &[Type::String, Type::String], Type::Bool),
     ("starts_with", &[Type::String, Type::String], Type::Bool),
     ("ends_with", &[Type::String, Type::String], Type::Bool),
@@ -2969,6 +2971,24 @@ impl<'a> Checker<'a> {
             return self.check_array_builtin(callee, callee_span, args, &arg_types);
         }
 
+        // `abs` accepts Float as well as Int: a Float argument takes the
+        // Float overload (llvm.fabs), the Int table row handles everything
+        // else (including arity errors like `abs(3, 4)`).
+        if callee == "abs" {
+            if let Some(arg0) = arg_types.first() {
+                if *arg0 == Type::Float {
+                    if args.len() != 1 {
+                        self.error(
+                            "E0300",
+                            format!("`abs` expects 1 argument(s), found {}", args.len()),
+                            callee_span,
+                        );
+                    }
+                    return Type::Float;
+                }
+            }
+        }
+
         if let Some((params, ret)) = builtin_signature(callee) {
             if args.len() != params.len() {
                 self.error(
@@ -4366,7 +4386,8 @@ fn main() {
 
     #[test]
     fn builtin_argument_types_are_checked() {
-        assert_eq!(codes("fn main() {\nabs(-1.5)\n}"), vec!["E0404"]);
+        // abs is overloaded: Float arguments take the Float overload.
+        assert_eq!(codes("fn main() {\nprint(abs(-1.5))\n}"), Vec::<String>::new());
         assert_eq!(codes("fn main() {\nsqrt(4)\n}"), vec!["E0404"]);
         assert_eq!(
             codes("fn main() {\nlen(\"a\" + \"b\") == 2\n}") as Vec<&str>,

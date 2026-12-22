@@ -401,6 +401,8 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("upper".to_string(), vec![ValueType::Str]);
     signatures.insert("lower".to_string(), vec![ValueType::Str]);
     signatures.insert("trim".to_string(), vec![ValueType::Str]);
+    signatures.insert("trim_start".to_string(), vec![ValueType::Str]);
+    signatures.insert("trim_end".to_string(), vec![ValueType::Str]);
     signatures.insert("contains".to_string(), vec![ValueType::Bool]);
     signatures.insert("starts_with".to_string(), vec![ValueType::Bool]);
     signatures.insert("ends_with".to_string(), vec![ValueType::Bool]);
@@ -1620,11 +1622,19 @@ impl<'a> Lowerer<'a> {
                 for arg in args.iter().skip(expected.map_or(0, Vec::len)) {
                     arg_ids.push(self.lower_expr(arg));
                 }
-                let rets = self
-                    .signatures
-                    .get(callee)
-                    .cloned()
-                    .unwrap_or_else(|| vec![ValueType::Unit]);
+                // `abs` is overloaded: the result follows the argument
+                // (Float overload via llvm.fabs, Int otherwise).
+                let rets = if callee == "abs" {
+                    vec![arg_ids
+                        .first()
+                        .map(|id| self.builder.value_type(*id))
+                        .unwrap_or(ValueType::Int)]
+                } else {
+                    self.signatures
+                        .get(callee)
+                        .cloned()
+                        .unwrap_or_else(|| vec![ValueType::Unit])
+                };
                 if self.signatures.contains_key(callee) {
                     let targets = self.builder.call(callee, arg_ids, rets, *callee_span);
                     // Multi-target calls return a struct field-wise; remember

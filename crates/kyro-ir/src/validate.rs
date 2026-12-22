@@ -17,6 +17,8 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut signatures: HashMap<String, (Vec<ValueType>, Vec<ValueType>)> = HashMap::new();
     signatures.insert("print".to_string(), (vec![], vec![ValueType::Unit]));
+    // `abs` is overloaded: the validator accepts Int or Float arguments and
+    // derives the result from the argument type.
     signatures.insert("abs".to_string(), (vec![ValueType::Int], vec![ValueType::Int]));
     signatures.insert(
         "min".to_string(),
@@ -52,6 +54,8 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         ("upper", vec![ValueType::Str], ValueType::Str),
         ("lower", vec![ValueType::Str], ValueType::Str),
         ("trim", vec![ValueType::Str], ValueType::Str),
+        ("trim_start", vec![ValueType::Str], ValueType::Str),
+        ("trim_end", vec![ValueType::Str], ValueType::Str),
         (
             "contains",
             vec![ValueType::Str, ValueType::Str],
@@ -320,6 +324,20 @@ fn validate_instruction(
                 }
                 for target in targets {
                     check_value(ctx, *target, ValueType::Int, span, diagnostics);
+                }
+                return;
+            }
+            // `abs` on Float: the static signature covers the Int form only;
+            // derive the result from the argument like lowering does.
+            if callee == "abs"
+                && args
+                    .first()
+                    .and_then(|arg| ctx.value_type(*arg))
+                    .map(|ty| ty == ValueType::Float)
+                    .unwrap_or(false)
+            {
+                for target in targets {
+                    check_value(ctx, *target, ValueType::Float, span, diagnostics);
                 }
                 return;
             }

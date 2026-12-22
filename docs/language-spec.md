@@ -370,6 +370,7 @@ Precedence from lowest to highest:
 |----------|-----------|
 | `print(value)` | Writes `value` followed by a newline to standard output. Returns `Unit`. Exactly one argument (`E0300`). |
 | `abs(n: Int) -> Int` | Absolute value. Overflow negating `i64::MIN` is a runtime error (`E0402`). |
+| `abs(x: Float) -> Float` | Absolute value (overload: the argument type picks the form). |
 | `min(a: Int, b: Int) -> Int` | The smaller of the two. |
 | `max(a: Int, b: Int) -> Int` | The larger of the two. |
 | `sqrt(x: Float) -> Float` | Square root (IEEE; negative input yields `NaN`). |
@@ -382,6 +383,8 @@ Precedence from lowest to highest:
 | `upper(s: String) -> String` | A NEW string with ASCII letters folded to uppercase (`s` is untouched). |
 | `lower(s: String) -> String` | A NEW string with ASCII letters folded to lowercase (`s` is untouched). |
 | `trim(s: String) -> String` | A NEW string with leading and trailing ASCII whitespace removed (`s` is untouched). |
+| `trim_start(s: String) -> String` | A NEW string with leading ASCII whitespace removed. |
+| `trim_end(s: String) -> String` | A NEW string with trailing ASCII whitespace removed. |
 | `contains(s: String, needle: String) -> Bool` | Whether `needle` occurs anywhere in `s`. |
 | `starts_with(s: String, prefix: String) -> Bool` | Whether `s` begins with `prefix`. |
 | `ends_with(s: String, suffix: String) -> Bool` | Whether `s` ends with `suffix`. |

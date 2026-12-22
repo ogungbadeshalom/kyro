@@ -60,6 +60,7 @@ pub fn eval_builtin(
         ("abs", [Value::Int(v)]) => v.checked_abs().map(Value::Int).ok_or_else(|| {
             Diagnostic::error("E0402", "integer overflow in `abs`", span)
         })?,
+        ("abs", [Value::Float(v)]) => Value::Float(v.abs()),
         ("min", [Value::Int(a), Value::Int(b)]) => Value::Int(*a.min(b)),
         ("max", [Value::Int(a), Value::Int(b)]) => Value::Int(*a.max(b)),
         ("sqrt", [Value::Float(v)]) => Value::Float(v.sqrt()),
@@ -195,6 +196,8 @@ pub fn eval_builtin(
         ("upper", [Value::Str(s)]) => Value::Str(s.to_ascii_uppercase()),
         ("lower", [Value::Str(s)]) => Value::Str(s.to_ascii_lowercase()),
         ("trim", [Value::Str(s)]) => Value::Str(s.trim().to_string()),
+        ("trim_start", [Value::Str(s)]) => Value::Str(s.trim_start().to_string()),
+        ("trim_end", [Value::Str(s)]) => Value::Str(s.trim_end().to_string()),
         ("contains", [Value::Str(s), Value::Str(needle)]) => {
             Value::Bool(s.contains(needle.as_str()))
         }
