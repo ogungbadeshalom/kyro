@@ -907,8 +907,7 @@ fn lowers_and_matches_split_join() {
 }
 
 #[test]
-fn split_empty_separator_matches_error() {
-    let (ast_code, ir_code) = assert_same_error(
+fn split_empty_separator_matches_error() {    let (ast_code, ir_code) = assert_same_error(
         "\nfn main() {\n\
         \x20   let parts = split(\"a,b\", \"\")\n\
         \x20   print(parts)\n\
@@ -933,6 +932,40 @@ fn lowers_and_matches_find_replace() {
         \x20   print(replace(\"abc\", \"z\", \"q\"))\n\
         \x20   let fixed = replace(\"x x\", \"x\", \"y\")\n\
         \x20   print(find(fixed, \"y\") + 1)\n\
+        }",
+    );
+}
+
+#[test]
+fn lowers_and_matches_array_sum() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2, 3]\n\
+        \x20   print(sum(a))\n\
+        \x20   let f = [1.5, 2.5]\n\
+        \x20   print(sum(f))\n\
+        \x20   let pushed = push([10], 20)\n\
+        \x20   print(sum(pushed))\n\
+        \x20   let scaled = set([5, 5], 1, 7)\n\
+        \x20   print(sum(scaled))\n\
+        \x20   let neg = [-1, -2, 3]\n\
+        \x20   print(sum(neg))\n\
+        }",
+    );
+}
+
+#[test]
+fn user_sum_function_still_lowers() {
+    // A user `fn sum(p: Point)` takes the normal call path (struct arg
+    // expansion), not the array-builtin shortcut.
+    assert_same_output(
+        "\nstruct Point { x: Int, y: Int }\n\
+        fn sum(p: Point) -> Int {\n\
+        \x20   return p.x + p.y\n\
+        }\n\
+        fn main() {\n\
+        \x20   let p = Point { x: 3, y: 4 }\n\
+        \x20   print(sum(p))\n\
         }",
     );
 }

@@ -1536,9 +1536,15 @@ impl<'a> Lowerer<'a> {
                 // type from the arguments the same way the validator does.
                 // (All arguments lower normally — no struct expansion.)
                 // String `contains` also lands here; its result is Bool
-                // either way, so the name-based route is safe.
-                if callee == "__arr_new" || callee == "push" || callee == "set"
+                // either way, so the name-based route is safe. A user
+                // function with the same name (`fn sum(p: Point)`) takes
+                // the normal call path — the checker resolves by first
+                // argument type, and only the normal path expands struct
+                // arguments.
+                if (callee == "__arr_new" || callee == "push" || callee == "set"
                     || callee == "contains" || callee == "index_of" || callee == "reverse"
+                    || callee == "sum")
+                    && !self.fn_params.contains_key(callee)
                 {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
                     for arg in args {
@@ -1567,6 +1573,11 @@ impl<'a> Lowerer<'a> {
                         "contains" => ValueType::Bool,
                         "index_of" => ValueType::Int,
                         "reverse" => array_ty,
+                        // sum: Int for Array<Int>, Float for Array<Float>.
+                        "sum" => match array_ty {
+                            ValueType::Array(1) => ValueType::Float,
+                            _ => ValueType::Int,
+                        },
                         _ => array_ty,
                     };
                     let targets = self.builder.call(

@@ -2848,9 +2848,15 @@ impl<'a> Checker<'a> {
         // Array helpers: `len`/`contains`/`index_of` accept an `Array<T>`
         // first argument, as does `reverse` (returns a NEW array). The
         // String `len` falls through to the builtin table below.
-        if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse" {
+        if callee == "len" || callee == "contains" || callee == "index_of" || callee == "reverse"
+            || callee == "sum"
+        {
             if let Some(Type::Array(code)) = arg_types.first().copied() {
-                let expected = if callee == "len" || callee == "reverse" { 1 } else { 2 };
+                let expected = if callee == "len" || callee == "reverse" || callee == "sum" {
+                    1
+                } else {
+                    2
+                };
                 if args.len() != expected {
                     self.error(
                         "E0300",
@@ -2873,9 +2879,24 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                // `sum` only makes sense over numeric elements.
+                if callee == "sum" && !ARRAY_ELEMS[code].is_unknown() {
+                    let element = ARRAY_ELEMS[code];
+                    if element != Type::Int && element != Type::Float {
+                        self.error(
+                            "E0404",
+                            format!(
+                                "`sum` expects an Array<Int> or Array<Float>, found `Array<{}>`",
+                                element.name()
+                            ),
+                            args[0].span(),
+                        );
+                    }
+                }
                 return match callee {
                     "contains" => Type::Bool,
                     "reverse" => arg_types[0],
+                    "sum" => ARRAY_ELEMS[code],
                     _ => Type::Int,
                 };
             }
@@ -5163,5 +5184,30 @@ fn main() {
             codes("fn main() {\nreplace(\"a\", \"b\", 3)\n}"),
             vec!["E0404"]
         );
+    }
+
+    #[test]
+    fn array_sum_is_checked() {
+        // Int arrays sum to Int; Float arrays sum to Float; empty arrays
+        // are fine (the result type comes from the annotation).
+        let diags = check_src(
+            "fn main() {\nlet a = [1, 2, 3]\nprint(sum(a))\nlet f = [1.5, 2.5]\nprint(sum(f))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nsum(a, a)\n}"),
+            vec!["E0300"]
+        );
+        // Non-numeric elements are rejected.
+        let errs = codes("fn main() {\nlet w = [\"a\"]\nsum(w)\n}");
+        assert_eq!(errs, vec!["E0404"]);
+        let errs = codes("fn main() {\nlet b = [true]\nsum(b)\n}");
+        assert_eq!(errs, vec!["E0404"]);
+        // A user `fn sum` shadows the builtin by first-argument type.
+        let diags = check_src(
+            "struct P { x: Int, y: Int }\nfn sum(p: P) -> Int {\nreturn p.x + p.y\n}\nfn main() {\nlet p = P { x: 3, y: 4 }\nprint(sum(p))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
     }
 }

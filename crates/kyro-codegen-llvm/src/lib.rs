@@ -686,6 +686,54 @@ out:
   ret ptr %next
 }
 
+; sum over Float elements: raw f64 accumulation (elements are stored as
+; their i64 bits, read back with a bitcast). Empty array -> 0.0.
+define double @kyro_arr_sum_float(ptr %arr) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %acc = phi double [0.0, %entry], [%anext, %body]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %out, label %body
+body:
+  %slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %eslot = getelementptr inbounds i64, ptr %slot, i64 %i
+  %bits = load i64, ptr %eslot
+  %val = bitcast i64 %bits to double
+  %anext = fadd double %acc, %val
+  %next = add i64 %i, 1
+  br label %loop
+out:
+  ret double %acc
+}
+
+; sum over Int elements: raw i64 accumulation (wraps like native +; the
+; checker and evaluator carry the checked-overflow contract). Empty
+; array -> 0.
+define i64 @kyro_arr_sum_int(ptr %arr) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %acc = phi i64 [0, %entry], [%anext, %body]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %out, label %body
+body:
+  %slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %eslot = getelementptr inbounds i64, ptr %slot, i64 %i
+  %bits = load i64, ptr %eslot
+  %anext = add i64 %acc, %bits
+  %next = add i64 %i, 1
+  br label %loop
+out:
+  ret i64 %acc
+}
+
 ; split: a fresh Array<Str> of the parts between non-overlapping
 ; occurrences of `sep`. An empty separator is unreachable from valid
 ; programs (the checker/runtime reject it as E0402); the empty-separator
@@ -1710,6 +1758,20 @@ fn emit_call(
                 "  {target_str} = call i64 @kyro_str_find(ptr {}, ptr {})",
                 arg0(args),
                 arg1(args)
+            );
+            return;
+        }
+        ("sum", 1) if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) => {
+            // Numeric accumulation: pick the helper by element code
+            // (0 = Int, 1 = Float). Float sums come back as double,
+            // which is exactly the register type.
+            let is_float = matches!(arg0_ty, kyro_ir::ValueType::Array(1));
+            let helper = if is_float { "kyro_arr_sum_float" } else { "kyro_arr_sum_int" };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call {} @{helper}(ptr {})",
+                if is_float { "double" } else { "i64" },
+                arg0(args)
             );
             return;
         }

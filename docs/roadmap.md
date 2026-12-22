@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -425,6 +425,29 @@ Acceptance evidence:
       paths agree across needle/edge cases including empty strings and
       shrinking replacements), and a native test with exact expected
       output.
+
+## Milestone 21 — Array `sum` (Phase 8, eighth slice) (done)
+
+- [x] `sum(arr: Array<Int>) -> Int` and `sum(arr: Array<Float>) -> Float`
+      — element-generic like `len`/`reverse`: the checker special case
+      dispatches on the first argument's element type (non-numeric
+      elements are `E0404`), the result type follows the element.
+      Empty arrays sum to `0` / `0.0`.
+- [x] Interpreter: checked Int accumulation (`E0402` on overflow, like
+      `+`) and raw f64 Float accumulation.
+- [x] Native codegen: two runtime helpers (`kyro_arr_sum_int`,
+      `kyro_arr_sum_float`) — Float elements are stored as their i64
+      bits and read back with a bitcast.
+- [x] Name resolution stays checker-consistent: a user `fn sum` (e.g.
+      over a struct) takes the normal call path — lowering routes by
+      whether the name is user-defined, not just by name. This fixed a
+      regression where `sum(p: Point)` lost its struct-argument
+      expansion (native printed a garbage register instead of the
+      fields' sum).
+- [x] Tests at every layer: checker acceptance (arity, non-numeric
+      elements, user-`sum` shadowing), IR faithfulness (AST and IR paths
+      agree, including push/set composition), and a native test with
+      exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

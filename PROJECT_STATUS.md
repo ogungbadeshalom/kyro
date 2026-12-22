@@ -3,9 +3,10 @@
 Last updated: 2026-12-22
 ## Current milestone
 
-**Milestone 20 — string `find`/`replace`: complete** (M14 string builtins,
+**Milestone 21 — array `sum`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
-`split`/`join`, M20 `find`/`replace` — a seven-slice Phase 8 stdlib push).
+`split`/`join`, M20 `find`/`replace`, M21 `sum` — an eight-slice
+Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -255,6 +256,12 @@ input.
   to right). Native `kyro_str_find`/`kyro_str_replace` helpers; a shared
   `kyro_panic_msg` helper now keeps native `split`'s empty-separator
   panic aligned with the interpreter's `E0402` message.
+- Array `sum` (M21): `sum(arr: Array<Int>) -> Int` and
+  `sum(arr: Array<Float>) -> Float` — element-generic, checked Int
+  accumulation (`E0402` on overflow), raw f64 Float accumulation.
+  Name resolution stays checker-consistent: a user `fn sum` takes the
+  normal call path (the fix uncovered a struct-argument expansion
+  regression in the lowering shortcut).
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -364,7 +371,8 @@ standard library exists.`
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`), array
-   `len`/`contains`/`index_of`/`reverse`, and math `pow`/`round` (more
+   `len`/`contains`/`index_of`/`reverse`/`sum`, and math `pow`/`round`
+   (more
    string and array helpers, more math, I/O beyond `print`); decide what
    deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or

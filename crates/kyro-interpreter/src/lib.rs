@@ -61,6 +61,39 @@ pub fn eval_builtin(
             next.reverse();
             Value::Array(std::rc::Rc::new(next))
         }
+        // sum: numeric accumulation; Int saturates via checked_add (E0402
+        // on overflow, like `+`), Float sums in f64. Empty array -> 0.
+        ("sum", [Value::Array(items)]) => {
+            let mut acc_int: Option<i64> = None;
+            let mut acc_float: Option<f64> = None;
+            for item in items.iter() {
+                match item {
+                    Value::Int(v) => match acc_int {
+                        Some(acc) => {
+                            acc_int = Some(acc.checked_add(*v).ok_or_else(|| {
+                                Diagnostic::error("E0402", "integer overflow in `sum`", span)
+                            })?);
+                        }
+                        None => acc_int = Some(*v),
+                    },
+                    Value::Float(v) => *acc_float.insert(*v) = acc_float.unwrap_or(0.0) + v,
+                    other => {
+                        return Err(Diagnostic::error(
+                            "E0404",
+                            format!("`sum` expects Int or Float elements, found `{}`", other.type_name()),
+                            span,
+                        ))
+                    }
+                }
+            }
+            if let Some(total) = acc_int {
+                Value::Int(total)
+            } else if let Some(total) = acc_float {
+                Value::Float(total)
+            } else {
+                Value::Int(0)
+            }
+        }
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

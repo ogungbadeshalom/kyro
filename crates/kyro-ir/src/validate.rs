@@ -277,7 +277,8 @@ fn validate_instruction(
                 || callee == "__arr_get"
                 || callee == "contains"
                 || callee == "index_of"
-                || callee == "reverse")
+                || callee == "reverse"
+                || callee == "sum")
                 && (callee == "__arr_new" || first_is_array)
             {
                 validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
@@ -407,13 +408,18 @@ fn validate_array_builtin(
         // contains/index_of are element-generic but scalar-typed results.
         "contains" => ValueType::Bool,
         "index_of" => ValueType::Int,
+        // sum: Int for Array<Int>, Float for Array<Float>.
+        "sum" => match array_ty {
+            ValueType::Array(1) => ValueType::Float,
+            _ => ValueType::Int,
+        },
         _ => array_ty,
     };
     let expected_args = match callee {
         "__arr_new" => args.len(), // any count
         "push" => 2,
         "set" => 3,
-        "len" | "reverse" => 1,
+        "len" | "reverse" | "sum" => 1,
         _ => 2,
     };
     if callee != "__arr_new" && args.len() != expected_args {

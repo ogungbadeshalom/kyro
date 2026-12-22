@@ -625,6 +625,30 @@ fn main() {
 }
 
 #[test]
+fn builds_array_sum_native() {
+    // Int sums accumulate as i64; Float sums as f64 (elements stored as
+    // their i64 bits, read back with a bitcast).
+    let src = "\
+fn main() {
+    let a = [1, 2, 3]
+    print(sum(a))
+    let f = [1.5, 2.5]
+    print(sum(f))
+    let scaled = set([5, 5], 1, 7)
+    print(sum(scaled))
+    let neg = [-1, -2, 3]
+    print(sum(neg))
+    let pushed = push([10], 20)
+    print(sum(pushed))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrsum.exe"),
+        "6\n4\n12\n0\n30\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.
