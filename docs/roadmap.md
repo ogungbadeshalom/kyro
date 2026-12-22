@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -616,6 +616,22 @@ decision (see `memory-model.md`) is made.
       (shift behavior in both directions, input untouched, Float/Str
       elements, composition, out-of-bounds `E0232` error parity), and a
       native test with exact expected output.
+
+## Milestone 30 — String `char_at`/`code_at` (Phase 8, seventeenth slice) (done)
+
+- [x] `char_at(s: String, index: Int) -> Char` and
+      `code_at(s: String, index: Int) -> Int` — bounds-checked single-byte
+      reads (the inverse direction of `chr`). Out-of-range indexes are
+      `E0232`. Static-signature path: table rows, `eval_builtin` arms,
+      IR signatures for lowering/validation, and native helpers
+      `kyro_str_char_at` (returns i8) / `kyro_str_code_at` (zext to i64).
+- [x] Codegen fix: the binary-compare arm emitted `icmp eq i64` on Char
+      (i8) registers; Char operands are now zext'd to i64 before integer
+      comparisons (Bool keeps its own i1 arm, Str the string-compare arm).
+- [x] Tests at every layer: checker acceptance (`chr(code_at(...))`
+      round-trip, arity `E0300`, argument types `E0404`), IR faithfulness
+      (Char concat, code arithmetic, substring composition, out-of-bounds
+      `E0232` error parity), and a native test with exact expected output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

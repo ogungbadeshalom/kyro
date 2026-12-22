@@ -380,6 +380,8 @@ Precedence from lowest to highest:
 | `round(x: Float) -> Float` | Nearest integer value as a `Float`. Halfway values round away from zero (`round(2.5)` is `3`, `round(-2.5)` is `-3`). |
 | `len(s: String) -> Int` | Number of characters in `s`. |
 | `chr(n: Int) -> Char` | The character with code point `n`. Out-of-range codes are a runtime error (`E0402`). |
+| `char_at(s: String, index: Int) -> Char` | The character at byte `index` of `s` (single-byte model). Out-of-range `index` is a runtime error (`E0232`). |
+| `code_at(s: String, index: Int) -> Int` | The code point at byte `index` of `s`. Out-of-range `index` is `E0232`. |
 | `upper(s: String) -> String` | A NEW string with ASCII letters folded to uppercase (`s` is untouched). |
 | `lower(s: String) -> String` | A NEW string with ASCII letters folded to lowercase (`s` is untouched). |
 | `trim(s: String) -> String` | A NEW string with leading and trailing ASCII whitespace removed (`s` is untouched). |

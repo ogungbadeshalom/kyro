@@ -27,6 +27,10 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("round", &[Type::Float], Type::Float),
     ("len", &[Type::String], Type::Int),
     ("chr", &[Type::Int], Type::Char),
+    // char_at(s, i) -> Char and code_at(s, i) -> Int: single-byte model,
+    // out-of-range index is E0232.
+    ("char_at", &[Type::String, Type::Int], Type::Char),
+    ("code_at", &[Type::String, Type::Int], Type::Int),
     ("upper", &[Type::String], Type::String),
     ("lower", &[Type::String], Type::String),
     ("trim", &[Type::String], Type::String),
@@ -5335,6 +5339,27 @@ fn main() {
         );
         assert_eq!(
             codes("fn main() {\npad_right(3, 3, \".\")\n}"),
+            vec!["E0404"]
+        );
+    }
+
+    #[test]
+    fn char_at_code_at_are_checked() {
+        // Acceptance: char_at yields Char (composes with chr round-trips),
+        // code_at yields Int.
+        let diags = check_src(
+            "fn main() {\nprint(char_at(\"kyro\", 0))\nprint(code_at(\"kyro\", 0))\nprint(chr(code_at(\"A\", 0)))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and argument types.
+        assert_eq!(codes("fn main() {\nchar_at(\"a\")\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\ncode_at(\"a\", 0, 1)\n}"), vec!["E0300"]);
+        assert_eq!(
+            codes("fn main() {\nchar_at(\"a\", 1.5)\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\ncode_at(3, 0)\n}"),
             vec!["E0404"]
         );
     }

@@ -671,6 +671,28 @@ fn main() {
 }
 
 #[test]
+fn builds_char_at_code_at_native() {
+    // Bounds-checked single-byte reads: char_at yields the Char, code_at
+    // its i64 code. Out-of-range indexes panic with E0232.
+    let src = "\
+fn main() {
+    print(char_at(\"kyro\", 0))
+    print(char_at(\"kyro\", 3))
+    print(code_at(\"A\", 0))
+    print(code_at(\"z\", 0))
+    print(chr(code_at(\"a\", 0)) == char_at(\"sausage\", 2))
+    print(char_at(\"x\", 0) + char_at(\"y\", 0))
+    print(code_at(\"abc\", 2) - code_at(\"abc\", 0))
+    print(char_at(substring(\"hello\", 1, 3), 1))
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-charat.exe"),
+        "k\no\n65\n122\nfalse\nxy\n2\nl\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_float_abs_and_trim_variants_native() {
     // Float abs goes through llvm.fabs; trim_start/trim_end strip one
     // side only. All-whitespace inputs trim to "".

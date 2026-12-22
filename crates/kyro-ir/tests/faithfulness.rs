@@ -1062,6 +1062,33 @@ fn substring_out_of_bounds_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_char_at_code_at() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(char_at(\"kyro\", 0))\n\
+        \x20   print(char_at(\"kyro\", 3))\n\
+        \x20   print(code_at(\"A\", 0))\n\
+        \x20   print(code_at(\"z\", 0))\n\
+        \x20   print(chr(code_at(\"a\", 0)) == char_at(\"sausage\", 2))\n\
+        \x20   print(char_at(\"x\", 0) + char_at(\"y\", 0))\n\
+        \x20   print(code_at(\"abc\", 2) - code_at(\"abc\", 0))\n\
+        \x20   print(char_at(substring(\"hello\", 1, 3), 1))\n\
+        }",
+    );
+}
+
+#[test]
+fn char_at_out_of_bounds_matches_error() {
+    let (ast_code, ir_code) = assert_same_error(
+        "\nfn main() {\n\
+        \x20   print(char_at(\"abc\", 3))\n\
+        }",
+    );
+    assert_eq!(ast_code, "E0232");
+    assert_eq!(ir_code, "E0232");
+}
+
+#[test]
 fn lowers_and_matches_repeat_pad() {
     assert_same_output(
         "\nfn main() {\n\

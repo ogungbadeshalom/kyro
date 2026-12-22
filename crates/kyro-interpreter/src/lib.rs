@@ -193,6 +193,30 @@ pub fn eval_builtin(
                 ))
             }
         },
+        ("char_at", [Value::Str(s), Value::Int(index)]) => {
+            let bytes = s.as_bytes();
+            let i = *index;
+            if i < 0 || i as usize >= bytes.len() {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("`char_at` index {i} out of bounds (length {})", bytes.len()),
+                    span,
+                ));
+            }
+            Value::Char(bytes[i as usize] as char)
+        }
+        ("code_at", [Value::Str(s), Value::Int(index)]) => {
+            let bytes = s.as_bytes();
+            let i = *index;
+            if i < 0 || i as usize >= bytes.len() {
+                return Err(Diagnostic::error(
+                    "E0232",
+                    format!("`code_at` index {i} out of bounds (length {})", bytes.len()),
+                    span,
+                ));
+            }
+            Value::Int(bytes[i as usize] as i64)
+        }
         ("upper", [Value::Str(s)]) => Value::Str(s.to_ascii_uppercase()),
         ("lower", [Value::Str(s)]) => Value::Str(s.to_ascii_lowercase()),
         ("trim", [Value::Str(s)]) => Value::Str(s.trim().to_string()),

@@ -516,6 +516,42 @@ copy:
   ret ptr %buf
 }
 
+; char_at / code_at: bounds-checked single-byte reads. Out-of-range
+; index panics with E0232 (the same contract as array `slice`).
+@msg_char_at_bounds = private unnamed_addr constant [38 x i8] c"E0232: character index out of bounds\0A\00"
+define i8 @kyro_str_char_at(ptr %s, i64 %index) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  %neg = icmp slt i64 %index, 0
+  %over = icmp sge i64 %index, %len
+  %bad = or i1 %neg, %over
+  br i1 %bad, label %oops, label %read
+oops:
+  call void @kyro_panic_msg(ptr @msg_char_at_bounds)
+  unreachable
+read:
+  %slot = getelementptr inbounds i8, ptr %s, i64 %index
+  %byte = load i8, ptr %slot
+  ret i8 %byte
+}
+
+define i64 @kyro_str_code_at(ptr %s, i64 %index) {
+entry:
+  %len = call i64 @strlen(ptr %s)
+  %neg = icmp slt i64 %index, 0
+  %over = icmp sge i64 %index, %len
+  %bad = or i1 %neg, %over
+  br i1 %bad, label %oops, label %read
+oops:
+  call void @kyro_panic_msg(ptr @msg_char_at_bounds)
+  unreachable
+read:
+  %slot = getelementptr inbounds i8, ptr %s, i64 %index
+  %byte = load i8, ptr %slot
+  %wide = zext i8 %byte to i64
+  ret i64 %wide
+}
+
 ; substring: a fresh string holding s[start, start+count). Negative
 ; start/count or start+count past the end panics with E0232 (matching
 ; the array `slice` bounds contract).
@@ -2044,6 +2080,17 @@ fn emit_binary(
     }
 
     let is_float = operand_ty == kyro_ir::ValueType::Float;
+    // Char registers are i8; integer comparisons run on i64, so widen
+    // Char operands first (zext preserves the code point order).
+    let (lhs_str, rhs_str) = if operand_ty == kyro_ir::ValueType::Char {
+        let lw = format!("%charw_l{}", target.0);
+        let rw = format!("%charw_r{}", target.0);
+        let _ = writeln!(out, "  {lw} = zext i8 {lhs_str} to i64");
+        let _ = writeln!(out, "  {rw} = zext i8 {rhs_str} to i64");
+        (lw, rw)
+    } else {
+        (lhs_str, rhs_str)
+    };
 
     let text = match (op, is_float) {
         (Add, false) => format!("  {target_str} = add i64 {lhs_str}, {rhs_str}"),
@@ -2585,6 +2632,24 @@ fn emit_call(
         }
         ("chr", 1) => {
             let _ = writeln!(out, "  {target_str} = trunc i64 {} to i8", arg0(args));
+            return;
+        }
+        ("char_at", 2) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i8 @kyro_str_char_at(ptr {}, i64 {})",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("code_at", 2) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i64 @kyro_str_code_at(ptr {}, i64 {})",
+                arg0(args),
+                arg1(args)
+            );
             return;
         }
         // Array builtins go through the runtime helpers. All arrays share
