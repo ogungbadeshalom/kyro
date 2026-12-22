@@ -394,6 +394,8 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("sqrt".to_string(), vec![ValueType::Float]);
     signatures.insert("floor".to_string(), vec![ValueType::Float]);
     signatures.insert("ceil".to_string(), vec![ValueType::Float]);
+    signatures.insert("pow".to_string(), vec![ValueType::Float]);
+    signatures.insert("round".to_string(), vec![ValueType::Float]);
     signatures.insert("len".to_string(), vec![ValueType::Int]);
     signatures.insert("chr".to_string(), vec![ValueType::Char]);
     signatures.insert("upper".to_string(), vec![ValueType::Str]);

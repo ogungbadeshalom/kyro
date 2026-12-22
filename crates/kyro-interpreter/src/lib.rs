@@ -42,6 +42,8 @@ pub fn eval_builtin(
         ("sqrt", [Value::Float(v)]) => Value::Float(v.sqrt()),
         ("floor", [Value::Float(v)]) => Value::Float(v.floor()),
         ("ceil", [Value::Float(v)]) => Value::Float(v.ceil()),
+        ("pow", [Value::Float(a), Value::Float(b)]) => Value::Float(a.powf(*b)),
+        ("round", [Value::Float(v)]) => Value::Float(v.round()),
         ("len", [Value::Str(s)]) => Value::Int(s.chars().count() as i64),
         ("len", [Value::Array(items)]) => Value::Int(items.len() as i64),
         ("contains", [Value::Array(items), value]) => {

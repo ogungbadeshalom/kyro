@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` + math `pow`/`round` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -368,6 +368,22 @@ Acceptance evidence:
       + arity errors, IR faithfulness (order, input untouched, Str/Float
       elements, `len(reverse(a))` composition), and a native test with
       exact expected output.
+
+## Milestone 18 — Math `pow` + `round` (Phase 8, fifth slice) (done)
+
+- [x] `pow(x: Float, y: Float) -> Float` and `round(x: Float) -> Float`,
+      following the static-signature path (`sqrt`/`floor`/`ceil` style):
+      one `BUILTINS` table row, an `eval_builtin` arm (`f64::powf`/`f64::round`),
+      IR signatures in lowering and validation, and LLVM intrinsics
+      (`llvm.pow.f64`, `llvm.round.f64`) declared next to the existing float
+      intrinsics. `round` is round-half-away-from-zero (Rust `f64::round`),
+      not IEEE-754 roundTiesToEven — documented in the spec.
+- [x] Latent bug fixed: unary minus on a `Float` emitted `sub double 0, x`
+      (illegal integer constant for a double). Unary negation now emits
+      `fneg double` for float operands.
+- [x] Tests at every layer: checker acceptance, IR faithfulness (including
+      `pow(9.0, 0.5) == sqrt(9.0)` and negative rounding), and a native test
+      with exact expected output (which exposed the float-negation bug).
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

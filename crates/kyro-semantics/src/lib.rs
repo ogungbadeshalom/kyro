@@ -23,6 +23,8 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("sqrt", &[Type::Float], Type::Float),
     ("floor", &[Type::Float], Type::Float),
     ("ceil", &[Type::Float], Type::Float),
+    ("pow", &[Type::Float, Type::Float], Type::Float),
+    ("round", &[Type::Float], Type::Float),
     ("len", &[Type::String], Type::Int),
     ("chr", &[Type::Int], Type::Char),
     ("upper", &[Type::String], Type::String),
@@ -4256,6 +4258,9 @@ fn main() {
     print(sqrt(4.0))
     print(floor(2.7))
     print(ceil(2.1))
+    print(pow(2.0, 10.0))
+    print(round(2.5))
+    print(round(2.4))
     print(len(\"Kyro\"))
     print(upper(\"kyro\"))
     print(lower(\"KYRO\"))

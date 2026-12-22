@@ -294,6 +294,8 @@ declare i64 @strlen(ptr)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.floor.f64(double)
 declare double @llvm.ceil.f64(double)
+declare double @llvm.pow.f64(double, double)
+declare double @llvm.round.f64(double)
 declare double @llvm.fabs.f64(double)
 
 define i64 @kyro_len(ptr %s) {
@@ -1023,9 +1025,21 @@ fn emit_instruction(
         Instruction::Unary { target, op, operand, .. } => {
             let ty = function.value_types.get(operand.0).copied().unwrap_or(kyro_ir::ValueType::Unit);
             match op {
-                UnaryOp::Neg => {
-                    let _ = writeln!(out, "  {} = sub {} 0, {}", value_reg(*target), type_name(ty), value_reg(*operand));
-                }
+                UnaryOp::Neg => match ty {
+                    kyro_ir::ValueType::Float => {
+                        // `fneg` (or `fsub double 0.0`) — a literal `0` is an
+                        // integer constant and illegal for double.
+                        let _ = writeln!(
+                            out,
+                            "  {} = fneg double {}",
+                            value_reg(*target),
+                            value_reg(*operand)
+                        );
+                    }
+                    _ => {
+                        let _ = writeln!(out, "  {} = sub {} 0, {}", value_reg(*target), type_name(ty), value_reg(*operand));
+                    }
+                },
                 UnaryOp::Not => {
                     let _ = writeln!(out, "  {} = xor i1 {}, true", value_reg(*target), value_reg(*operand));
                 }
@@ -1252,16 +1266,28 @@ fn emit_call(
             );
             return;
         }
-        ("sqrt", 1) | ("floor", 1) | ("ceil", 1) if arg0_ty == kyro_ir::ValueType::Float => {
+        ("sqrt", 1) | ("floor", 1) | ("ceil", 1) | ("round", 1)
+            if arg0_ty == kyro_ir::ValueType::Float =>
+        {
             let intrinsic = match callee {
                 "sqrt" => "llvm.sqrt.f64",
                 "floor" => "llvm.floor.f64",
+                "round" => "llvm.round.f64",
                 _ => "llvm.ceil.f64",
             };
             let _ = writeln!(
                 out,
                 "  {target_str} = call double @{intrinsic}(double {})",
                 arg0(args)
+            );
+            return;
+        }
+        ("pow", 2) if arg0_ty == kyro_ir::ValueType::Float => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call double @llvm.pow.f64(double {}, double {})",
+                arg0(args),
+                arg1(args)
             );
             return;
         }

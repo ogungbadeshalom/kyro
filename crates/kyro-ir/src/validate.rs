@@ -38,6 +38,14 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         "ceil".to_string(),
         (vec![ValueType::Float], vec![ValueType::Float]),
     );
+    signatures.insert(
+        "pow".to_string(),
+        (vec![ValueType::Float, ValueType::Float], vec![ValueType::Float]),
+    );
+    signatures.insert(
+        "round".to_string(),
+        (vec![ValueType::Float], vec![ValueType::Float]),
+    );
     signatures.insert("len".to_string(), (vec![ValueType::Str], vec![ValueType::Int]));
     signatures.insert("chr".to_string(), (vec![ValueType::Int], vec![ValueType::Char]));
     for (name, params, ret) in [

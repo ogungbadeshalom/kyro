@@ -375,6 +375,8 @@ Precedence from lowest to highest:
 | `sqrt(x: Float) -> Float` | Square root (IEEE; negative input yields `NaN`). |
 | `floor(x: Float) -> Float` | Largest integer value not greater than `x`, as a `Float`. |
 | `ceil(x: Float) -> Float` | Smallest integer value not less than `x`, as a `Float`. |
+| `pow(x: Float, y: Float) -> Float` | `x` raised to the power `y` (`x^y`). |
+| `round(x: Float) -> Float` | Nearest integer value as a `Float`. Halfway values round away from zero (`round(2.5)` is `3`, `round(-2.5)` is `-3`). |
 | `len(s: String) -> Int` | Number of characters in `s`. |
 | `chr(n: Int) -> Char` | The character with code point `n`. Out-of-range codes are a runtime error (`E0402`). |
 | `upper(s: String) -> String` | A NEW string with ASCII letters folded to uppercase (`s` is untouched). |

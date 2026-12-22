@@ -4,9 +4,9 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 17 — array `reverse`: complete** (M14 string builtins,
-M15 array `len`, M16 searches, M17 reverse — a four-slice Phase 8 stdlib
-push).
+**Milestone 18 — math `pow`/`round`: complete** (M14 string builtins,
+M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round` — a
+five-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -38,8 +38,9 @@ input.
   range bounds must be `Int` (E0400), and the loop variable is immutable and
   scoped to the body. All three loop forms (`while`, `for`, `loop`) are
   checked.
-- Built-in functions: `abs`, `min`, `max` (`Int`), `sqrt`, `floor`, `ceil`
-  (`Float`), `len` (`String` -> `Int`), `chr` (`Int` -> `Char`), and the
+- Built-in functions: `abs`, `min`, `max` (`Int`), `sqrt`, `floor`, `ceil`,
+  `pow`, `round` (`Float`; `round` is half-away-from-zero), `len`
+  (`String` -> `Int`), `chr` (`Int` -> `Char`), and the
   string builtins `upper`, `lower`, `trim` (`String` -> `String`, fresh
   result, input untouched) and `contains`, `starts_with`, `ends_with`
   (`(String, String)` -> `Bool`), statically typed and checked by
@@ -239,6 +240,11 @@ input.
   array with the elements in reverse order (value semantics). Checker
   joins the shared array-helper special case; native helper copies i64
   slots in reverse (no per-type widening needed).
+- Math builtins (M18): `pow(x, y)` and `round(x)` on `Float`, via LLVM
+  intrinsics (`llvm.pow.f64`, `llvm.round.f64`); `round` is
+  round-half-away-from-zero. Fixed latent float-negation bug: unary minus
+  on a `Float` now emits `fneg double` instead of an illegal
+  `sub double 0, x`.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -346,9 +352,9 @@ standard library exists.`
 1. Continue the memory model as the language grows: drop order (ADR-0005)
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
-2. Grow the standard library beyond the string builtins and array
-   `len`/`contains`/`index_of`/`reverse` (more string and array helpers,
-   more math, I/O beyond `print`); decide what deserves builtin status
-   versus user-land code.
+2. Grow the standard library beyond the string builtins, array
+   `len`/`contains`/`index_of`/`reverse`, and math `pow`/`round` (more
+   string and array helpers, more math, I/O beyond `print`); decide what
+   deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.
