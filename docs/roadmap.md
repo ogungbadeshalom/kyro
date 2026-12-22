@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` + math `pow`/`round` + string `split`/`join` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse` + math `pow`/`round` + string `split`/`join`/`find`/`replace` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -405,6 +405,26 @@ Acceptance evidence:
       empty parts, `join([])`, composition with `push`, and the
       empty-separator `E0402` error parity), and a native test with
       exact expected output.
+
+## Milestone 20 — String `find` + `replace` (Phase 8, seventh slice) (done)
+
+- [x] `find(s: String, needle: String) -> Int` (first byte offset or
+      `-1`; empty needle matches at `0`) and
+      `replace(s, from, to) -> String` (every non-overlapping
+      occurrence, left to right; empty `from` copies the input).
+      Static-signature path: `BUILTINS` rows, `eval_builtin` arms,
+      IR signatures for lowering and validation, and two runtime
+      helpers: `kyro_str_find` (memcmp scan) and `kyro_str_replace`
+      (two passes: count matches to size the output, then fill).
+- [x] Native `split` now panics with the interpreter's exact `E0402`
+      message on an empty separator (it previously returned one part),
+      via a new shared `kyro_panic_msg` helper — native behavior stays
+      aligned with the interpreter's diagnostics.
+- [x] Tests at every layer: checker acceptance (results compose; arity
+      `E0300`, argument types `E0404`), IR faithfulness (AST and IR
+      paths agree across needle/edge cases including empty strings and
+      shrinking replacements), and a native test with exact expected
+      output.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

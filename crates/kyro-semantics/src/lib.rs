@@ -36,6 +36,8 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     // 3 = Array<Str> (ARRAY_ELEMS index of String; array_code() is not const).
     ("split", &[Type::String, Type::String], Type::Array(3)),
     ("join", &[Type::Array(3), Type::String], Type::String),
+    ("find", &[Type::String, Type::String], Type::Int),
+    ("replace", &[Type::String, Type::String, Type::String], Type::String),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
@@ -5137,6 +5139,28 @@ fn main() {
         // Wrong element type into join.
         assert_eq!(
             codes("fn main() {\nlet a = [1, 2]\njoin(a, \",\")\n}"),
+            vec!["E0404"]
+        );
+    }
+
+    #[test]
+    fn find_replace_are_checked() {
+        // find: (String, String) -> Int; replace: three Strings -> String.
+        let diags = check_src(
+            "fn main() {\nlet at = find(\"hello\", \"ll\")\nprint(at)\nprint(find(\"hello\", \"z\"))\nprint(replace(\"a,b,c\", \",\", \"-\"))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Results compose like any Int/String value.
+        let diags = check_src(
+            "fn main() {\nlet fixed = replace(\"x x x\", \"x\", \"y\")\nprint(fixed)\nlet n = find(fixed, \"y\") + 1\nprint(n)\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and argument types.
+        assert_eq!(codes("fn main() {\nfind(\"a\")\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\nreplace(\"a\", \"b\")\n}"), vec!["E0300"]);
+        assert_eq!(codes("fn main() {\nfind(3, \"a\")\n}"), vec!["E0404"]);
+        assert_eq!(
+            codes("fn main() {\nreplace(\"a\", \"b\", 3)\n}"),
             vec!["E0404"]
         );
     }

@@ -407,6 +407,8 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     // split/join: Array(Str) is element code 3 (kyro_semantics::ARRAY_ELEMS).
     signatures.insert("split".to_string(), vec![ValueType::Array(3)]);
     signatures.insert("join".to_string(), vec![ValueType::Str]);
+    signatures.insert("find".to_string(), vec![ValueType::Int]);
+    signatures.insert("replace".to_string(), vec![ValueType::Str]);
     // Array builtins are element-generic: their result types are derived at
     // lowering/validation time from the array argument's element code, so
     // no static signature is registered (the validator special-cases them).

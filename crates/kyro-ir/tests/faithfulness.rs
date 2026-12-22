@@ -919,6 +919,25 @@ fn split_empty_separator_matches_error() {
 }
 
 #[test]
+fn lowers_and_matches_find_replace() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   print(find(\"hello\", \"ll\"))\n\
+        \x20   print(find(\"hello\", \"z\"))\n\
+        \x20   print(find(\"hello\", \"\"))\n\
+        \x20   print(find(\"aaa\", \"aa\"))\n\
+        \x20   print(replace(\"a,b,c\", \",\", \"-\"))\n\
+        \x20   print(replace(\"x x x\", \"x\", \"yy\"))\n\
+        \x20   print(replace(\"aaa\", \"aa\", \"b\"))\n\
+        \x20   print(replace(\"abc\", \"\", \"z\"))\n\
+        \x20   print(replace(\"abc\", \"z\", \"q\"))\n\
+        \x20   let fixed = replace(\"x x\", \"x\", \"y\")\n\
+        \x20   print(find(fixed, \"y\") + 1)\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_array_in_function_and_loop() {
     assert_same_output(
         "\nfn sum(items: Array<Int>) -> Int {\n\

@@ -3,9 +3,9 @@
 Last updated: 2026-12-22
 ## Current milestone
 
-**Milestone 19 — string `split`/`join`: complete** (M14 string builtins,
+**Milestone 20 — string `find`/`replace`: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
-`split`/`join` — a six-slice Phase 8 stdlib push).
+`split`/`join`, M20 `find`/`replace` — a seven-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -250,6 +250,11 @@ input.
   with an array result type; native helpers `kyro_str_split` (count +
   fill scans, NUL-terminated parts) and `kyro_arr_join` (size + copy
   passes).
+- String `find`/`replace` (M20): `find(s, needle) -> Int` (first offset
+  or `-1`) and `replace(s, from, to) -> String` (non-overlapping, left
+  to right). Native `kyro_str_find`/`kyro_str_replace` helpers; a shared
+  `kyro_panic_msg` helper now keeps native `split`'s empty-separator
+  panic aligned with the interpreter's `E0402` message.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -358,8 +363,9 @@ standard library exists.`
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
 2. Grow the standard library beyond the string builtins (incl.
-   `split`/`join`), array `len`/`contains`/`index_of`/`reverse`, and math
-   `pow`/`round` (more string and array helpers, more math, I/O beyond
-   `print`); decide what deserves builtin status versus user-land code.
+   `split`/`join`/`find`/`replace`), array
+   `len`/`contains`/`index_of`/`reverse`, and math `pow`/`round` (more
+   string and array helpers, more math, I/O beyond `print`); decide what
+   deserves builtin status versus user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

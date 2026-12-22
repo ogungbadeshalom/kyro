@@ -600,6 +600,13 @@ define void @kyro_panic_bounds(i64 %index, i64 %len) {
   call void @llvm.trap()
   ret void
 }
+
+; Report a fixed diagnostic message and stop (matches the interpreter's
+; error output for the same code).
+define void @kyro_panic_msg(ptr %msg) {
+  %p = call i32 (ptr, ...) @printf(ptr %msg)
+  ret void
+}
 declare void @llvm.trap()
 
 ; Three-way compare: strcmp semantics (-1/0/1).
@@ -680,21 +687,19 @@ out:
 }
 
 ; split: a fresh Array<Str> of the parts between non-overlapping
-; occurrences of `sep`. An empty separator never matches (one part: a
-; copy of the whole string) — the language rejects it as E0402 anyway.
+; occurrences of `sep`. An empty separator is unreachable from valid
+; programs (the checker/runtime reject it as E0402); the empty-separator
+; branch panics to keep native behavior aligned with the interpreter.
+@msg_split_sep = private unnamed_addr constant [44 x i8] c"E0402: `split` separator must not be empty\0A\00"
 define ptr @kyro_str_split(ptr %s, ptr %sep) {
 entry:
   %slen = call i64 @strlen(ptr %s)
   %plen = call i64 @strlen(ptr %sep)
   %no_sep = icmp eq i64 %plen, 0
-  br i1 %no_sep, label %single, label %count
-single:
-  %buf1 = call ptr @kyro_arr_new(i64 1)
-  %cp = call ptr @kyro_str_copy(ptr %s)
-  %slot1 = getelementptr inbounds i64, ptr %buf1, i64 1
-  %bits1 = ptrtoint ptr %cp to i64
-  store i64 %bits1, ptr %slot1
-  ret ptr %buf1
+  br i1 %no_sep, label %bad_sep, label %count
+bad_sep:
+  call void @kyro_panic_msg(ptr @msg_split_sep)
+  unreachable
 count:
   br label %cloop
 cloop:
@@ -842,6 +847,125 @@ out:
   ; Empty array joins to "".
   store i8 0, ptr %buf
   ret ptr %buf
+}
+
+; find: first byte offset of `needle` in `s`, or -1. An empty needle
+; matches at 0 (Rust str::find semantics).
+define i64 @kyro_str_find(ptr %s, ptr %needle) {
+  %nlen = call i64 @strlen(ptr %needle)
+  %slen = call i64 @strlen(ptr %s)
+  %empty = icmp eq i64 %nlen, 0
+  br i1 %empty, label %at_zero, label %scan
+at_zero:
+  ret i64 0
+scan:
+  %limit = sub i64 %slen, %nlen
+  br label %loop
+loop:
+  %i = phi i64 [0, %scan], [%next, %more]
+  %exhausted = icmp sgt i64 %i, %limit
+  br i1 %exhausted, label %no, label %try
+try:
+  %pos = getelementptr inbounds i8, ptr %s, i64 %i
+  %r = call i32 @memcmp(ptr %pos, ptr %needle, i64 %nlen)
+  %hit = icmp eq i32 %r, 0
+  br i1 %hit, label %yes, label %more
+more:
+  %next = add i64 %i, 1
+  br label %loop
+yes:
+  ret i64 %i
+no:
+  ret i64 -1
+}
+
+; replace: a fresh string with every non-overlapping occurrence of
+; `from` swapped for `to`, scanning left to right. An empty `from`
+; never matches (the input is copied). Two passes: count matches to
+; size the output, then copy.
+define ptr @kyro_str_replace(ptr %s, ptr %from, ptr %to) {
+entry:
+  %slen = call i64 @strlen(ptr %s)
+  %plen = call i64 @strlen(ptr %from)
+  %rlen = call i64 @strlen(ptr %to)
+  %no_from = icmp eq i64 %plen, 0
+  br i1 %no_from, label %copy_in, label %count
+count:
+  br label %cloop
+cloop:
+  ; Non-overlapping scan: after a hit, skip the match length.
+  %i = phi i64 [0, %count], [%iskip, %chit], [%inext, %cno]
+  %found = phi i64 [0, %count], [%fnext, %chit], [%found, %cno]
+  %cdone = icmp sgt i64 %i, %slen
+  br i1 %cdone, label %alloc, label %ccheck
+ccheck:
+  %room = sub i64 %slen, %i
+  %fits = icmp uge i64 %room, %plen
+  br i1 %fits, label %ccmp, label %cno
+ccmp:
+  %pos = getelementptr inbounds i8, ptr %s, i64 %i
+  %r = call i32 @memcmp(ptr %pos, ptr %from, i64 %plen)
+  %eq = icmp eq i32 %r, 0
+  br i1 %eq, label %chit, label %cno
+chit:
+  %fnext = add i64 %found, 1
+  %iskip = add i64 %i, %plen
+  br label %cloop
+cno:
+  %inext = add i64 %i, 1
+  br label %cloop
+alloc:
+  ; out_len = slen + found * (rlen - plen); rlen >= plen branch first.
+  %delta = sub i64 %rlen, %plen
+  %growth = mul i64 %found, %delta
+  %raw = add i64 %slen, %growth
+  %buf_len = add i64 %raw, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  br label %fill
+fill:
+  ; fi: byte position in the source; cur: write cursor in the output.
+  %fi = phi i64 [0, %alloc], [%fskip, %fhit], [%finext, %fno]
+  %cur = phi ptr [%buf, %alloc], [%curnext1, %fhit], [%curnext2, %fno]
+  %fdone = icmp sgt i64 %fi, %slen
+  br i1 %fdone, label %end, label %fcheck
+fcheck:
+  %froom = sub i64 %slen, %fi
+  %ffits = icmp uge i64 %froom, %plen
+  br i1 %ffits, label %fcmp, label %tail
+fcmp:
+  %fpos = getelementptr inbounds i8, ptr %s, i64 %fi
+  %fr = call i32 @memcmp(ptr %fpos, ptr %from, i64 %plen)
+  %feq = icmp eq i32 %fr, 0
+  br i1 %feq, label %fhit, label %fno
+fhit:
+  call void @llvm.memcpy.p0.p0.i64(ptr %cur, ptr %to, i64 %rlen, i1 false)
+  %curnext1 = getelementptr inbounds i8, ptr %cur, i64 %rlen
+  %fskip = add i64 %fi, %plen
+  br label %fill
+fno:
+  %src = getelementptr inbounds i8, ptr %s, i64 %fi
+  %b = load i8, ptr %src
+  %bdst = getelementptr inbounds i8, ptr %cur, i64 0
+  store i8 %b, ptr %bdst
+  %curnext2 = getelementptr inbounds i8, ptr %cur, i64 1
+  %finext = add i64 %fi, 1
+  br label %fill
+tail:
+  ; Fewer than plen bytes remain: no further match possible. Copy the
+  ; rest verbatim and terminate.
+  %rest = sub i64 %slen, %fi
+  %restp = getelementptr inbounds i8, ptr %s, i64 %fi
+  call void @llvm.memcpy.p0.p0.i64(ptr %cur, ptr %restp, i64 %rest, i1 false)
+  %endp = getelementptr inbounds i8, ptr %cur, i64 %rest
+  store i8 0, ptr %endp
+  ret ptr %buf
+end:
+  store i8 0, ptr %cur
+  ret ptr %buf
+copy_in:
+  ; Empty `from`: copy the input unchanged.
+  %buf2 = call ptr @kyro_str_copy(ptr %s)
+  ret ptr %buf2
 }
 "#;
 
@@ -1394,6 +1518,7 @@ fn emit_call(
         .unwrap_or(kyro_ir::ValueType::Unit);
     let arg0 = |args: &[ValueId]| args.first().map(|a| value_reg(*a)).unwrap_or_default();
     let arg1 = |args: &[ValueId]| args.get(1).map(|a| value_reg(*a)).unwrap_or_default();
+    let arg2 = |args: &[ValueId]| args.get(2).map(|a| value_reg(*a)).unwrap_or_default();
     match (callee, args.len()) {
         ("abs", 1) if arg0_ty == kyro_ir::ValueType::Int => {
             // abs(x): pick 0-x when x < 0 else x.
@@ -1576,6 +1701,25 @@ fn emit_call(
                 "  {target_str} = call ptr @kyro_arr_join(ptr {}, ptr {})",
                 arg0(args),
                 arg1(args)
+            );
+            return;
+        }
+        ("find", 2) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i64 @kyro_str_find(ptr {}, ptr {})",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("replace", 3) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_str_replace(ptr {}, ptr {}, ptr {})",
+                arg0(args),
+                arg1(args),
+                arg2(args)
             );
             return;
         }

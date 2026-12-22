@@ -599,6 +599,32 @@ fn main() {
 }
 
 #[test]
+fn builds_find_replace_native() {
+    // find returns the first byte offset or -1 (empty needle matches at
+    // 0); replace swaps every non-overlapping occurrence (empty `from`
+    // copies the input).
+    let src = "\
+fn main() {
+    print(find(\"hello\", \"ll\"))
+    print(find(\"hello\", \"z\"))
+    print(find(\"hello\", \"\"))
+    print(find(\"aaa\", \"aa\"))
+    print(replace(\"a,b,c\", \",\", \"-\"))
+    print(replace(\"x x x\", \"x\", \"yy\"))
+    print(replace(\"aaa\", \"aa\", \"b\"))
+    print(replace(\"abc\", \"\", \"z\"))
+    print(replace(\"abc\", \"z\", \"q\"))
+    let fixed = replace(\"x x\", \"x\", \"y\")
+    print(find(fixed, \"y\") + 1)
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-findreplace.exe"),
+        "2\n-1\n0\n0\na-b-c\nyy yy yy\nba\nabc\nabc\n1\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.

@@ -107,6 +107,20 @@ pub fn eval_builtin(
                 .collect();
             Value::Str(parts.join(sep.as_str()))
         }
+        // find: first byte offset of `needle` in `s`, -1 when absent. An
+        // empty needle matches at 0 (Rust `str::find` semantics).
+        ("find", [Value::Str(s), Value::Str(needle)]) => {
+            Value::Int(s.find(needle.as_str()).map(|i| i as i64).unwrap_or(-1))
+        }
+        // replace: every non-overlapping occurrence, scanning left to
+        // right. An empty `from` never matches (the input is copied).
+        ("replace", [Value::Str(s), Value::Str(from), Value::Str(to)]) => {
+            if from.is_empty() {
+                Value::Str(s.clone())
+            } else {
+                Value::Str(s.replace(from.as_str(), to.as_str()))
+            }
+        }
         ("push", [Value::Array(items), value]) => {
             let mut next: Vec<Value> = items.as_ref().clone();
             next.push(value.clone());

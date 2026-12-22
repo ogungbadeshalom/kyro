@@ -74,6 +74,12 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
             vec![ValueType::Array(3), ValueType::Str],
             ValueType::Str,
         ),
+        ("find", vec![ValueType::Str, ValueType::Str], ValueType::Int),
+        (
+            "replace",
+            vec![ValueType::Str, ValueType::Str, ValueType::Str],
+            ValueType::Str,
+        ),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }
