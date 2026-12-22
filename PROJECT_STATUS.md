@@ -1,20 +1,22 @@
 # Project Status
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 34 — drop order: complete** (M14 string builtins,
+**Milestone 35a — element-level unique copies: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
 `repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
-`concat`, M33 string move semantics, M34 drop order — nineteen stdlib
-slices plus two post-ADR-0005 memory-model slices).
-Next: drop order for aggregates (arrays of strings, structs with string
-fields — element-level copies first), borrow ergonomics if read-copies
-cost too much, or the next language feature — each needs design input.
+`concat`, M33 string move semantics, M34 drop order, M35a element-level
+copies — nineteen stdlib slices plus three post-ADR-0005 memory-model
+slices).
+Next: deep ownership for aggregates (dropping array tables and struct
+field slots — needs field-wise move tracking at return), borrow
+ergonomics if read-copies cost too much, or the next language feature —
+each needs design input.
 
 ## Completed features
 
@@ -83,7 +85,12 @@ cost too much, or the next language feature — each needs design input.
   declaration order and before `return`/`break`/`continue` — an explicit
   IR `Drop` instruction, real `free` in native codegen, `str_copy` at
   binding time so literals and shared pointers never alias (double-free
-  impossible in checked programs); aggregates deferred (M35).
+  impossible in checked programs). Element-level unique copies (Milestone
+  35a): a String crossing into an array element, a struct/enum-payload
+  field, or a user-function `String` parameter is copied at that boundary
+  (the callee owns and drops its String params), so scope-exit drops are
+  always sound; aggregate tables/field slots themselves still leak
+  (bump-arena — safe, deep ownership is future work).
 - Enums and match (Milestone 10a): `enum` declarations with variants
   (payload types parsed for M10b), bare-variant construction, and the
   `match` expression — target evaluated once, arms in source order, `_`
@@ -436,10 +443,10 @@ standard library exists.`
 
 ## Next tasks
 
-1. Continue the memory model: drop order now covers `String` bindings
-   (M33 moves, M34 drops); aggregates (arrays of strings, structs with
-   string fields) need element-level unique copies before their inner
-   strings can drop (M35).
+1. Continue the memory model: element-level unique copies are in (M35a —
+   String bindings, call boundaries, and aggregate entries are all
+   sound); deep ownership remains — dropping array tables and struct
+   field slots needs field-wise move tracking at return (M35b).
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

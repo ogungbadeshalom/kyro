@@ -574,7 +574,9 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
                 if structs.contains_key(&p.ty.name) {
                     ParamKind::Struct
                 } else {
-                    ParamKind::Base
+                    ParamKind::Base(
+                        ValueType::from_name(&p.ty.name).unwrap_or(ValueType::Unit),
+                    )
                 }
             })
             .collect();
@@ -595,7 +597,9 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
                     if structs.contains_key(&p.ty.name) {
                         ParamKind::Struct
                     } else {
-                        ParamKind::Base
+                        ParamKind::Base(
+                            ValueType::from_name(&p.ty.name).unwrap_or(ValueType::Unit),
+                        )
                     }
                 })
                 .collect();
@@ -661,10 +665,13 @@ fn struct_table(program: &Program) -> HashMap<String, Vec<(String, ValueType)>> 
 }
 
 /// How a callee expects one parameter: a base value, or a struct that the
-/// call site must expand into one argument per field.
+/// call site must expand into one argument per field. Base carries the
+/// parameter's type so String arguments are copied at the call site (the
+/// callee owns and drops its String parameters — a shared pointer would
+/// be freed twice).
 #[derive(Clone, Copy)]
 enum ParamKind {
-    Base,
+    Base(ValueType),
     Struct,
 }
 
@@ -848,10 +855,14 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Emit Drops for the current scope's bindings (reverse declaration
-    /// order) at a normal scope exit. Nothing here yet — the pending drops
-    /// flow through `emit_all_drops` for terminators; plain fall-through
-    /// scope exits drop inline so they run before the caller's own drops.
+    /// order) at a normal scope exit. Skipped when the current block is
+    /// already terminated: a Return/Break/Continue terminator's
+    /// `emit_all_drops` has already dropped everything this scope owns,
+    /// and a second pass here would free the same buffers twice.
     fn emit_scope_drops(&mut self) {
+        if self.builder.is_terminated() || self.unreachable_tail {
+            return;
+        }
         let pending: Vec<SlotId> = self
             .drop_scopes
             .last()
@@ -891,9 +902,11 @@ impl<'a> Lowerer<'a> {
                     let mut values: Vec<(String, ValueType, ValueId)> = Vec::new();
                     for (index, (field, field_ty)) in fields.iter().enumerate() {
                         let value_id = match &call_targets {
-                            Some(targets) => targets.get(index).copied().unwrap_or_else(|| {
-                                self.builder.constant(Constant::zero(*field_ty), *name_span)
-                            }),
+                            Some(targets) => {
+                                targets.get(index).copied().unwrap_or_else(|| {
+                                    self.builder.constant(Constant::zero(*field_ty), *name_span)
+                                })
+                            }
                             None => match value.kind.as_ref() {
                                 ExprKind::StructLiteral { fields: literal, .. } => {
                                     match literal.iter().find(|(f, _, _)| f == field) {
@@ -938,6 +951,10 @@ impl<'a> Lowerer<'a> {
                                 }
                             },
                         };
+                        // A String field must not share the source binding's
+                        // buffer: the source drops at ITS scope exit while
+                        // this struct outlives it.
+                        let value_id = self.owning_copy(value_id, *name_span);
                         values.push((field.clone(), *field_ty, value_id));
                     }
                     self.declare_struct_binding(name, &struct_name, values, *mutable, *name_span);
@@ -960,19 +977,9 @@ impl<'a> Lowerer<'a> {
                 // may be a shared pointer. Only a str_copy result is already
                 // a fresh owned allocation.
                 if slot_ty == ValueType::Str {
-                    let already_owned = matches!(
-                        value.kind.as_ref(),
-                        ExprKind::Call { callee, .. }
-                            if callee == "str_copy"
-                    );
-                    if !already_owned {
-                        let owned = self.builder.call(
-                            "str_copy",
-                            vec![value_id],
-                            vec![ValueType::Str],
-                            *name_span,
-                        );
-                        self.builder.store(slot, owned[0], *name_span);
+                    if !Self::is_str_copy_call(value) {
+                        let owned = self.owning_copy(value_id, *name_span);
+                        self.builder.store(slot, owned, *name_span);
                     }
                     if let Some(scope) = self.drop_scopes.last_mut() {
                         scope.push((name.clone(), slot));
@@ -1054,7 +1061,12 @@ impl<'a> Lowerer<'a> {
                             },
                         };
                         match self.lookup(&format!("{name}.{field}")) {
-                            Some(slot) => self.builder.store(slot, value_id, *name_span),
+                            Some(slot) => {
+                                // String fields are copied in (the field's
+                                // slot owns its buffer uniquely).
+                                let value_id = self.owning_copy(value_id, *name_span);
+                                self.builder.store(slot, value_id, *name_span)
+                            }
                             None => self.error(
                                 "E0704",
                                 format!("assignment to unknown slot `{name}.{field}`"),
@@ -1074,24 +1086,17 @@ impl<'a> Lowerer<'a> {
                         // str_copy pass through unchanged).
                         let is_string_slot = self.function_slot_is_str(slot);
                         if is_string_slot {
-                            let old = self.builder.load(slot, *name_span);
-                            self.builder.drop(old, *name_span);
-                            let already_owned = matches!(
-                                value.kind.as_ref(),
-                                ExprKind::Call { callee, .. }
-                                    if callee == "str_copy"
-                            );
+                            let already_owned = Self::is_str_copy_call(value);
                             let incoming = if already_owned {
                                 value_id
                             } else {
-                                let owned = self.builder.call(
-                                    "str_copy",
-                                    vec![value_id],
-                                    vec![ValueType::Str],
-                                    *name_span,
-                                );
-                                owned[0]
+                                self.owning_copy(value_id, *name_span)
                             };
+                            // Copy BEFORE the drop: the incoming value may
+                            // share the old buffer (`s = s`, or a field of
+                            // the old value) and must survive it.
+                            let old = self.builder.load(slot, *name_span);
+                            self.builder.drop(old, *name_span);
                             self.builder.store(slot, incoming, *name_span);
                         } else {
                             self.builder.store(slot, value_id, *name_span);
@@ -1705,7 +1710,11 @@ impl<'a> Lowerer<'a> {
                 {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
                     for arg in args {
-                        arg_ids.push(self.lower_expr(arg));
+                        let value_id = self.lower_expr(arg);
+                        // A String element stored into an array is owned by
+                        // the table's eventual releaser; the source binding
+                        // still drops its own copy at scope exit.
+                        arg_ids.push(self.owning_copy(value_id, *callee_span));
                     }
                     let array_ty = if callee == "__arr_new" {
                         let element = arg_ids
@@ -1765,7 +1774,20 @@ impl<'a> Lowerer<'a> {
                 for (arg, kind) in args.iter().zip(expected.unwrap_or(&Vec::new())) {
                     match kind {
                         ParamKind::Struct => self.expand_struct_arg(arg, &mut arg_ids),
-                        ParamKind::Base => arg_ids.push(self.lower_expr(arg)),
+                        ParamKind::Base(ty) => {
+                            let value_id = self.lower_expr(arg);
+                            // A String argument is owned by the callee (it
+                            // drops its parameter at exit), so the caller
+                            // hands over a unique copy — a shared binding
+                            // buffer would be freed twice. A str_copy result
+                            // is already a fresh allocation.
+                            if *ty == ValueType::Str && !Self::is_str_copy_call(arg) {
+                                let owned = self.owning_copy(value_id, expr.span());
+                                arg_ids.push(owned);
+                            } else {
+                                arg_ids.push(value_id);
+                            }
+                        }
                     }
                 }
                 // Callee not in `fn_params` (a builtin): lower normally.
@@ -1936,7 +1958,10 @@ impl<'a> Lowerer<'a> {
                 let qualified = format!("{target_name}.{field}");
                 match self.lookup(&qualified) {
                     Some(slot) => {
-                        self.builder.store(slot, value_id, *field_span);
+                        // String fields are copied in; the field's slot owns
+                        // its buffer uniquely.
+                        let owned = self.owning_copy(value_id, *field_span);
+                        self.builder.store(slot, owned, *field_span);
                     }
                     None => self.error(
                         "E0704",
@@ -2046,7 +2071,8 @@ impl<'a> Lowerer<'a> {
     fn expand_struct_arg(&mut self, arg: &Expr, out: &mut Vec<ValueId>) {
         if let Some(fields) = struct_literal_fields(arg) {
             for (_, _, value) in fields {
-                out.push(self.lower_expr(value));
+                let value_id = self.lower_expr(value);
+                out.push(self.owning_copy(value_id, arg.span()));
             }
             return;
         }
@@ -2065,7 +2091,13 @@ impl<'a> Lowerer<'a> {
                     let produced = self.last_call_targets.clone();
                     for (index, (_, field_ty)) in fields.iter().enumerate() {
                         match produced.get(index) {
-                            Some(value) => out.push(*value),
+                            Some(value) => {
+                                // Payload registers may alias the argument's
+                                // binding buffer; the callee drops its Str
+                                // params, so hand over unique copies.
+                                let value_id = self.owning_copy(*value, *span);
+                                out.push(value_id)
+                            }
                             None => out.push(
                                 self.builder
                                     .constant(Constant::zero(*field_ty), *span),
@@ -2095,7 +2127,12 @@ impl<'a> Lowerer<'a> {
             };
             if let Some(fields) = fields {
                 if let Some(values) = self.flattened_source_fields(name, &fields, *span) {
-                    out.extend(values);
+                    // Field loads alias the source's slots; the callee owns
+                    // (and drops) its String parameters, so copy each one.
+                    for (_, value_id) in fields.iter().zip(values) {
+                        let value_id = self.owning_copy(value_id, *span);
+                        out.push(value_id);
+                    }
                     return;
                 }
             }
@@ -2227,6 +2264,9 @@ impl<'a> Lowerer<'a> {
         for (field, field_ty, value_id) in values {
             let qualified = format!("{name}.{field}");
             let slot = self.builder.add_slot(&qualified, field_ty, mutable, span);
+            // String fields get a unique copy (the constructor call's raw
+            // payload registers may alias the argument's binding buffer).
+            let value_id = self.owning_copy(value_id, span);
             self.builder.store(slot, value_id, span);
             self.declare(&qualified, slot);
         }
@@ -2298,6 +2338,36 @@ impl<'a> Lowerer<'a> {
             .get(slot.0)
             .map(|s| s.ty == ValueType::Str)
             .unwrap_or(false)
+    }
+
+    /// Whether `value` is a register of type String (heap-owning).
+    fn value_is_str(&self, value: ValueId) -> bool {
+        self.builder.value_type(value) == ValueType::Str
+    }
+
+    /// A String crossing into storage that outlives its binding (an array
+    /// element, a struct field, a user-call parameter) must be a UNIQUE
+    /// copy: the destination's owner will free it while the source binding
+    /// still drops its own. A fresh `str_copy` result passes through
+    /// unchanged (already a fresh allocation). Non-String values pass
+    /// through untouched.
+    fn owning_copy(&mut self, value: ValueId, span: Span) -> ValueId {
+        if !self.value_is_str(value) {
+            return value;
+        }
+        let owned = self
+            .builder
+            .call("str_copy", vec![value], vec![ValueType::Str], span);
+        owned[0]
+    }
+
+    /// True when `expr` is a call to `str_copy` (its result is already an
+    /// owned allocation; re-copying it is harmless but wasted work).
+    fn is_str_copy_call(expr: &Expr) -> bool {
+        matches!(
+            expr.kind.as_ref(),
+            ExprKind::Call { callee, .. } if callee == "str_copy"
+        )
     }
 
     fn lookup(&self, name: &str) -> Option<SlotId> {

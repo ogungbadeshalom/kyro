@@ -15,7 +15,7 @@ records the evidence.
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
-| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33) + drop order (M34) done; rest planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33), drop order (M34), element-level unique copies (M35a) done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
@@ -730,6 +730,40 @@ decision (see `memory-model.md`) is made.
       and matches the interpreter), and the full existing suite (372
       tests) unchanged — drops are invisible except through memory
       behavior.
+
+## Milestone 35a — Element-level unique copies (done)
+
+- [x] A `String` crossing into storage it does not own is copied at the
+      boundary, all in the IR lowerer (type-driven: only Str registers are
+      copied, via the lowering-internal `str_copy`; no new IR ops, no
+      validator/codegen changes). Entry points: array literals and
+      `push`/`set`/`insert` element args, struct and enum-payload fields
+      (let, whole-struct assign, `FieldAssign`, constructor binding, struct
+      argument expansion), and arguments to user functions taking a
+      `String` parameter (`ParamKind::Base` now carries the param type).
+      This fixes three latent native-path bugs found while designing:
+      array/struct entry shared a binding's buffer (use-after-free at the
+      binding's scope drop), and a `String` argument to a user call freed
+      the caller's live buffer (double free — M34's native test had this
+      path only in dead code).
+- [x] Assignment copy-before-drop: a String `var` assignment computes its
+      unique copy before dropping the old buffer (self-assignment
+      `s = s` and field-sharing sources are safe).
+- [x] Scope-exit double drop fixed: `emit_scope_drops` no longer emits a
+      second drop pass when the block is already terminated (Return's
+      `emit_all_drops` drops first, then the scope-exit pass dropped the
+      same buffers again — latent since M34, invisible to the IR evaluator
+      where Drop is a no-op, and fatal in native).
+- [x] Aggregates themselves (array tables, struct field slots) are still
+      not dropped (bump-arena): inner strings leak, which is safe. Deep
+      ownership (dropping aggregate contents) remains future work.
+- [x] Tests: IR faithfulness for aggregate ownership
+      (`aggregate_string_ownership_stays_faithful`) and String arguments
+      through loops/literals/array elements
+      (`string_args_to_user_calls_stay_faithful`), a native
+      aggregate-ownership test (50-iteration loop building arrays and
+      structs from bindings, String args, `push` chains — exit 0, matches
+      the interpreter), full workspace suite 375 green.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

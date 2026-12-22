@@ -1407,3 +1407,70 @@ fn array_index_out_of_bounds_matches_error() {
     assert_eq!(ast_code, "E0232");
     assert_eq!(ir_code, "E0232");
 }
+
+
+#[test]
+fn aggregate_string_ownership_stays_faithful() {
+    // M35a element-level unique copies: strings entering arrays and struct
+    // fields must be owned copies on the native path (a shared buffer would
+    // be freed by the binding's scope drop while the aggregate lives on).
+    // All three paths must produce identical output.
+    assert_same_output("\
+fn main() {
+    let name = \"ada\"
+    let words = [name, \"grace\"]
+    print(words[0])
+    print(words[1])
+    let more = push(words, name)
+    print(more[2])
+    var updated = [name]
+    updated = set(updated, 0, name)
+    print(updated[0])
+    let box = Label { text: name, size: 3 }
+    print(box.text)
+    let replaced = Label { text: \"new\", size: 1 }
+    print(replaced.text)
+    print(len(more))
+}
+
+struct Label { text: String, size: Int }
+");
+}
+
+#[test]
+fn string_args_to_user_calls_stay_faithful() {
+    // The callee owns and drops its String parameters; the call site hands
+    // over unique copies (a shared binding buffer would be freed twice, a
+    // literal's static memory freed at all). Inside loops, with literals,
+    // and with array-element reads.
+    assert_same_output("\
+fn main() {
+    var i = 0
+    var total = 0
+    while i < 20 {
+        let tag = \"item\"
+        total = total + measure(tag)
+        i = i + 1
+    }
+    print(total)
+    print(measure(\"literal\"))
+    let words = [\"alpha\", \"beta\"]
+    print(measure(words[0]))
+    let box = Label { text: \"field\", size: 2 }
+    print(describe(box))
+}
+
+fn measure(word: String) -> Int {
+    let n = len(word)
+    let marker = word + \"!\"
+    return n + len(marker)
+}
+
+fn describe(box: Label) -> String {
+    let text = box.text + \"?\"
+    return text
+}
+
+struct Label { text: String, size: Int }
+");
+}

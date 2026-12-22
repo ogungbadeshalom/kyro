@@ -18,6 +18,8 @@ fn main() {
     print(x)
 }"
         .to_string()
+    } else if name.ends_with(".kyro") {
+        std::fs::read_to_string(name).expect("file exists")
     } else {
         let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         path.pop();

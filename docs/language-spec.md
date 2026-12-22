@@ -230,6 +230,13 @@ fn main() {
   programs). String literals are copied into owned memory when bound, so
   dropping never releases static data. Arrays of strings and structs with
   string fields do not drop their inner strings yet (see the roadmap).
+- **Boundary copies (M35a)**: a `String` crossing into storage it does not
+  own is copied at that boundary — array elements (literals,
+  `push`/`set`/`insert`), struct and enum-payload fields, and arguments to
+  user functions taking a `String` parameter (the callee owns and drops
+  its parameters). Copies are invisible to program behavior; they exist
+  so the scope-exit drops of the source binding can never free a buffer an
+  aggregate or callee still holds.
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
 - **Structs as return values** (Milestone 8): a function whose return type is

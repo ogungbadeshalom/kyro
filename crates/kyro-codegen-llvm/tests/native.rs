@@ -1052,3 +1052,45 @@ fn main2() {
         interpreter_output(src)
     );
 }
+
+
+#[test]
+fn builds_aggregate_ownership_native() {
+    // M35a: element-level unique copies. Strings entering arrays and struct
+    // fields, and String arguments into user calls (which drop their String
+    // parameters), must be owned copies on the native path. Shared buffers
+    // would be use-after-free (binding scope-drop) or double-free (callee
+    // parameter drop); either aborts the exe. Must run clean and match the
+    // interpreter exactly.
+    let src = "\
+fn main() {
+    var i = 0
+    var total = 0
+    while i < 50 {
+        let tag = \"item\"
+        let words = [tag, \"const\"]
+        total = total + measure(words[0])
+        let box = Label { text: tag, size: 2 }
+        total = total + len(box.text)
+        i = i + 1
+    }
+    print(total)
+    let one = \"solo\"
+    let one = \"solo\"
+    let held = push([one, one], one)
+    print(held[1])
+    print(measure(\"literal\"))
+}
+
+fn measure(word: String) -> Int {
+    let marker = word + \"!\"
+    return len(marker)
+}
+
+struct Label { text: String, size: Int }
+";
+    assert_eq!(
+        native_output(src, "kyro-native-aggregate.exe"),
+        interpreter_output(src)
+    );
+}

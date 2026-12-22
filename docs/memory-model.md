@@ -109,6 +109,12 @@ open questions below are answered or deferred there.
   scope exit in reverse declaration order, and before `return`, `break`,
   and `continue`. The IR carries an explicit `Drop` instruction; native
   codegen emits real `free` calls (string literals are copied into owned
-  memory at binding time, so static data is never freed). Aggregates
-  (arrays of strings, structs with string fields) are not dropped yet —
-  their element pointers still share buffers — see `roadmap.md` M35.
+  memory at binding time, so static data is never freed).
+- Element-level unique copies (M35a): a `String` crossing into storage it
+  does not own is copied at the boundary — array elements (literals,
+  `push`/`set`/`insert`), struct and enum-payload fields, and arguments to
+  user functions taking a `String` (the callee owns and drops its
+  parameter). A `String` that escapes its binding never leaves a shared
+  buffer behind, so scope-exit drops are always sound. Field slots and
+  array tables themselves are still not dropped (bump-arena) — their inner
+  strings leak, which is safe (leak ≠ use-after-free); see `roadmap.md` M35.
