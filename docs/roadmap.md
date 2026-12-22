@@ -14,7 +14,7 @@ records the evidence.
 | 5 | Typed, validated Kyro IR (`kyro-ir`) | M3 | **done** |
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
-| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len` done; rest planned |
+| 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of` done; rest planned |
 | 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
@@ -325,6 +325,30 @@ Acceptance evidence:
       faithfulness (interpreter and IR agree on `len` of pushed/set arrays,
       including `String` elements), and a native output test with exact
       expected text.
+
+## Milestone 16 — Array `contains` + `index_of` (Phase 8, third slice) (done)
+
+- [x] `contains(arr, value) -> Bool` and `index_of(arr, value) -> Int`
+      (first matching position, `-1` when absent). Element-generic like
+      `push`/`set`; the checker validates the element argument against the
+      array's element type (`E0404`) and arity (`E0300`). String `contains`
+      (M14) keeps routing through the static builtin table — the IR
+      validator now routes by the first argument's type, not the name.
+- [x] Interpreter and IR evaluator share the `eval_builtin` arms; IR
+      lowering derives the scalar result type (`Bool`/`Int`) from the call.
+- [x] Native codegen: one runtime helper `kyro_arr_index_of(arr, value,
+      is_str, str_value)` serves both builtins — i64 slot equality for
+      scalar elements, `kyro_str_cmp` per element for String arrays.
+      Contains compares the result against `-1`; `index_of` returns it.
+- [x] Latent Float-array bug fixed in native codegen (same class as M15's
+      Str bug): Float elements were stored as raw double registers into
+      the i64 slots. All four element boundaries (`__arr_new` store,
+      `__arr_get` read, `push`/`set` widening, and the new needle
+      widening) now `bitcast` between `double` and `i64`.
+- [x] Tests at every layer: checker acceptance + arity/type errors, IR
+      faithfulness across Int/String/Float arrays, and a native test with
+      exact expected output (including the Float roundtrip that pins the
+      bitcast fix).
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

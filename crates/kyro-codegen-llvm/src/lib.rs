@@ -616,6 +616,39 @@ define i32 @kyro_str_cmp(ptr %a, ptr %b) {
   %result = select i1 %b_smaller, i32 1, i32 %neg
   ret i32 %result
 }
+
+; First position of a wide value in an array, or -1. Elements are stored
+; widened to i64 (Float as its bits, Str as its pointer); strings compare
+; by content (%is_str picks kyro_str_cmp over i64 equality).
+define i64 @kyro_arr_index_of(ptr %arr, i64 %value, i1 %is_str, ptr %str_value) {
+entry:
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  br label %scan
+scan:
+  %i = phi i64 [ 0, %entry ], [ %next, %check ]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %missing, label %load
+load:
+  %slot = getelementptr inbounds i64, ptr %arr, i64 1
+  %elem_slot = getelementptr inbounds i64, ptr %slot, i64 %i
+  %elem = load i64, ptr %elem_slot
+  %eq_bits = icmp eq i64 %elem, %value
+  br i1 %is_str, label %strcmp, label %check
+strcmp:
+  %strp = inttoptr i64 %elem to ptr
+  %cmp = call i32 @kyro_str_cmp(ptr %strp, ptr %str_value)
+  %str_eq = icmp eq i32 %cmp, 0
+  br label %check
+check:
+  %found = phi i1 [ %eq_bits, %load ], [ %str_eq, %strcmp ]
+  %next = add i64 %i, 1
+  br i1 %found, label %hit, label %scan
+hit:
+  ret i64 %i
+missing:
+  ret i64 -1
+}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -1205,6 +1238,70 @@ fn emit_call(
             );
             return;
         }
+        ("contains", 2) | ("index_of", 2)
+            if matches!(arg0_ty, kyro_ir::ValueType::Array(_)) =>
+        {
+            // Search an array for a value. Elements are stored widened to
+            // i64 slots (Float as bits, Str as pointers); strings compare
+            // by content, everything else by widened bits. The runtime
+            // helper returns the first index or -1.
+            let element_ty = function
+                .value_types
+                .get(args[1].0)
+                .copied()
+                .unwrap_or(kyro_ir::ValueType::Unit);
+            let needle = match element_ty {
+                kyro_ir::ValueType::Bool | kyro_ir::ValueType::Char => {
+                    let wide = format!("%needlew{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {wide} = zext {} {} to i64",
+                        type_name(element_ty),
+                        value_reg(args[1])
+                    );
+                    wide
+                }
+                kyro_ir::ValueType::Str => {
+                    let raw = format!("%needles{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {raw} = ptrtoint ptr {} to i64",
+                        value_reg(args[1])
+                    );
+                    raw
+                }
+                kyro_ir::ValueType::Float => {
+                    let bits = format!("%needlef{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {bits} = bitcast double {} to i64",
+                        value_reg(args[1])
+                    );
+                    bits
+                }
+                _ => value_reg(args[1]),
+            };
+            let is_str = matches!(element_ty, kyro_ir::ValueType::Str);
+            let needle_str: &str = if is_str { &value_reg(args[1]) } else { "null" };
+            let found = format!("%arrfind{}", target.0);
+            let _ = writeln!(
+                out,
+                "  {found} = call i64 @kyro_arr_index_of(ptr {}, i64 {}, i1 {}, ptr {})",
+                arg0(args),
+                needle,
+                if is_str { 1 } else { 0 },
+                needle_str
+            );
+            if callee == "contains" {
+                let _ = writeln!(
+                    out,
+                    "  {target_str} = icmp ne i64 {found}, -1"
+                );
+            } else {
+                let _ = writeln!(out, "  {target_str} = add i64 {found}, 0");
+            }
+            return;
+        }
         ("len", 1) if arg0_ty == kyro_ir::ValueType::Str => {
             let _ = writeln!(out, "  {target_str} = call i64 @kyro_len(ptr {})", arg0(args));
             return;
@@ -1297,6 +1394,16 @@ fn emit_call(
                         );
                         raw
                     }
+                    kyro_ir::ValueType::Float => {
+                        // Slots are i64; a Float travels as its bit pattern.
+                        let bits = format!("%fb{}.{}", target.0, index);
+                        let _ = writeln!(
+                            out,
+                            "  {bits} = bitcast double {} to i64",
+                            value_reg(*arg)
+                        );
+                        bits
+                    }
                     _ => value_reg(*arg),
                 };
                 let _ = writeln!(out, "  store i64 {}, ptr {}", value, slot);
@@ -1332,6 +1439,12 @@ fn emit_call(
                         "  {target_str} = inttoptr i64 {raw} to ptr"
                     );
                 }
+                kyro_ir::ValueType::Float => {
+                    let _ = writeln!(
+                        out,
+                        "  {target_str} = bitcast i64 {raw} to double"
+                    );
+                }
                 _ => {
                     let _ = writeln!(out, "  {target_str} = add i64 {raw}, 0");
                 }
@@ -1360,6 +1473,15 @@ fn emit_call(
                         value_reg(args[1])
                     );
                     raw
+                }
+                kyro_ir::ValueType::Float => {
+                    let bits = format!("%pushf{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {bits} = bitcast double {} to i64",
+                        value_reg(args[1])
+                    );
+                    bits
                 }
                 _ => value_reg(args[1]),
             };
@@ -1391,6 +1513,15 @@ fn emit_call(
                         value_reg(args[2])
                     );
                     raw
+                }
+                kyro_ir::ValueType::Float => {
+                    let bits = format!("%setf{}", target.0);
+                    let _ = writeln!(
+                        out,
+                        "  {bits} = bitcast double {} to i64",
+                        value_reg(args[2])
+                    );
+                    bits
                 }
                 _ => value_reg(args[2]),
             };

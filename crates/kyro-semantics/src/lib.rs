@@ -2838,18 +2838,38 @@ impl<'a> Checker<'a> {
             return Type::Unit;
         }
 
-        // `len` also accepts an `Array<T>` (element count). The String
-        // form falls through to the builtin table below.
-        if callee == "len" {
-            if let Some(Type::Array(_)) = arg_types.first() {
-                if args.len() != 1 {
+        // Array helpers: `len`/`contains`/`index_of` accept an `Array<T>`
+        // first argument. The String `len` falls through to the builtin
+        // table below.
+        if callee == "len" || callee == "contains" || callee == "index_of" {
+            if let Some(Type::Array(code)) = arg_types.first().copied() {
+                let expected = if callee == "len" { 1 } else { 2 };
+                if args.len() != expected {
                     self.error(
                         "E0300",
-                        format!("`len` expects 1 argument, found {}", args.len()),
+                        format!("`{callee}` expects {expected} argument(s), found {}", args.len()),
                         callee_span,
                     );
                 }
-                return Type::Int;
+                if callee != "len" && args.len() == 2 {
+                    let element = ARRAY_ELEMS[code];
+                    let value_ty = arg_types[1];
+                    if !value_ty.is_unknown() && !compatible(element, value_ty) {
+                        self.error(
+                            "E0404",
+                            format!(
+                                "element argument of `{callee}` expects `{}`, found `{}`",
+                                element.name(),
+                                value_ty.name()
+                            ),
+                            args[1].span(),
+                        );
+                    }
+                }
+                return match callee {
+                    "contains" => Type::Bool,
+                    _ => Type::Int,
+                };
             }
         }
 
@@ -5022,5 +5042,40 @@ fn main() {
         // Wrong arity still checked; wrong first-arg type is E0404.
         assert_eq!(codes("fn main() {\nlet a = [1]\nlen(a, a)\n}"), vec!["E0300"]);
         assert_eq!(codes("fn main() {\nlen(3)\n}"), vec!["E0404"]);
+    }
+
+    #[test]
+    fn array_contains_and_index_of_are_checked() {
+        let diags = check_src(
+            "fn main() {\nlet a = [1, 2, 3]\nprint(contains(a, 2))\nprint(index_of(a, 3))\nprint(contains(a, 9))\nprint(index_of(a, 9))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // String elements check against the element type.
+        let diags = check_src(
+            "fn main() {\nlet words = [\"a\", \"b\"]\nprint(contains(words, \"b\"))\nprint(index_of(words, \"z\"))\n}",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Arity and element-type mismatches.
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\ncontains(a)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nindex_of(a, a, a)\n}"),
+            vec!["E0300"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\ncontains(a, \"x\")\n}"),
+            vec!["E0404"]
+        );
+        assert_eq!(
+            codes("fn main() {\nlet a = [1]\nindex_of(a, 1.5)\n}"),
+            vec!["E0404"]
+        );
+        // String `contains` still routes to the builtin table.
+        assert_eq!(
+            codes("fn main() {\nprint(contains(\"abc\", \"b\"))\n}"),
+            Vec::<String>::new()
+        );
     }
 }

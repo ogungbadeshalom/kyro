@@ -242,8 +242,21 @@ fn validate_instruction(
         }
         Instruction::Call { targets, callee, args, span } => {
             // Array builtins derive their types from the arguments (they
-            // are element-generic; no static signature exists).
-            if callee == "__arr_new" || callee == "push" || callee == "set" || callee == "__arr_get"
+            // are element-generic; no static signature exists). `contains`
+            // also exists on Strings (static signature) — route by the
+            // first argument's type, not the name.
+            let first_is_array = args
+                .first()
+                .and_then(|arg| ctx.value_type(*arg))
+                .map(|ty| matches!(ty, ValueType::Array(_)))
+                .unwrap_or(false);
+            if (callee == "__arr_new"
+                || callee == "push"
+                || callee == "set"
+                || callee == "__arr_get"
+                || callee == "contains"
+                || callee == "index_of")
+                && (callee == "__arr_new" || first_is_array)
             {
                 validate_array_builtin(ctx, callee, targets, args, span, diagnostics);
                 return;
@@ -369,6 +382,9 @@ fn validate_array_builtin(
             ValueType::Array(code) => kyro_interpreter::ARRAY_ELEMS[code],
             _ => ValueType::Unit,
         },
+        // contains/index_of are element-generic but scalar-typed results.
+        "contains" => ValueType::Bool,
+        "index_of" => ValueType::Int,
         _ => array_ty,
     };
     let expected_args = match callee {

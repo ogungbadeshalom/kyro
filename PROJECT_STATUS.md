@@ -4,8 +4,8 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 15 — array `len`: complete** (M14 string builtins, M15 in one
-Phase 8 stdlib push).
+**Milestone 16 — array `contains`/`index_of`: complete** (M14 string
+builtins, M15 array `len`, M16 searches — a three-slice Phase 8 stdlib push).
 Next: further memory-model slices (drop order once values own heap memory),
 standard library growth, or the next language feature — each needs design
 input.
@@ -228,6 +228,12 @@ input.
   array header directly (`{len, elems[]}` layout). Exposed and fixed a
   latent codegen bug: `String` array elements needed
   `ptrtoint`/`inttoptr` at the helper store/read boundaries.
+- Array searches (M16): `contains(arr, value) -> Bool` and
+  `index_of(arr, value) -> Int` (first match, `-1` when absent),
+  element-generic like `push`/`set`; one native runtime helper serves both
+  (`strcmp` for String elements, widened i64 equality for scalars). Fixed
+  the Float sibling of M15's latent bug: Float array elements now
+  `bitcast` between `double` and `i64` at every store/read boundary.
 - Documentation: language spec (incl. Generics section), grammar, type
   system, memory model research,
   compiler architecture, optimization strategy, runtime design, roadmap,
@@ -335,8 +341,9 @@ standard library exists.`
 1. Continue the memory model as the language grows: drop order (ADR-0005)
    becomes enforceable when values own heap memory (`String` leaving the
    host, arrays); move-construct `String` semantics.
-2. Grow the standard library beyond the string builtins and array `len`
-   (more string and array helpers, more math, I/O beyond `print`); decide
-   what deserves builtin status versus user-land code.
+2. Grow the standard library beyond the string builtins and array
+   `len`/`contains`/`index_of` (more string and array helpers, more math,
+   I/O beyond `print`); decide what deserves builtin status versus
+   user-land code.
 3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

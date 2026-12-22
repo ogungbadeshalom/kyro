@@ -44,6 +44,16 @@ pub fn eval_builtin(
         ("ceil", [Value::Float(v)]) => Value::Float(v.ceil()),
         ("len", [Value::Str(s)]) => Value::Int(s.chars().count() as i64),
         ("len", [Value::Array(items)]) => Value::Int(items.len() as i64),
+        ("contains", [Value::Array(items), value]) => {
+            Value::Bool(items.iter().any(|e| *e == *value))
+        }
+        ("index_of", [Value::Array(items), value]) => Value::Int(
+            items
+                .iter()
+                .position(|e| *e == *value)
+                .map(|i| i as i64)
+                .unwrap_or(-1),
+        ),
         ("chr", [Value::Int(v)]) => match char::from_u32(*v as u32) {
             Some(c) => Value::Char(c),
             None => {

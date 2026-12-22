@@ -844,6 +844,27 @@ fn lowers_and_matches_array_push_set_len() {
 }
 
 #[test]
+fn lowers_and_matches_array_contains_index_of() {
+    assert_same_output(
+        "\nfn main() {\n\
+        \x20   let a = [1, 2, 3]\n\
+        \x20   print(contains(a, 2))\n\
+        \x20   print(contains(a, 9))\n\
+        \x20   print(index_of(a, 3))\n\
+        \x20   print(index_of(a, 9))\n\
+        \x20   let words = [\"alpha\", \"beta\"]\n\
+        \x20   print(contains(words, \"beta\"))\n\
+        \x20   print(contains(words, \"gamma\"))\n\
+        \x20   print(index_of(words, \"beta\"))\n\
+        \x20   print(index_of(words, \"zeta\"))\n\
+        \x20   let f = [1.5, 2.5]\n\
+        \x20   print(contains(f, 2.5))\n\
+        \x20   print(f[1] + 0.5)\n\
+        }",
+    );
+}
+
+#[test]
 fn lowers_and_matches_array_in_function_and_loop() {
     assert_same_output(
         "\nfn sum(items: Array<Int>) -> Int {\n\

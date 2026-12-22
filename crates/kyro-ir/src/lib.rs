@@ -1528,7 +1528,11 @@ impl<'a> Lowerer<'a> {
                 // Array builtins are element-generic: derive the result
                 // type from the arguments the same way the validator does.
                 // (All arguments lower normally — no struct expansion.)
-                if callee == "__arr_new" || callee == "push" || callee == "set" {
+                // String `contains` also lands here; its result is Bool
+                // either way, so the name-based route is safe.
+                if callee == "__arr_new" || callee == "push" || callee == "set"
+                    || callee == "contains" || callee == "index_of"
+                {
                     let mut arg_ids: Vec<ValueId> = Vec::new();
                     for arg in args {
                         arg_ids.push(self.lower_expr(arg));
@@ -1550,10 +1554,17 @@ impl<'a> Lowerer<'a> {
                             .map(|id| self.builder.value_type(*id))
                             .unwrap_or(ValueType::Array(0))
                     };
+                    // contains/index_of are element-generic too, but their
+                    // result is a scalar (Bool/Int), not the array type.
+                    let result_ty = match callee.as_str() {
+                        "contains" => ValueType::Bool,
+                        "index_of" => ValueType::Int,
+                        _ => array_ty,
+                    };
                     let targets = self.builder.call(
                         callee,
                         arg_ids,
-                        vec![array_ty],
+                        vec![result_ty],
                         *callee_span,
                     );
                     self.last_call_targets = targets.clone();

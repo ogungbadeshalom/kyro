@@ -518,6 +518,33 @@ fn main() {
 }
 
 #[test]
+fn builds_array_contains_native() {
+    // contains/index_of scan the array in a runtime helper; Str elements
+    // compare by content (strcmp), Float elements by widened bits.
+    let src = "\
+fn main() {
+    let a = [1, 2, 3]
+    print(contains(a, 2))
+    print(contains(a, 9))
+    print(index_of(a, 3))
+    print(index_of(a, 9))
+    let words = [\"alpha\", \"beta\"]
+    print(contains(words, \"beta\"))
+    print(contains(words, \"gamma\"))
+    print(index_of(words, \"beta\"))
+    print(index_of(words, \"zeta\"))
+    let f = [1.5, 2.5]
+    print(contains(f, 2.5))
+    print(f[1] + 0.5)
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arrfind.exe"),
+        "true\nfalse\n2\n-1\ntrue\nfalse\n1\n-1\ntrue\n3\n".replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn builds_extern_string_return_native() {
     // Phase 6: an extern returning String copies the host's borrowed
     // pointer at the call site. Pairs with the kyro-desktop slot cache.
