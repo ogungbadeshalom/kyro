@@ -4,17 +4,17 @@ Last updated: 2026-12-22
 
 ## Current milestone
 
-**Milestone 32 — array `concat`: complete**
-(M14 string builtins,
+**Milestone 33 — string move semantics: complete** (M14 string builtins,
 M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
 `repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
-`concat` — a nineteen-slice Phase 8 stdlib push).
-Next: further memory-model slices (drop order once values own heap memory),
-standard library growth, or the next language feature — each needs design
-input.
+`concat`, M33 string move semantics — nineteen stdlib slices plus the
+first post-ADR-0005 memory-model slice).
+Next: drop order (now enforceable for `String`), borrow ergonomics if
+read-copies cost too much, or the next language feature — each needs
+design input.
 
 ## Completed features
 
@@ -74,7 +74,11 @@ input.
   do not move; copy types never move; fresh assignment to a `var` revives
   the binding. Verified by positive and negative tests, and by the CLI
   (`kyro check` renders E0900 with source location and caret). Enums move
-  under the same rule (Milestone 10).
+  under the same rule (Milestone 10). String move semantics (Milestone 33):
+  `String` joins the move rule — heap-owning values move at `let`/assign/
+  `return`/user-function arguments (`E0900` on use after move), while
+  `print`, concat, all string builtins, comparisons, and string-typed
+  payloads take implicit read-copies (binding stays usable).
 - Enums and match (Milestone 10a): `enum` declarations with variants
   (payload types parsed for M10b), bare-variant construction, and the
   `match` expression — target evaluated once, arms in source order, `_`
@@ -426,8 +430,9 @@ standard library exists.`
 ## Next tasks
 
 1. Continue the memory model as the language grows: drop order (ADR-0005)
-   becomes enforceable when values own heap memory (`String` leaving the
-   host, arrays); move-construct `String` semantics.
+   is now enforceable for `String` (it moves — M33); arrays and structs
+   with string fields follow the same pattern, plus deterministic drop
+   order once the runtime owns freeing.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

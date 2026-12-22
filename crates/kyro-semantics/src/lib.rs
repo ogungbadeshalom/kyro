@@ -2840,13 +2840,20 @@ impl<'a> Checker<'a> {
             );
         }
 
-        // Struct arguments move into the call (ADR-0005); copy-type
-        // arguments do not. Marked after type checking so an argument
-        // expression's own errors are reported first.
-        for (arg, arg_ty) in args.iter().zip(&arg_types) {
-            if let ExprKind::Ident { name, .. } = arg.kind.as_ref() {
-                if Self::moves(*arg_ty) {
-                    self.mark_moved(name);
+        // Struct, enum, and String arguments move into USER function calls
+        // (ADR-0005); builtins/externs/print are read-only consumers and
+        // take implicit copies. Marked after type checking so argument
+        // expression errors report first. Only bare `Ident` arguments move
+        // (a function call or field read produces a fresh value).
+        if self.functions.contains_key(callee)
+            && !builtin_signature(callee).is_some()
+            && callee != "print"
+        {
+            for (arg, arg_ty) in args.iter().zip(&arg_types) {
+                if let ExprKind::Ident { name, .. } = arg.kind.as_ref() {
+                    if Self::moves(*arg_ty) {
+                        self.mark_moved(name);
+                    }
                 }
             }
         }
@@ -3287,10 +3294,11 @@ impl<'a> Checker<'a> {
             .find_map(|scope| scope.get_mut(name))
     }
 
-    /// Struct and enum types move; the six built-in types copy. `Unknown`
-    /// copies so an earlier error does not cascade into spurious move errors.
+    /// Struct, enum, and String types move; the other built-in types copy.
+    /// `Unknown` copies so an earlier error does not cascade into spurious
+    /// move errors.
     fn moves(ty: Type) -> bool {
-        matches!(ty, Type::Struct(_) | Type::Enum(_))
+        matches!(ty, Type::Struct(_) | Type::Enum(_) | Type::String)
     }
 
     /// Record that `name`'s struct value moved away from here. Copy-type
@@ -4080,6 +4088,52 @@ mod tests {
 
         // Copy types never move: reuse is fine.
         ok("fn main() {\n    let n = 5\n    let m = n\n    print(n + m)\n}");
+    }
+
+    #[test]
+    fn string_moves_are_enforced() {
+        // ADR-0005: String owns heap memory, so it moves like structs and
+        // enums. Read-only consumers (print, concat, builtins,
+        // comparisons) take implicit copies and do not move.
+
+        // Moves are legal: binding, assignment, argument, return.
+        ok("fn main() {\n    let s = \"kyro\"\n    let t = s\n    print(t)\n}");
+        ok("fn main() {\n    var t = \"x\"\n    let s = \"kyro\"\n    t = s\n    print(t)\n}");
+        ok("fn greet(name: String) -> String {\n    return \"hi \" + name\n}\n\nfn main() {\n    let s = \"kyro\"\n    print(greet(s))\n}");
+        ok("fn pick(s: String) -> String {\n    return s\n}\n\nfn main() {\n    let s = \"kyro\"\n    print(pick(s))\n}");
+
+        // Use after move at a binding.
+        assert_eq!(
+            codes("fn main() {\n    let s = \"kyro\"\n    let t = s\n    print(s)\n}"),
+            vec!["E0900"]
+        );
+        // Use after move into an assignment.
+        assert_eq!(
+            codes("fn main() {\n    var t = \"x\"\n    let s = \"kyro\"\n    t = s\n    print(s)\n}"),
+            vec!["E0900"]
+        );
+        // Use after moving into a user function call.
+        assert_eq!(
+            codes("fn take(s: String) -> Int {\n    return len(s)\n}\n\nfn main() {\n    let s = \"kyro\"\n    let a = take(s)\n    let b = take(s)\n    print(a + b)\n}"),
+            vec!["E0900"]
+        );
+        // Use after move at return.
+        assert_eq!(
+            codes("fn pick(s: String) -> String {\n    let t = s\n    return s\n}\n\nfn main() {\n    print(pick(\"x\"))\n}"),
+            vec!["E0900"]
+        );
+
+        // Read-only consumers never move: print, concat, string builtins,
+        // comparisons, and reuse after them is fine.
+        ok("fn main() {\n    let s = \"kyro\"\n    print(s)\n    print(s + \"!\")\n    print(len(s))\n    print(upper(s) + lower(s) + trim(s))\n    print(contains(s, \"yr\"))\n    print(starts_with(s, \"ky\") && ends_with(s, \"ro\"))\n    print(find(s, \"y\"))\n    print(substring(s, 0, 2))\n    print(repeat(s, 2))\n    print(pad_left(s, 6, \".\"))\n    print(char_at(s, 0))\n    print(code_at(s, 0))\n    print(split(s, \"y\")[0])\n    print(to_int(\"42\") + to_int(\" 7 \"))\n    if s == \"kyro\" {\n        print(s)\n    }\n}");
+
+        // Assignment revives a moved binding.
+        ok("fn main() {\n    let s = \"kyro\"\n    let t = s\n    var s2 = \"again\"\n    s2 = \"new\"\n    print(s2)\n}");
+
+        // Strings inside structs/enums/arrays are read-only payloads:
+        // reading a field copies; the container stays usable.
+        ok("struct Named { name: String }\n\nfn main() {\n    let p = Named { name: \"kyro\" }\n    let n = p.name\n    print(n + \"!\" + p.name)\n}");
+        ok("fn main() {\n    let words = [\"a\", \"b\"]\n    let w = words[0]\n    print(w + words[1])\n}");
     }
 
     #[test]

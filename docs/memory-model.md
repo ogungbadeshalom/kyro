@@ -94,10 +94,13 @@ open questions below are answered or deferred there.
   their memory.
 - No Kyro code can allocate, take an address, alias, or free memory.
 - The checker enforces the ADR-0005 value-semantics rules that exist in the
-  language so far: structs have one owner and **move** (assignment `r = q`,
-  `let q = p`, argument passing to a struct parameter, and `return` all
-  transfer ownership; using a moved binding is the compile-time error
-  `E0900`), while the six built-in types copy freely. Assignment to a
+  language so far: structs and enums have one owner and **move**
+  (assignment `r = q`, `let q = p`, argument passing to a struct parameter,
+  and `return` all transfer ownership; using a moved binding is the
+  compile-time error `E0900`), `String` moves the same way (it owns heap
+  memory; `print`, concat, string builtins, and comparisons take implicit
+  read-copies and do not move), while the remaining built-in types
+  (`Int`, `Float`, `Bool`, `Char`, `Unit`) copy freely. Assignment to a
   `var` gives the binding a fresh value and clears the moved state.
 - Therefore use-after-move is impossible in checked programs; the other
   safety properties still hold vacuously (there is no heap access yet). Do

@@ -15,7 +15,7 @@ records the evidence.
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
-| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule + tests done; rest planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33) done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
@@ -672,6 +672,31 @@ decision (see `memory-model.md`) is made.
       Str elements, inputs untouched, slice-empties, sum/sort
       composition), and a native test with exact expected output
       (passed first run).
+
+## Milestone 33 — String move semantics (done)
+
+- [x] `String` joins the move rule: `moves()` now accepts Struct, Enum,
+      AND String (ADR-0005: compound/heap-owning values move; Int/Float/
+      Bool/Char/Unit stay Copy). A string binding used after a move is
+      `E0900` — same machinery as structs: marked at `let` initializers,
+      assignment values (assignment revives the binding), `return`
+      values, and user-function call arguments.
+- [x] Ergonomics decision (design doc approved by the user): reads are
+      implicit copies at the consumers. `print`, string `+` concat, all
+      string builtins (`len` through `to_float`), comparisons, and
+      string-typed struct/enum/array payloads are read-only — they copy
+      the value and the binding stays usable. Call-argument marking is
+      gated to user functions: table builtins are not in `functions`,
+      externs and `print` are excluded explicitly.
+- [x] No `copy()` builtin, no drop order, no partial moves or borrows
+      this slice (per the design doc; borrows remain ADR-0005's
+      escalation path if read-copy ergonomics ever cost too much).
+- [x] Tests: `string_moves_are_enforced` — legal moves (let/assign/
+      user-call/return), `E0900` use-after-move in all four positions,
+      the full read-only consumer list, `var` revival, and strings as
+      read-only struct-field and array-element payloads.
+- [x] Docs: language spec §6 move section, memory model "what is true
+      today", this section, project status.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

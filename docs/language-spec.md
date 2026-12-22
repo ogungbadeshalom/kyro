@@ -210,7 +210,15 @@ fn main() {
   transfers ownership — `p` cannot be used afterwards (`E0900`); the same
   applies to whole-struct assignment (`r = q` on a `var`), passing a struct
   to a function, and returning one. Copy-type variables (`Int`, `Float`,
-  `Bool`, `String`, `Char`, `Unit`) are unaffected. Assigning a new value
+  `Bool`, `Char`, `Unit`) are unaffected. `String` also **moves** (it owns
+  heap memory): binding it, assigning it, returning it, or passing it to a
+  user function transfers ownership — use afterwards is `E0900`, and
+  assigning a fresh value to a `var` revives the binding. Read-only
+  consumers take an implicit copy and do not move: `print`, string
+  concatenation (`s + t`), every string builtin (`len`, `upper`, `trim`,
+  `split`, ...), and comparisons. Strings inside structs, enums, and
+  arrays are read-only payloads — reading a field or element copies.
+  Assigning a new value
   to a `var` (`r = Point { ... }`) gives it a fresh owner and makes it
   usable again. Reading a field (`q.x`) copies that field and does not move
   the struct.
