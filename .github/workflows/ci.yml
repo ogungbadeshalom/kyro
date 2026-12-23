@@ -89,7 +89,7 @@ jobs:
       - name: Relay kyro-cli failure detail as annotations
         if: failure()
         run: |
-          cargo test -p kyro-cli --test-threads=1 2>&1 | tail -120 > cli-linux-failure.txt || true
+          cargo test -p kyro-cli -- --test-threads=1 2>&1 | tail -120 > cli-linux-failure.txt || true
           grep -E "panicked|Diagnostic|E0[0-9]+|error:" cli-linux-failure.txt | head -25 | while IFS= read -r line; do
             echo "::error::${line:0:300}"
           done
