@@ -2258,7 +2258,13 @@ fn default_triple() -> String {
     {
         "x86_64-pc-windows-msvc".to_string()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        // macOS runners are arm64; the triple decides Mach-O codegen —
+        // a Linux triple here produces ELF objects ld64 cannot link.
+        "arm64-apple-darwin".to_string()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         "x86_64-unknown-linux-gnu".to_string()
     }

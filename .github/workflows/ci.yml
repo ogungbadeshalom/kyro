@@ -107,3 +107,13 @@ jobs:
       - run: cargo build --workspace
       - name: Test portable subset
         run: cargo test --workspace -- --skip builds_extern --skip builds_draw_pixel
+      # Same annotation relay as the Linux job: without it, a panic here
+      # shows up only as "exit code 101".
+      - name: Relay failure detail as annotations
+        if: failure()
+        run: |
+          cargo test --workspace -- --skip builds_extern --skip builds_draw_pixel --test-threads=1 2>&1 | tail -120 > macos-failure.txt || true
+          grep -E "panicked|Diagnostic|E0[0-9]+|error:|assertion|left:|right:" macos-failure.txt | head -25 | while IFS= read -r line; do
+            echo "::error::${line:0:300}"
+          done
+          exit 0
