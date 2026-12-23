@@ -73,11 +73,18 @@ jobs:
       - name: Test kyro-codegen-llvm (portable native subset)
         run: cargo test -p kyro-codegen-llvm -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips
       # The native test binary panics on ubuntu without log access to see
-      # why. Re-run it capturing output into the step summary, which is
-      # readable through the public run page.
+      # why. Upload the raw output as a workflow artifact — the artifacts
+      # API is publicly readable, unlike step logs.
       - name: Capture codegen failure detail
         if: failure()
         run: |
-          cargo test -p kyro-codegen-llvm --test native -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips --test-threads=1 2>&1 | tail -120 >> "$GITHUB_STEP_SUMMARY" || true
+          cargo test -p kyro-codegen-llvm --test native -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips --test-threads=1 2>&1 | tail -200 > codegen-linux-failure.txt || true
+          exit 0
+      - name: Upload failure detail
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codegen-linux-failure
+          path: codegen-linux-failure.txt
       - name: Test kyro-cli
         run: cargo test -p kyro-cli
