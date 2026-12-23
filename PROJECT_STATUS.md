@@ -345,9 +345,12 @@ lifetime syntax vs. regions — or the next language feature.
 
 ## In-progress features
 
-Kyro Desktop Phase 7 (performance and stability: profiling harness,
-benchmarks vs Electron/Tauri, leak tests) — host-side, in the
-kyro-desktop repo.
+Kyro Desktop Phase 7 (performance and stability) — host-side, in the
+kyro-desktop repo: profiling harness done (startup ~35 ms to first
+present, ~1400 fps uncapped, leak-clean 200-window soak; see its
+docs/benchmarks.md), handle-leak and close/resume tests done, a
+rect-clipping panic the harness exposed is fixed. Remaining: the
+Electron/Tauri comparison table (7b).
 
 ## Not implemented
 
