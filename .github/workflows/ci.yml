@@ -73,18 +73,16 @@ jobs:
       - name: Test kyro-codegen-llvm (portable native subset)
         run: cargo test -p kyro-codegen-llvm -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips
       # The native test binary panics on ubuntu without log access to see
-      # why. Upload the raw output as a workflow artifact — the artifacts
-      # API is publicly readable, unlike step logs.
-      - name: Capture codegen failure detail
+      # why. Relay the panic text as ::error:: workflow commands — they
+      # become check-run annotations, which the public API exposes
+      # (logs, artifacts, and step summaries all require auth).
+      - name: Relay codegen failure detail as annotations
         if: failure()
         run: |
-          cargo test -p kyro-codegen-llvm --test native -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips --test-threads=1 2>&1 | tail -200 > codegen-linux-failure.txt || true
+          cargo test -p kyro-codegen-llvm --test native -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips --test-threads=1 2>&1 | tail -120 > codegen-linux-failure.txt || true
+          grep -E "panicked|Diagnostic|E0[0-9]+|error:" codegen-linux-failure.txt | head -25 | while IFS= read -r line; do
+            echo "::error::${line:0:300}"
+          done
           exit 0
-      - name: Upload failure detail
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: codegen-linux-failure
-          path: codegen-linux-failure.txt
       - name: Test kyro-cli
         run: cargo test -p kyro-cli
