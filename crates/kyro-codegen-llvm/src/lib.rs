@@ -162,6 +162,9 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
         // IR is not position-independent (absolute globals), so the link
         // fails with R_X86_64_32S relocations. Build non-PIE like Windows.
         link.arg("-no-pie");
+        // libm is separate on Linux; the math intrinsics (pow, sqrt, ...)
+        // lower to calls the linker must find (Windows links it implicitly).
+        link.arg("-lm");
     }
     let link_output = link.output().map_err(|error| {
         Diagnostic::error(
