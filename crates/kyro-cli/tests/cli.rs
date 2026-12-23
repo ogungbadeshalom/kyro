@@ -324,6 +324,28 @@ fn new_creates_a_runnable_project() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn new_desktop_creates_a_checkable_project() {
+    // Phase 8: `kyro new --desktop` scaffolds a kd_* app. The checker
+    // must accept it (extern decls + the draw loop), no build needed.
+    let dir = std::env::temp_dir().join(format!("kyro-cli-new-desktop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir_arg = dir.to_str().unwrap();
+
+    let created = kyro(&["new", "--desktop", dir_arg]);
+    assert!(created.status.success(), "stderr: {}", stderr(&created));
+    let main_file = dir.join("main.kyro");
+    assert!(main_file.exists());
+
+    let checked = kyro(&["check", main_file.to_str().unwrap()]);
+    assert!(checked.status.success(), "stderr: {}", stderr(&checked));
+
+    let again = kyro(&["new", dir_arg]);
+    assert_eq!(again.status.code(), Some(1));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 static MULTI_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn multi_fixture(files: &[(&str, &str)]) -> PathBuf {

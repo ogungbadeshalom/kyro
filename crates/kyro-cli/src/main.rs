@@ -54,7 +54,7 @@ usage:
                           (--release optimizes with clang -O2;
                            --profile=P picks debug, release,
                            release-lto, or size)
-  kyro new <directory>    create a starter project
+  kyro new [--desktop] <dir>  create a starter project
   kyro version            print the version
   kyro help               show this message"
     );
@@ -247,9 +247,52 @@ fn build_command(args: &[String]) -> ExitCode {
 
 const STARTER_PROGRAM: &str = "fn main() {\n    print(\"Hello from Kyro!\")\n}\n";
 
+/// Desktop starter: a real window with an animation loop, using the
+/// kd_* host ABI (Phase 8 `kyro new --desktop`).
+const DESKTOP_STARTER_PROGRAM: &str = r#"// A Kyro desktop app. Build it with:
+//   kyro build main.kyro
+// (the build links the kyro-desktop host library; see PROJECT_STATUS)
+extern fn kd_window_create(title: String, width: Int, height: Int) -> Int
+extern fn kd_window_show(handle: Int)
+extern fn kd_window_poll(handle: Int) -> Int
+extern fn kd_window_should_close(handle: Int) -> Bool
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, width: Int, height: Int, color: Int)
+extern fn kd_draw_text(handle: Int, x: Int, y: Int, text: String)
+extern fn kd_draw_present(handle: Int)
+extern fn kd_frame_wait(ms: Int)
+
+fn main() {
+    let handle = kd_window_create("Kyro App", 320, 240)
+    kd_window_show(handle)
+
+    var tick = 0
+    while !kd_window_should_close(handle) {
+        kd_draw_clear(handle, 16777215)
+        // A bar sweeping across the window.
+        let x = (tick * 2) % 300
+        kd_draw_rect(handle, x, 100, 20, 40, 16178111)
+        kd_draw_text(handle, 12, 12, "Hello from Kyro desktop!")
+        kd_draw_present(handle)
+        kd_frame_wait(16)
+        tick = tick + 1
+    }
+    kd_window_destroy(handle)
+}
+"#;
+
 fn new_command(args: &[String]) -> ExitCode {
-    let Some(dir) = args.first() else {
-        eprintln!("kyro: usage: kyro new <directory>");
+    let mut desktop = false;
+    let mut positional: Vec<&str> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--desktop" => desktop = true,
+            other => positional.push(other),
+        }
+    }
+    let Some(dir) = positional.first() else {
+        eprintln!("kyro: usage: kyro new [--desktop] <directory>");
         return ExitCode::from(EXIT_USAGE);
     };
     let root = Path::new(dir);
@@ -262,13 +305,26 @@ fn new_command(args: &[String]) -> ExitCode {
         return ExitCode::from(EXIT_ERROR);
     }
     let main_file = root.join("main.kyro");
-    if let Err(error) = std::fs::write(&main_file, STARTER_PROGRAM) {
+    let starter = if desktop {
+        DESKTOP_STARTER_PROGRAM
+    } else {
+        STARTER_PROGRAM
+    };
+    if let Err(error) = std::fs::write(&main_file, starter) {
         eprintln!("kyro: cannot write `{}`: {error}", main_file.display());
         return ExitCode::from(EXIT_ERROR);
     }
     println!("Created {dir}/main.kyro");
     println!();
-    println!("Run it with:");
-    println!("  kyro run {dir}/main.kyro");
+    if desktop {
+        println!("Build the native app with:");
+        println!("  kyro build {dir}/main.kyro");
+        println!();
+        println!("This links the kyro-desktop host library (KYRO_DESKTOP_LIB or");
+        println!("../kyro-desktop/target/<profile>/kyro_desktop.lib).");
+    } else {
+        println!("Run it with:");
+        println!("  kyro run {dir}/main.kyro");
+    }
     ExitCode::SUCCESS
 }

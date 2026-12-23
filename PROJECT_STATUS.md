@@ -4,7 +4,7 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 35c — array-table drops: complete** (M14 string
+**Phase 8 tooling — `kyro new --desktop`: complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
@@ -13,6 +13,9 @@ builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
 copies, M35b field-string drops, M35c array-table drops — nineteen stdlib
 slices plus five post-ADR-0005 memory-model slices).
+`kyro new --desktop <dir>` scaffolds a windowed app (kd_* externs,
+event loop, animated draw) that passes `kyro check` and compiles with
+`kyro build` to a native exe against the kyro-desktop host library.
 Next: borrow ergonomics — read-copy cost is now MEASURED (string-pass ~5×,
 array-pass ~6× slower than int-only loops; ~220–250 ns per boundary copy),
 so the ADR-0005 escalation condition is met; design input needed on
@@ -372,7 +375,7 @@ cross-platform.
 
 ## Test results
 
-`cargo test --workspace` — **381 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **382 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -457,12 +460,15 @@ standard library exists.`
    (docs/memory-model.md "Measured read-copy cost"). What's needed next is
    design input: read-only borrow syntax vs. regions, and static vs.
    dynamic enforcement.
-2. Grow the standard library beyond the string builtins (incl.
+2. Phase 8 remains partially open: a hot-reload-friendly dev loop and
+   screenshot-based regression tests (roadmap); the `kyro new --desktop`
+   template itself is done.
+3. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array
    `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat`,
    and math `pow`/`round`/float `abs`
    (more string and array helpers, more math, I/O beyond `print`); decide
    what deserves builtin status versus user-land code.
-3. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
+4. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.
