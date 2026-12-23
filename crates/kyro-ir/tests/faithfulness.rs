@@ -1702,3 +1702,36 @@ fn read_dir_stays_faithful() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn env_and_remove_stay_faithful() {
+    // env_get + remove_file parity (M39). Set the variable before both
+    // runs so both engines see the same environment.
+    std::env::set_var("KYRO_FAITH_VAR", "faithful");
+    let dir = std::env::temp_dir().join(format!("kyro_faith_rm_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("rm.txt").to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "fn main() {{\n    print(env_get(\"KYRO_FAITH_VAR\"))\n    print(remove_file(\"{path}\"))\n    write_file(\"{path}\", \"x\")\n    print(remove_file(\"{path}\"))\n    print(file_exists(\"{path}\"))\n}}"
+    );
+    let program = source_to_program(&src);
+
+    let ast = ast_interp::run(&program);
+    let module = lower(&program).expect("lowering failed");
+    let ir_diagnostics = validate(&module);
+    assert!(
+        ir_diagnostics.is_empty(),
+        "IR validation failed: {ir_diagnostics:?}"
+    );
+    let ir = ir::run(&module);
+    assert!(
+        ast.error.is_none() && ir.error.is_none(),
+        "unexpected error: {:?} / {:?}",
+        ast.error,
+        ir.error
+    );
+    assert_eq!(ast.output, ir.output, "AST and IR outputs diverge");
+    assert_eq!(ast.output, "faithful\nfalse\ntrue\nfalse\n");
+    std::env::remove_var("KYRO_FAITH_VAR");
+    let _ = std::fs::remove_dir_all(&dir);
+}

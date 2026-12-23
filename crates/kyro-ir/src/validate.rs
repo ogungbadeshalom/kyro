@@ -129,6 +129,8 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         ),
         ("file_exists", vec![ValueType::Str], ValueType::Bool),
         ("read_dir", vec![ValueType::Str], ValueType::Array(3)),
+        ("env_get", vec![ValueType::Str], ValueType::Str),
+        ("remove_file", vec![ValueType::Str], ValueType::Bool),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }

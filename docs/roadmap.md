@@ -889,6 +889,21 @@ decision (see `memory-model.md`) is made.
 - [x] Tests: interpreter sorted-listing/E0802 (+2), IR faithfulness
       parity (+1), native roundtrip (+1). Full suite 404 green.
 
+## Milestone 39 — Environment and file management (done)
+
+- [x] `env_get(name: String) -> String`: the environment variable's
+      value, `""` when unset (no error path). `remove_file(path:
+      String) -> Bool`: deletes a file, `false` when it does not exist
+      or cannot be deleted.
+- [x] All four backends: checker signature table, interpreter
+      (`std::env::var` / `std::fs::remove_file`), IR lowering +
+      validator tables, native codegen (`getenv` with NULL→"" mapping,
+      C `remove`).
+- [x] Tests: interpreter set/unset + remove roundtrip (+2), IR
+      faithfulness parity (+1), native roundtrip (+1). Full suite
+      408 green. Interpreter tests now isolate their temp dirs per
+      test thread (parallel tests shared one path before).
+
 Further milestones are deliberately left coarse; the next memory-model
 candidates (no `&mut`, no returned borrows, no field borrows) and
 Phase 10 traits/closures await design input.

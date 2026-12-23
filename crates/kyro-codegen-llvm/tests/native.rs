@@ -1282,3 +1282,20 @@ fn read_dir_roundtrips_native() {
     assert_eq!(output, "2\nalpha.txt\nbeta.txt\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn env_and_remove_roundtrip_native() {
+    // The native @kyro_env_get (getenv + NULL->"" mapping) and
+    // @kyro_remove_file (C remove) must match the interpreter.
+    std::env::set_var("KYRO_NATIVE_VAR", "native-env");
+    let dir = std::env::temp_dir().join(format!("kyro_native_rm_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("doomed.txt").to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "fn main() {{\n    print(env_get(\"KYRO_NATIVE_VAR\"))\n    print(remove_file(\"{path}\"))\n    write_file(\"{path}\", \"x\")\n    print(remove_file(\"{path}\"))\n    print(file_exists(\"{path}\"))\n}}"
+    );
+    let output = native_output(&src, "kyro-native-envrm.exe");
+    assert_eq!(output, "native-env\nfalse\ntrue\nfalse\n");
+    std::env::remove_var("KYRO_NATIVE_VAR");
+    let _ = std::fs::remove_dir_all(&dir);
+}

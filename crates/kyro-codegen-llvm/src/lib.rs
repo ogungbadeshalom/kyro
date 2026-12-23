@@ -1826,6 +1826,38 @@ done:
   ret i1 %yes
 }
 
+; Environment access (M39): getenv returns NULL for unset names; Kyro
+; reads those as "" (matching the interpreter's unwrap_or_default).
+declare ptr @getenv(ptr)
+
+define ptr @kyro_env_get(ptr %name) {
+entry:
+  %val = call ptr @getenv(ptr %name)
+  %set = icmp ne ptr %val, null
+  br i1 %set, label %copy, label %empty
+copy:
+  %len = call i64 @strlen(ptr %val)
+  %buf_len = add i64 %len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %val, i64 %buf_len, i1 false)
+  ret ptr %buf
+empty:
+  %one = call ptr @malloc(i64 1)
+  %nulp = getelementptr inbounds i8, ptr %one, i64 0
+  store i8 0, ptr %nulp
+  ret ptr %one
+}
+
+define i1 @kyro_remove_file(ptr %path) {
+entry:
+  ; remove is C89 and works on files (not directories) on all platforms.
+  %rc = call i32 @remove(ptr %path)
+  %ok = icmp eq i32 %rc, 0
+  ret i1 %ok
+}
+
+declare i32 @remove(ptr)
+
 
 ; Directory listing (M38, Windows flavor): sorted Array<Str> of entry
 ; NAMES, matching the interpreter. Win32 flavor: FindFirstFileA loop
@@ -3053,6 +3085,24 @@ fn emit_call(
             let _ = writeln!(
                 out,
                 "  {target_str} = call ptr @kyro_read_dir(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("env_get", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            // getenv returns NULL for unset names; "" is the Kyro-visible
+            // value, so the helper maps NULL to an empty buffer.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_env_get(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("remove_file", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i1 @kyro_remove_file(ptr {})",
                 arg0(args)
             );
             return;

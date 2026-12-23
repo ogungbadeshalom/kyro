@@ -63,6 +63,10 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("file_exists", &[Type::String], Type::Bool),
     // Directory listing (M38): `Array<Str>` of entry names, sorted.
     ("read_dir", &[Type::String], Type::Array(3)),
+    // Environment and file management (M39). env_get is "" when the
+    // variable is unset (no error path); remove_file returns success.
+    ("env_get", &[Type::String], Type::String),
+    ("remove_file", &[Type::String], Type::Bool),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.

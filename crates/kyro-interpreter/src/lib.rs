@@ -432,6 +432,15 @@ pub fn eval_builtin(
                 }
             }
         }
+        ("env_get", [Value::Str(name)]) => {
+            // Unset variables read as "" — programs branch on emptiness
+            // instead of handling an error.
+            Value::Str(std::env::var(name).unwrap_or_default())
+        }
+        ("remove_file", [Value::Str(path)]) => {
+            let path = path.clone();
+            Value::Bool(std::fs::remove_file(&path).is_ok())
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -2225,7 +2234,13 @@ fn main() {
     // ---- File I/O builtins (M37) ----
 
     fn temp_dir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("kyro_io_test_{}", std::process::id()));
+        // Tests run in parallel within one process: the test name keeps
+        // their directories apart.
+        let name = std::thread::current()
+            .name()
+            .unwrap_or("anon")
+            .replace("::", "_");
+        let dir = std::env::temp_dir().join(format!("kyro_io_test_{}_{name}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir
     }
@@ -2300,5 +2315,27 @@ fn main() {
             ),
             "E0802"
         );
+    }
+
+    #[test]
+    fn env_get_reads_set_and_empty_for_unset() {
+        std::env::set_var("KYRO_TEST_VAR", "hello-env");
+        assert_eq!(
+            output("fn main() {\nprint(env_get(\"KYRO_TEST_VAR\"))\nprint(env_get(\"KYRO_DEFINITELY_UNSET_VAR\"))\n}"),
+            "hello-env\n\n"
+        );
+        std::env::remove_var("KYRO_TEST_VAR");
+    }
+
+    #[test]
+    fn remove_file_removes_an_existing_file() {
+        let dir = temp_dir();
+        let path = dir.join("doomed.txt");
+        let good = path.to_string_lossy().replace('\\', "/");
+        let src = format!(
+            "fn main() {{\nwrite_file(\"{good}\", \"x\")\nprint(remove_file(\"{good}\"))\nprint(file_exists(\"{good}\"))\nprint(remove_file(\"{good}\"))\n}}"
+        );
+        assert_eq!(output(&src), "true\nfalse\nfalse\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -473,7 +473,7 @@ Precedence from lowest to highest:
 | `sort(arr: Array<Float>) -> Array<Float>` | A NEW array with the elements in ascending order. |
 | `sort(arr: Array<String>) -> Array<String>` | A NEW array with the elements in ascending (lexicographic) order. |
 
-### 9.2 File I/O (Milestones 37–38)
+### 9.2 File I/O and environment (Milestones 37–39)
 
 | Signature | Behavior |
 |-----------|----------|
@@ -482,6 +482,8 @@ Precedence from lowest to highest:
 | `append_file(path: String, contents: String) -> Bool` | Creates `path` if needed, then appends `contents` (never truncates). Same `Bool` result. |
 | `file_exists(path: String) -> Bool` | Whether `path` names an openable file. Missing permission or an I/O error counts as `false`. |
 | `read_dir(path: String) -> Array<Str>` | The entry names of directory `path`, sorted, without `.` / `..` (dotfiles like `.gitignore` are kept). A directory that cannot be read (missing, no permission) is a runtime error (`E0802`). |
+| `env_get(name: String) -> String` | The environment variable's value; an unset variable reads as `""` (no error path — branch on emptiness). |
+| `remove_file(path: String) -> Bool` | Deletes the file at `path`. `true` on success, `false` when the file does not exist or cannot be deleted (does not remove directories). |
 
 File paths are strings; forward slashes work on Windows. The builtins are
 read-only consumers of their arguments (like `print` — arguments do not
