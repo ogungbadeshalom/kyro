@@ -345,12 +345,15 @@ lifetime syntax vs. regions — or the next language feature.
 
 ## In-progress features
 
-Kyro Desktop Phase 7 (performance and stability) — host-side, in the
-kyro-desktop repo: profiling harness done (startup ~35 ms to first
-present, ~1400 fps uncapped, leak-clean 200-window soak; see its
-docs/benchmarks.md), handle-leak and close/resume tests done, a
-rect-clipping panic the harness exposed is fixed. Remaining: the
-Electron/Tauri comparison table (7b).
+Kyro Desktop Phases 7–7b (performance and stability) COMPLETE —
+host-side, in the kyro-desktop repo: profiling harness (startup ~35 ms
+to first present, ~1400 fps uncapped, leak-clean 200-window soak),
+handle-leak and close/resume tests, a rect-clipping panic the harness
+exposed is fixed, and the Electron/Tauri comparison is published (Tauri
+~19.7 MB working set / 8 MB exe, Electron ~262 MB / 357.7 MB dist, both
+vsync-capped; kyro-desktop single-digit MB, uncapped). See its
+docs/benchmarks.md. Next there: Phase 8 tooling or Phase 9
+cross-platform.
 
 ## Not implemented
 
