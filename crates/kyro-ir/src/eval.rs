@@ -247,6 +247,11 @@ impl<'a> Machine<'a> {
         if callee == "str_copy" {
             return Ok(vec![args[0].clone()]);
         }
+        // Lowering-internal: a unique array-table handle. Rc clone shares
+        // the table, which is exactly the shallow-copy semantics.
+        if callee == "arr_copy" {
+            return Ok(vec![args[0].clone()]);
+        }
         if callee == "__arr_get" {
             let (Value::Array(items), Value::Int(index)) = (&args[0], &args[1]) else {
                 return Err(Diagnostic::error(

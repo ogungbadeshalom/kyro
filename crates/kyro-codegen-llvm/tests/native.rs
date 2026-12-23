@@ -1156,3 +1156,46 @@ struct Label { text: String, size: Int }
         interpreter_output(src)
     );
 }
+
+#[test]
+fn drops_array_tables_native() {
+    // M35c: array tables free at scope exit (shared-element model: tables
+    // are unique, element buffers are bump-arena). A 50-iteration
+    // drop-pressure loop over Array<Str> and Array<Int> — literals, push,
+    // sort, slice, concat, a shared handle copy, an Array<Str> param, and
+    // an Array return. Must exit cleanly (real frees, no heap error) and
+    // match the interpreter.
+    let src = "\
+fn main() {
+    var words = [\"alpha\", \"beta\", \"gamma\"]
+    var i = 0
+    var total = 0
+    while i < 50 {
+        let fresh = [\"x\" + \"y\", words[0]]
+        let pushed = push(fresh, words[1])
+        let sorted = sort(pushed)
+        let sliced = slice(sorted, 1, 3)
+        let joined = concat(sliced, words)
+        total = total + len(joined[0]) + len(joined[2])
+        let copy = sorted
+        let built = build(words)
+        total = total + len(built[3])
+        let nums = [1, 2, 3]
+        let more = push(nums, i)
+        total = total + more[3]
+        words = push(words, \"tick\")
+        i = i + 1
+    }
+    print(total)
+    print(len(words))
+}
+
+fn build(items: Array<String>) -> Array<String> {
+    return push(items, \"tail\")
+}
+";
+    assert_eq!(
+        native_output(src, "kyro-native-arr-drops.exe"),
+        interpreter_output(src)
+    );
+}

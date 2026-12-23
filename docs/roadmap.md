@@ -15,7 +15,7 @@ records the evidence.
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
-| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33), drop order (M34), element-level unique copies (M35a), deep ownership for field strings (M35b) done; rest planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33), drop order (M34), element-level unique copies (M35a), deep ownership for field strings (M35b), array-table drops (M35c) done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
@@ -791,6 +791,36 @@ decision (see `memory-model.md`) is made.
       struct lets, field assigns, self-assign, twins, struct params and
       returns, and enum payloads — exit 0, matches the interpreter),
       full workspace suite 378 green.
+
+## Milestone 35c — Array-table drops (done)
+
+- [x] Array bindings drop their table at scope exit (registered in
+      `drop_scopes` like Strings), with copy-before-drop on reassignment.
+      The table record `{len, elems[len]}` is freed; element buffers stay
+      bump-arena — every builtin (`push`, `sort`, `concat`, `slice`, ...)
+      builds a fresh table and shares element words across tables, so
+      freeing elements would double-free.
+- [x] Unique-handle copies at boundaries: the new lowering-internal
+      `arr_copy` call (shallow table copy, no-op in the evaluator,
+      `kyro_arr_copy` native helper). Applied on let/assign from a
+      non-fresh source; fresh sources skip the copy — array literals,
+      `split`, and the value-returning builtins (`push`, `set`, `slice`,
+      `sort`, `reverse`, `insert`, `remove`, `concat`) produce tables no
+      other slot owns.
+- [x] `Array<T>` parameters: callers hand unique handles to the callee,
+      which drops the parameter at function exit. Struct fields of array
+      type drop at scope exit (M35b registration generalized to all
+      heap-owning field types); `return struct_var` moves array fields
+      out raw like string fields.
+- [x] Element strings read out of a table (`arr[0]`, `push(arr, s)`,
+      struct fields) still cross boundaries through M35a `str_copy`, so
+      table drops and element escapes stay independent.
+- [x] Tests: IR faithfulness for array-table ownership under builtins
+      pressure (`array_table_ownership_stays_faithful`), error parity
+      under drop pressure (`array_table_ownership_error_parity`), and a
+      native drop test (50-iteration loop over `Array<Str>` and
+      `Array<Int>` with push/sort/slice/concat/param/return — exit 0,
+      matches the interpreter), full workspace suite 381 green.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

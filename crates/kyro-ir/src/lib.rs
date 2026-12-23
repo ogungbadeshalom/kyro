@@ -406,6 +406,9 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     // Lowering-internal: binds a static literal into owned memory (native
     // free at drop time); a no-op in the interpreter/evaluator.
     signatures.insert("str_copy".to_string(), vec![ValueType::Str]);
+    // Lowering-internal: unique array-table handle (shallow copy; element
+    // buffers are shared bump-arena data). No-op in the evaluator.
+    signatures.insert("arr_copy".to_string(), vec![ValueType::Array(0)]);
     signatures.insert("abs".to_string(), vec![ValueType::Int]);
     signatures.insert("min".to_string(), vec![ValueType::Int]);
     signatures.insert("max".to_string(), vec![ValueType::Int]);
@@ -743,10 +746,10 @@ fn lower_function(
                     .builder
                     .add_param(&qualified, *field_ty, slot, param.name_span);
                 lowerer.declare(&qualified, slot);
-                // Deep ownership (M35b): the caller hands over unique
-                // copies of Str fields (expand_struct_arg), so the callee
-                // owns and drops them at function exit.
-                if *field_ty == ValueType::Str {
+                // Deep ownership (M35b/M35c): the caller hands over unique
+                // copies of heap-owning fields (expand_struct_arg), so the
+                // callee owns and drops them at function exit.
+                if Lowerer::ty_is_heap(field_ty) {
                     if let Some(scope) = lowerer.drop_scopes.last_mut() {
                         scope.push((qualified, slot));
                     }
@@ -769,9 +772,9 @@ fn lower_function(
                 .add_slot(&param.name, ty, false, param.name_span);
             lowerer.builder.add_param(&param.name, ty, slot, param.span);
             lowerer.declare(&param.name, slot);
-            // User functions own their String parameters (M33 move rule):
+            // User functions own their heap parameters (M33 move rule):
             // the parameter is dropped at function exit.
-            if ty == ValueType::Str {
+            if Lowerer::ty_is_heap(&ty) {
                 if let Some(scope) = lowerer.drop_scopes.last_mut() {
                     scope.push((param.name.clone(), slot));
                 }
@@ -979,12 +982,14 @@ impl<'a> Lowerer<'a> {
                 let slot = self.builder.add_slot(name, slot_ty, *mutable, *name_span);
                 self.builder.store(slot, value_id, *name_span);
                 self.declare(name, slot);
-                // String bindings own their heap buffer at scope exit, so
-                // the slot must hold a UNIQUE copy: bind through str_copy.
-                // A literal is static data (never free-able); anything else
-                // may be a shared pointer. Only a str_copy result is already
-                // a fresh owned allocation.
-                if slot_ty == ValueType::Str {
+                // Heap-owning bindings own their storage at scope exit, so
+                // the slot must hold a UNIQUE copy: bind through str_copy
+                // (strings) or arr_copy (array tables). A literal is static
+                // data (never free-able); anything else may be a shared
+                // pointer. Fresh allocations (str_copy results, array
+                // literals, split, value-returning array builtins) pass
+                // through unchanged.
+                if Self::ty_is_heap(&slot_ty) {
                     if !Self::is_str_copy_call(value) {
                         let owned = self.owning_copy(value_id, *name_span);
                         self.builder.store(slot, owned, *name_span);
@@ -1079,7 +1084,7 @@ impl<'a> Lowerer<'a> {
                                 // exist in checked code; copy-first is still
                                 // the cheap safe order).
                                 let value_id = self.owning_copy(value_id, *name_span);
-                                if self.function_slot_is_str(slot) {
+                                if self.function_slot_is_heap(slot) {
                                     let old = self.builder.load(slot, *name_span);
                                     self.builder.drop(old, *name_span);
                                 }
@@ -1098,12 +1103,13 @@ impl<'a> Lowerer<'a> {
                 let value_id = self.lower_expr(value);
                 match self.lookup(name) {
                     Some(slot) => {
-                        // String slots own their buffer uniquely: the old
-                        // value is dropped before the overwrite, and the
-                        // incoming value is copied in (fresh allocs from
-                        // str_copy pass through unchanged).
-                        let is_string_slot = self.function_slot_is_str(slot);
-                        if is_string_slot {
+                        // Heap-owning slots (strings, array tables) own
+                        // their buffer uniquely: the old value is dropped
+                        // before the overwrite, and the incoming value is
+                        // copied in (fresh allocs from str_copy/array
+                        // builtins pass through unchanged).
+                        let is_heap_slot = self.function_slot_is_heap(slot);
+                        if is_heap_slot {
                             let already_owned = Self::is_str_copy_call(value);
                             let incoming = if already_owned {
                                 value_id
@@ -1241,14 +1247,15 @@ impl<'a> Lowerer<'a> {
                             moved_out.push(slot);
                         }
                     }
-                    // A struct return moves the binding's Str field buffers
-                    // out raw (the caller re-copies them on binding), so
-                    // their slots are excluded from the return-path drops;
-                    // the buffers leak past the return, which is safe.
+                    // A struct return moves the binding's heap field storage
+                    // out raw (the caller re-copies tables/buffers on
+                    // binding), so their slots are excluded from the
+                    // return-path drops; the storage leaks past the return,
+                    // which is safe.
                     if let Some(fields) = self.return_struct.as_ref() {
                         if let ExprKind::Ident { name, .. } = kind.as_ref() {
                             for (field, field_ty) in fields {
-                                if *field_ty != ValueType::Str {
+                                if !Self::ty_is_heap(field_ty) {
                                     continue;
                                 }
                                 if let Some(slot) = self.lookup(&format!("{name}.{field}")) {
@@ -1752,8 +1759,15 @@ impl<'a> Lowerer<'a> {
                         let value_id = self.lower_expr(arg);
                         // A String element stored into an array is owned by
                         // the table's eventual releaser; the source binding
-                        // still drops its own copy at scope exit.
-                        arg_ids.push(self.owning_copy(value_id, *callee_span));
+                        // still drops its own copy at scope exit. Array
+                        // arguments (concat inputs, slice/sort receivers)
+                        // stay shared: builtins return fresh tables and
+                        // never free or mutate their inputs.
+                        if self.value_is_str(value_id) {
+                            arg_ids.push(self.owning_copy(value_id, *callee_span));
+                        } else {
+                            arg_ids.push(value_id);
+                        }
                     }
                     let array_ty = if callee == "__arr_new" {
                         let element = arg_ids
@@ -1815,12 +1829,12 @@ impl<'a> Lowerer<'a> {
                         ParamKind::Struct => self.expand_struct_arg(arg, &mut arg_ids),
                         ParamKind::Base(ty) => {
                             let value_id = self.lower_expr(arg);
-                            // A String argument is owned by the callee (it
-                            // drops its parameter at exit), so the caller
-                            // hands over a unique copy — a shared binding
-                            // buffer would be freed twice. A str_copy result
-                            // is already a fresh allocation.
-                            if *ty == ValueType::Str && !Self::is_str_copy_call(arg) {
+                            // A heap-owning argument is owned by the callee
+                            // (it drops its parameter at exit), so the caller
+                            // hands over a unique copy — a shared binding's
+                            // buffer would be freed twice. Fresh allocations
+                            // (str_copy results, fresh arrays) pass through.
+                            if Self::ty_is_heap(ty) && !Self::is_str_copy_call(arg) {
                                 let owned = self.owning_copy(value_id, expr.span());
                                 arg_ids.push(owned);
                             } else {
@@ -2002,7 +2016,7 @@ impl<'a> Lowerer<'a> {
                         // buffer: the incoming value may read the field
                         // being overwritten (`p.name = p.name`).
                         let owned = self.owning_copy(value_id, *field_span);
-                        if self.function_slot_is_str(slot) {
+                        if self.function_slot_is_heap(slot) {
                             let old = self.builder.load(slot, *field_span);
                             self.builder.drop(old, *field_span);
                         }
@@ -2314,9 +2328,10 @@ impl<'a> Lowerer<'a> {
             let value_id = self.owning_copy(value_id, span);
             self.builder.store(slot, value_id, span);
             self.declare(&qualified, slot);
-            // Deep ownership (M35b): the field slot owns its buffer
-            // uniquely, so it drops at scope exit like a String binding.
-            if field_ty == ValueType::Str {
+            // Deep ownership (M35b/M35c): the field slot owns its storage
+            // uniquely (String buffer or array table), so it drops at scope
+            // exit like a String binding.
+            if Self::ty_is_heap(&field_ty) {
                 if let Some(scope) = self.drop_scopes.last_mut() {
                     scope.push((qualified, slot));
                 }
@@ -2382,14 +2397,20 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// Whether `slot` holds a String (heap-owning, uniquely owned).
-    fn function_slot_is_str(&self, slot: SlotId) -> bool {
+    /// Whether `slot` holds a heap-owning value (a String buffer or an
+    /// array table) that is uniquely owned and drops at scope exit.
+    fn function_slot_is_heap(&self, slot: SlotId) -> bool {
         self.builder
             .function
             .slots
             .get(slot.0)
-            .map(|s| s.ty == ValueType::Str)
+            .map(|s| Self::ty_is_heap(&s.ty))
             .unwrap_or(false)
+    }
+
+    /// Whether `ty` is a heap-owning type (String buffer or array table).
+    fn ty_is_heap(ty: &ValueType) -> bool {
+        ty == &ValueType::Str || matches!(ty, ValueType::Array(_))
     }
 
     /// Whether `value` is a register of type String (heap-owning).
@@ -2397,29 +2418,51 @@ impl<'a> Lowerer<'a> {
         self.builder.value_type(value) == ValueType::Str
     }
 
-    /// A String crossing into storage that outlives its binding (an array
+    /// A value crossing into storage that outlives its binding (an array
     /// element, a struct field, a user-call parameter) must be a UNIQUE
     /// copy: the destination's owner will free it while the source binding
     /// still drops its own. A fresh `str_copy` result passes through
-    /// unchanged (already a fresh allocation). Non-String values pass
-    /// through untouched.
+    /// unchanged (already a fresh allocation). Non-heap values pass
+    /// through untouched. Array copies are SHALLOW: element buffers are
+    /// shared bump-arena data (sort/push/concat memcpy element pointers
+    /// into fresh tables), so copying the table header is enough.
     fn owning_copy(&mut self, value: ValueId, span: Span) -> ValueId {
-        if !self.value_is_str(value) {
+        let ty = self.builder.value_type(value);
+        if !Self::ty_is_heap(&ty) {
             return value;
         }
-        let owned = self
-            .builder
-            .call("str_copy", vec![value], vec![ValueType::Str], span);
+        let callee = if ty == ValueType::Str {
+            "str_copy"
+        } else {
+            "arr_copy"
+        };
+        let owned = self.builder.call(callee, vec![value], vec![ty], span);
         owned[0]
     }
 
-    /// True when `expr` is a call to `str_copy` (its result is already an
-    /// owned allocation; re-copying it is harmless but wasted work).
+    /// True when `expr` is a call whose result is already a fresh owned
+    /// allocation (`str_copy`, or a fresh array table: a literal, `split`,
+    /// or a value-returning array builtin — none of which alias a binding).
+    /// Re-copying these is harmless but wasted work.
     fn is_str_copy_call(expr: &Expr) -> bool {
-        matches!(
-            expr.kind.as_ref(),
-            ExprKind::Call { callee, .. } if callee == "str_copy"
-        )
+        match expr.kind.as_ref() {
+            ExprKind::Call { callee, .. } => {
+                callee == "str_copy"
+                    || callee == "__arr_new"
+                    || callee == "split"
+                    || callee == "push"
+                    || callee == "set"
+                    || callee == "slice"
+                    || callee == "sort"
+                    || callee == "reverse"
+                    || callee == "insert"
+                    || callee == "remove"
+                    || callee == "concat"
+            }
+            // An array literal is a fresh __arr_new call.
+            ExprKind::Array { .. } => true,
+            _ => false,
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<SlotId> {

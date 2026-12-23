@@ -228,8 +228,7 @@ fn main() {
   `continue`. A moved binding is not dropped again (the move rule already
   prevents use-after-move, so no double free is possible in checked
   programs). String literals are copied into owned memory when bound, so
-  dropping never releases static data. Arrays of strings do not drop their
-  inner strings yet (see the roadmap).
+  dropping never releases static data.
 - **Boundary copies (M35a)**: a `String` crossing into storage it does not
   own is copied at that boundary — array elements (literals,
   `push`/`set`/`insert`), struct and enum-payload fields, and arguments to
@@ -246,6 +245,15 @@ fn main() {
   fields out raw instead of dropping them, so returned field buffers stay
   valid for the caller. Enum payload strings drop with their match
   binding.
+- **Array-table drops (M35c)**: array bindings drop their table at scope
+  exit like Strings, with copy-before-drop on reassignment and
+  unique-handle copies (`arr_copy`, a shallow table copy) at boundaries —
+  let/assign from a non-fresh source (literals, `split`, and the
+  value-returning builtins are fresh and skip the copy), struct fields of
+  array type, and `Array<T>` parameters. Element buffers stay bump-arena:
+  builtins share element words across tables, so freeing them would
+  double-free; only the table record is freed. Element buffers may leak,
+  which is safe.
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
 - **Structs as return values** (Milestone 8): a function whose return type is

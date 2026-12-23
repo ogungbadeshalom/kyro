@@ -617,6 +617,21 @@ define void @kyro_drop(ptr %s) {
   ret void
 }
 
+; A unique array-table handle: a shallow copy of the {len, elems[len]}
+; record. Element buffers are NOT copied — every builtin (push, sort,
+; concat, ...) memcpys element words into fresh tables, so element
+; buffers are shared bump-arena data and must never be freed.
+
+define ptr @kyro_arr_copy(ptr %arr) {
+  %lenp = getelementptr inbounds i64, ptr %arr, i64 0
+  %len = load i64, ptr %lenp
+  %size = mul i64 %len, 8
+  %total = add i64 %size, 8
+  %next = call ptr @malloc(i64 %total)
+  call void @llvm.memcpy.p0.p0.i64(ptr %next, ptr %arr, i64 %total, i1 false)
+  ret ptr %next
+}
+
 ; substring: a fresh string holding s[start, start+count). Negative
 ; start/count or start+count past the end panics with E0232 (matching
 ; the array `slice` bounds contract).
@@ -2091,7 +2106,15 @@ fn emit_instruction(
         Instruction::Drop { value, ty, .. } => {
             // Only pointer values own heap memory today; the free helper
             // ignores everything else (its call sites are type-driven).
+            // A String frees its buffer; an array frees its table (the
+            // element buffers stay bump-arena: tables share them freely).
             if *ty == kyro_ir::ValueType::Str {
+                let _ = writeln!(
+                    out,
+                    "  call void @kyro_drop(ptr {})",
+                    value_reg(*value)
+                );
+            } else if matches!(ty, kyro_ir::ValueType::Array(_)) {
                 let _ = writeln!(
                     out,
                     "  call void @kyro_drop(ptr {})",
@@ -3060,6 +3083,16 @@ fn emit_call(
         let _ = writeln!(
             out,
             "  {target_str} = call ptr @kyro_str_copy(ptr {})",
+            arg0(args)
+        );
+        return;
+    }
+    // Lowering-internal: a unique array-table handle (shallow copy — the
+    // element buffers are shared bump-arena data).
+    if callee == "arr_copy" {
+        let _ = writeln!(
+            out,
+            "  {target_str} = call ptr @kyro_arr_copy(ptr {})",
             arg0(args)
         );
         return;

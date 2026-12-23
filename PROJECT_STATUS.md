@@ -4,17 +4,17 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 35b — deep ownership for field strings: complete** (M14 string
+**Milestone 35c — array-table drops: complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
 `repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
-copies, M35b field-string drops — nineteen stdlib slices plus four
-post-ADR-0005 memory-model slices).
-Next: array-table drops (M35c), borrow ergonomics if read-copies cost too
-much, or the next language feature — each needs design input.
+copies, M35b field-string drops, M35c array-table drops — nineteen stdlib
+slices plus five post-ADR-0005 memory-model slices).
+Next: borrow ergonomics if read-copies cost too much, or the next language
+feature — each needs design input.
 
 ## Completed features
 
@@ -87,8 +87,9 @@ much, or the next language feature — each needs design input.
   35a): a String crossing into an array element, a struct/enum-payload
   field, or a user-function `String` parameter is copied at that boundary
   (the callee owns and drops its String params), so scope-exit drops are
-  always sound; aggregate tables/field slots themselves still leak
-  (bump-arena — safe, deep ownership is future work).
+  always sound. Deep ownership (M35b/M35c): struct/enum-payload String
+  fields and array tables drop at scope exit too (`arr_copy` handles at
+  boundaries; element buffers stay bump-arena — they leak, which is safe).
 - Enums and match (Milestone 10a): `enum` declarations with variants
   (payload types parsed for M10b), bare-variant construction, and the
   `match` expression — target evaluated once, arms in source order, `_`
@@ -363,7 +364,7 @@ kyro-desktop repo.
 
 ## Test results
 
-`cargo test --workspace` — **296 passed, 0 failed** (2026-12-21, Windows
+`cargo test --workspace` — **381 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -372,13 +373,13 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-lexer | 22 |
 | kyro-parser (lib) | 33 |
 | kyro-parser (loader) | 9 |
-| kyro-semantics | 89 |
+| kyro-semantics | 107 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness) | 39 |
+| kyro-ir (faithfulness) | 81 |
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
 | kyro-ir (externs) | 2 |
-| kyro-codegen-llvm (native execution) | 15 |
+| kyro-codegen-llvm (native execution) | 40 |
 | kyro-cli (integration) | 25 |
 
 ## Performance measurements
@@ -444,8 +445,10 @@ standard library exists.`
 1. Continue the memory model: element-level unique copies are in (M35a —
    String bindings, call boundaries, and aggregate entries are all
    sound); struct/enum field strings now drop at scope exit with
-   field-wise move tracking at return (M35b); array-table drops remain
-   (M35c).
+   field-wise move tracking at return (M35b); array tables drop at scope
+   exit with unique-handle copies, elements bump-arena (M35c). What
+   remains is policy work — element-buffer leaks, and borrow ergonomics
+   if read-copies cost too much — plus design input for the next slice.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

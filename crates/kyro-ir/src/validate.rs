@@ -22,6 +22,11 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         "str_copy".to_string(),
         (vec![ValueType::Str], vec![ValueType::Str]),
     );
+    // Lowering-internal: unique array-table handle (shallow copy).
+    signatures.insert(
+        "arr_copy".to_string(),
+        (vec![ValueType::Array(0)], vec![ValueType::Array(0)]),
+    );
     // `abs` is overloaded: the validator accepts Int or Float arguments and
     // derives the result from the argument type.
     signatures.insert("abs".to_string(), (vec![ValueType::Int], vec![ValueType::Int]));
@@ -362,6 +367,25 @@ fn validate_instruction(
             {
                 for target in targets {
                     check_value(ctx, *target, ValueType::Float, span, diagnostics);
+                }
+                return;
+            }
+            // `arr_copy` accepts an array of any element type and returns
+            // the same type (the static signature only covers Array<Int>).
+            if callee == "arr_copy" {
+                let arg_ty = args
+                    .first()
+                    .and_then(|arg| ctx.value_type(*arg))
+                    .unwrap_or(ValueType::Array(0));
+                if args.len() != 1 {
+                    diagnostics.push(Diagnostic::error(
+                        "E0708",
+                        format!("`arr_copy` expects 1 argument(s), found {}", args.len()),
+                        *span,
+                    ));
+                }
+                for target in targets {
+                    check_value(ctx, *target, arg_ty, span, diagnostics);
                 }
                 return;
             }

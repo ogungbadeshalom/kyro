@@ -1549,3 +1549,60 @@ enum Shape {
 struct Label { text: String, size: Int }
 ");
 }
+
+#[test]
+fn array_table_ownership_stays_faithful() {
+    // M35c: array tables drop at scope exit (shared-element model).
+    // Pressure loop: rebinding through literals, builtins (push/sort/slice/
+    // concat), and shared handles; plus fn returning an array and an
+    // Array<Str> param. Output parity on both paths.
+    assert_same_output("\
+fn main() {
+    var words = [\"alpha\", \"beta\", \"gamma\"]
+    var i = 0
+    var total = 0
+    while i < 25 {
+        let fresh = [\"x\" + \"y\", words[0]]
+        let pushed = push(fresh, words[1])
+        let sorted = sort(pushed)
+        let sliced = slice(sorted, 1, 3)
+        let joined = concat(sliced, words)
+        total = total + len(joined[0]) + len(joined[2])
+        words = push(words, \"tick\")
+        i = i + 1
+    }
+    print(total)
+    let copy = words
+    print(copy[0])
+    let back = build(words)
+    print(back[1])
+    let heads = keep_heads(words)
+    print(heads[0])
+    print(len(words))
+}
+
+fn build(items: Array<String>) -> Array<String> {
+    return push(items, \"tail\")
+}
+
+fn keep_heads(items: Array<String>) -> Array<String> {
+    let out = [upper(items[0])]
+    return out
+}
+");
+}
+
+#[test]
+fn array_table_ownership_error_parity() {
+    // M35c: an out-of-bounds read inside drop-pressure still reports the
+    // same error code on both paths.
+    let (ast, ir) = assert_same_error("\
+fn main() {
+    let xs = [1, 2, 3]
+    let big = push(xs, 4)
+    print(big[9])
+}
+");
+    assert_eq!(ast, "E0232");
+    assert_eq!(ir, "E0232");
+}

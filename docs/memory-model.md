@@ -121,6 +121,13 @@ open questions below are answered or deferred there.
   bindings, with copy-before-drop on field assignment and field-wise move
   tracking on `return struct_var` (the returned struct's string fields move
   out raw instead of dropping). Enum payload strings drop with the match
-  binding. Array tables themselves are still not dropped (bump-arena) —
-  their inner strings leak, which is safe (leak ≠ use-after-free); see
-  `roadmap.md` M35c.
+  binding.
+- Array-table drops (M35c): array bindings drop their table at scope exit
+  like Strings, with copy-before-drop on reassignment and unique-handle
+  copies (`arr_copy`, a shallow table copy) at every boundary — let/assign
+  from a non-fresh source, struct fields of array type, and `Array<T>`
+  parameters. Element buffers stay bump-arena: every builtin (`push`,
+  `sort`, `concat`, ...) builds a fresh table and shares element words, so
+  freeing elements would double-free; only the `{len, elems[len]}` record
+  is freed. Leaks of element buffers remain possible, which is safe
+  (leak ≠ use-after-free).
