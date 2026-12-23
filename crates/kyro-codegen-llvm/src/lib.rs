@@ -2069,7 +2069,10 @@ declare i32 @gettimeofday(ptr, ptr)
 define i64 @kyro_now_unix() {
 entry:
   %tv = alloca i64, i64 2
-  %rc = call i32 @gettimeofday(ptr %tv, ptr %tv)
+  ; The timezone argument needs its own storage: passing %tv as both
+  ; arguments makes the tz write (8 bytes at +0) clobber tv_sec.
+  %tz = alloca i64
+  %rc = call i32 @gettimeofday(ptr %tv, ptr %tz)
   %secs = load i64, ptr %tv
   ret i64 %secs
 }
@@ -2077,7 +2080,8 @@ entry:
 define i64 @kyro_now_ms() {
 entry:
   %tv = alloca i64, i64 2
-  %rc = call i32 @gettimeofday(ptr %tv, ptr %tv)
+  %tz = alloca i64
+  %rc = call i32 @gettimeofday(ptr %tv, ptr %tz)
   %secs = load i64, ptr %tv
   %usecp = getelementptr inbounds i64, ptr %tv, i64 1
   %usecs = load i64, ptr %usecp
