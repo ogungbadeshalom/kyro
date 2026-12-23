@@ -148,8 +148,15 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
     // LTO objects (LLVM bitcode) need the flag and the LLD linker at link
     // time; the default MSVC linker cannot consume bitcode objects.
     // lld-link links the dynamic CRT by default, so no /MD is needed there.
+    // On non-Windows, lld-link (a PE/COFF linker) does not exist; the
+    // system lld handles ELF bitcode instead.
     if opt == Opt::ReleaseLto {
-        link.arg("-flto").arg("-fuse-ld=lld-link");
+        link.arg("-flto");
+        if cfg!(target_os = "windows") {
+            link.arg("-fuse-ld=lld-link");
+        } else {
+            link.arg("-fuse-ld=lld");
+        }
     }
     #[cfg(target_os = "windows")]
     if opt != Opt::ReleaseLto {
