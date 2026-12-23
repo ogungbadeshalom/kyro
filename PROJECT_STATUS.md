@@ -370,10 +370,14 @@ exposed is fixed, and the Electron/Tauri comparison is published (Tauri
 vsync-capped; kyro-desktop single-digit MB, uncapped). See its
 docs/benchmarks.md. Phase 8 tooling shipped there too (`kyro new
 --desktop`, `kyro dev`), and Phase 9a cross-platform scaffolding is in
-place: CI on both repos (Windows full tests, Linux type-checks kyro
-and kyro-desktop — whose stub backend exposes the same 28 kd_* ABI
-symbols for non-Windows), with real Linux/macOS rendering backends as
-the remaining work.
+place and CI-green: both repos run GitHub Actions with Windows full
+test suites and Linux jobs (kyro runs the portable test subset — Win32
+native helpers and host-library extern tests excluded; kyro-desktop
+type-checks its stub backend exposing the same 28 kd_* ABI symbols).
+Portability fixes landed on the way: the runtime IR now splits Win32
+helpers (time/read_dir) behind cfg, Linux native links get `-lm` and
+`-no-pie`, and ReleaseLto uses `lld` instead of `lld-link` outside
+Windows. Real Linux/macOS rendering backends remain future work.
 
 ## Not implemented
 
