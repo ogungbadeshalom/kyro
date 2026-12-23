@@ -1299,3 +1299,13 @@ fn env_and_remove_roundtrip_native() {
     std::env::remove_var("KYRO_NATIVE_VAR");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn time_builtins_native() {
+    // Native @kyro_now_unix/_time64, @kyro_now_ms (_ftime64_s FILETIME
+    // rebased to the Unix epoch), and @kyro_sleep_ms (Win32 Sleep) must
+    // match the interpreter's shape: guards pass, clock runs.
+    let src = "fn main() {\n    let a = now_unix()\n    print(a > 1700000000)\n    sleep_ms(20)\n    let b = now_ms()\n    print(b > 0)\n}";
+    let output = native_output(src, "kyro-native-time.exe");
+    assert_eq!(output, "true\ntrue\n");
+}

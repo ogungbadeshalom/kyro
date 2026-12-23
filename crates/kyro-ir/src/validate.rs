@@ -131,6 +131,10 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
         ("read_dir", vec![ValueType::Str], ValueType::Array(3)),
         ("env_get", vec![ValueType::Str], ValueType::Str),
         ("remove_file", vec![ValueType::Str], ValueType::Bool),
+        // Time (M40): mirror the checker's rows.
+        ("now_unix", vec![], ValueType::Int),
+        ("now_ms", vec![], ValueType::Int),
+        ("sleep_ms", vec![ValueType::Int], ValueType::Unit),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }

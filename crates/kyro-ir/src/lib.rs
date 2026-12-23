@@ -449,6 +449,10 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("read_dir".to_string(), vec![ValueType::Array(3)]);
     signatures.insert("env_get".to_string(), vec![ValueType::Str]);
     signatures.insert("remove_file".to_string(), vec![ValueType::Bool]);
+    // Time (M40): mirror the checker's rows.
+    signatures.insert("now_unix".to_string(), vec![ValueType::Int]);
+    signatures.insert("now_ms".to_string(), vec![ValueType::Int]);
+    signatures.insert("sleep_ms".to_string(), vec![ValueType::Unit]);
     // Array builtins are element-generic: their result types are derived at
     // lowering/validation time from the array argument's element code, so
     // no static signature is registered (the validator special-cases them).

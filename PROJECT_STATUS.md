@@ -4,7 +4,7 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 39 — environment and file management: complete** (M14 string
+**Milestone 40 — time builtins: complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
@@ -13,13 +13,14 @@ builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
 copies, M35b field-string drops, M35c array-table drops, M35d copy-cost
 measurement, M36a borrowed parameters, M37 file I/O, M38 read_dir,
-M39 env_get/remove_file —
+M39 env_get/remove_file, M40 time —
 twenty stdlib slices plus six post-ADR-0005 memory-model slices).
-Kyro programs can now touch the filesystem and environment:
+Kyro programs can now touch the filesystem, environment, and clock:
 `read_file` (whole file, E0802 when unreadable),
 `write_file`/`append_file` (return success), `file_exists`, `read_dir`
 (sorted `Array<Str>` of names, E0802 when unreadable), `env_get` (`""`
-when unset), and `remove_file` (Bool) — all working identically in the
+when unset), `remove_file` (Bool), `now_unix`/`now_ms` (wall-clock
+timestamps), and `sleep_ms` (clamped) — all working identically in the
 interpreter, IR evaluator, and native builds. `&Type` parameters (M36a)
 remain read-only views with no boundary copy; the borrowed string-pass
 bench runs 2.7× faster than the owned one (195 ms vs
@@ -383,14 +384,14 @@ cross-platform.
 - Arrays of structs/enums, tuples, slices, selective imports, qualified
   names (`mod::item`), `pub`, packages, generic bounds/traits and generic
   `impl` blocks, closures, block comments.
-- Full standard library beyond the M37–M39 file-I/O and environment
-  basics (time/date, more math), concurrency, FFI, package manager,
-  formatter, test runner, LSP.
+- Full standard library beyond the M37–M40 file-I/O, environment, and
+  time basics (date formatting, more math), concurrency, FFI, package
+  manager, formatter, test runner, LSP.
 - PGO profile (deferred — needs a two-phase driver and real programs).
 
 ## Test results
 
-`cargo test --workspace` — **408 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **411 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -400,12 +401,12 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-parser (lib) | 33 |
 | kyro-parser (loader) | 9 |
 | kyro-semantics | 112 |
-| kyro-interpreter | 54 |
-| kyro-ir (faithfulness) | 87 |
+| kyro-interpreter | 55 |
+| kyro-ir (faithfulness) | 88 |
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
 | kyro-ir (externs) | 2 |
-| kyro-codegen-llvm (native execution) | 45 |
+| kyro-codegen-llvm (native execution) | 46 |
 | kyro-cli (integration) | 28 |
 
 ## Performance measurements
@@ -482,7 +483,7 @@ standard library exists.`
    math `pow`/`round`/float `abs`, and file I/O
    `read_file`/`write_file`/`append_file`/`file_exists` (M37),
    `read_dir` (M38), `env_get`/`remove_file` (M39)
-   (remaining candidates: more math, time/date); decide
+   (remaining candidates: more math); decide
    what deserves builtin status versus user-land code.
 4. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

@@ -67,6 +67,11 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     // variable is unset (no error path); remove_file returns success.
     ("env_get", &[Type::String], Type::String),
     ("remove_file", &[Type::String], Type::Bool),
+    // Time (M40): seconds/milliseconds since the Unix epoch, and a
+    // millisecond sleep. Monotonic enough for logs and timing.
+    ("now_unix", &[], Type::Int),
+    ("now_ms", &[], Type::Int),
+    ("sleep_ms", &[Type::Int], Type::Unit),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.

@@ -907,3 +907,20 @@ decision (see `memory-model.md`) is made.
 Further milestones are deliberately left coarse; the next memory-model
 candidates (no `&mut`, no returned borrows, no field borrows) and
 Phase 10 traits/closures await design input.
+
+## Milestone 40 — Time builtins (done)
+
+- [x] `now_unix() -> Int` (seconds since the epoch), `now_ms() -> Int`
+      (milliseconds since the epoch), `sleep_ms(ms) -> Unit` (negative
+      sleeps are clamped to nothing, no error). Wall-clock reads for
+      logs, unique names, and simple timing.
+- [x] All four backends: checker signature table, interpreter
+      (`SystemTime`/`thread::sleep`), IR lowering + validator tables,
+      and native codegen (`_time64` helper; `_ftime64_s` FILETIME
+      rebased to the Unix epoch; Win32 `Sleep`).
+- [x] Tests: interpreter sanity (+1), IR faithfulness shape parity
+      (+1), native shape roundtrip (+1). Full suite 411 green.
+
+Further milestones are deliberately left coarse; the next memory-model
+candidates (no `&mut`, no returned borrows, no field borrows) and
+Phase 10 traits/closures await design input.

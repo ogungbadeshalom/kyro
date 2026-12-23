@@ -1735,3 +1735,30 @@ fn env_and_remove_stay_faithful() {
     std::env::remove_var("KYRO_FAITH_VAR");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn time_builtins_stay_faithful() {
+    // Time reads differ call-to-call by nature; assert the SHAPE both
+    // engines must agree on: guards pass, sleep is silent, elapsed
+    // milliseconds are non-negative-ish (b >= a is NOT guaranteed if
+    // the clock is coarse, so only assert the printed booleans match).
+    let src = "fn main() {\n    let a = now_unix()\n    print(a > 1700000000)\n    sleep_ms(10)\n    let b = now_ms()\n    print(b > 0)\n    print(len(\"t\") + 0)\n}";
+    let program = source_to_program(src);
+
+    let ast = ast_interp::run(&program);
+    let module = lower(&program).expect("lowering failed");
+    let ir_diagnostics = validate(&module);
+    assert!(
+        ir_diagnostics.is_empty(),
+        "IR validation failed: {ir_diagnostics:?}"
+    );
+    let ir = ir::run(&module);
+    assert!(
+        ast.error.is_none() && ir.error.is_none(),
+        "unexpected error: {:?} / {:?}",
+        ast.error,
+        ir.error
+    );
+    assert_eq!(ast.output, ir.output, "AST and IR outputs diverge");
+    assert_eq!(ast.output, "true\ntrue\n1\n");
+}

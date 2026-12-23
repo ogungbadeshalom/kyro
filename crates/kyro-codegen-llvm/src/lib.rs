@@ -1859,6 +1859,50 @@ entry:
 declare i32 @remove(ptr)
 
 
+; Time (M40): wall-clock reads and a bounded sleep. Seconds come from
+; _time64 (UCRT). Milliseconds come from _ftime64_s's FILETIME record
+; (100ns ticks since 1601) divided down and rebased to the Unix epoch.
+; Sleep is the Win32 Sleep(ms).
+declare i64 @_time64(ptr)
+
+; 1601->1970 gap in milliseconds.
+@unix_epoch_gap_ms = private unnamed_addr constant i64 11644473600000
+
+define i64 @kyro_now_unix() {
+entry:
+  %zero = alloca i64
+  store i64 0, ptr %zero
+  %secs = call i64 @_time64(ptr %zero)
+  ret i64 %secs
+}
+
+declare i32 @_ftime64_s(ptr, ptr)
+
+; _ftime64_s fills: +0 i32 dstflag, +8 i64 time (FILETIME 100ns ticks
+; since 1601), +16 i32 millitm. Alloca 4 words to be safe.
+define i64 @kyro_now_ms() {
+entry:
+  %buf = alloca i64, i64 4
+  %rc = call i32 @_ftime64_s(ptr %buf, ptr %buf)
+  %timp = getelementptr inbounds i8, ptr %buf, i64 8
+  %ticks = load i64, ptr %timp
+  %ms = udiv i64 %ticks, 10000
+  %gap = load i64, ptr @unix_epoch_gap_ms
+  %unix_ms = sub i64 %ms, %gap
+  ret i64 %unix_ms
+}
+
+declare void @Sleep(i64)
+
+define void @kyro_sleep_ms(i64 %ms) {
+entry:
+  %neg = icmp slt i64 %ms, 0
+  %clamped = select i1 %neg, i64 0, i64 %ms
+  call void @Sleep(i64 %clamped)
+  ret void
+}
+
+
 ; Directory listing (M38, Windows flavor): sorted Array<Str> of entry
 ; NAMES, matching the interpreter. Win32 flavor: FindFirstFileA loop
 ; (UCRT has no POSIX opendir/readdir). "." and ".." are skipped. A
@@ -3105,6 +3149,23 @@ fn emit_call(
                 "  {target_str} = call i1 @kyro_remove_file(ptr {})",
                 arg0(args)
             );
+            return;
+        }
+        ("now_unix", 0) => {
+            let _ = writeln!(out, "  {target_str} = call i64 @kyro_now_unix()");
+            return;
+        }
+        ("now_ms", 0) => {
+            let _ = writeln!(out, "  {target_str} = call i64 @kyro_now_ms()");
+            return;
+        }
+        ("sleep_ms", 1) => {
+            let _ = writeln!(
+                out,
+                "  call void @kyro_sleep_ms(i64 {})",
+                arg0(args)
+            );
+            let _ = writeln!(out, "  {target_str} = xor i1 false, false");
             return;
         }
         // Array builtins go through the runtime helpers. All arrays share

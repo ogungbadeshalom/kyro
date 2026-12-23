@@ -441,6 +441,27 @@ pub fn eval_builtin(
             let path = path.clone();
             Value::Bool(std::fs::remove_file(&path).is_ok())
         }
+        // Time (M40): wall-clock reads and a bounded sleep. Negative or
+        // absurd sleeps are clamped to nothing — sleeping is not a
+        // failure mode worth an error.
+        ("now_unix", []) => Value::Int(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+        ),
+        ("now_ms", []) => Value::Int(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+        ),
+        ("sleep_ms", [Value::Int(ms)]) => {
+            if *ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
+            }
+            Value::Unit
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -2337,5 +2358,13 @@ fn main() {
         );
         assert_eq!(output(&src), "true\nfalse\nfalse\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn time_builtins_read_wall_clock() {
+        // Sanity, not exactness: the epoch seconds must be this decade,
+        // and the millisecond clock must run.
+        let src = "fn main() {\nlet a = now_unix()\nsleep_ms(30)\nlet b = now_ms()\nprint(a > 1700000000)\nprint(b > 0)\n}";
+        assert_eq!(output(src), "true\ntrue\n");
     }
 }
