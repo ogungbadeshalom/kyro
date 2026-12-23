@@ -15,7 +15,7 @@ records the evidence.
 | 6 | LLVM backend (`kyro-codegen-llvm`) | M4 | planned, blocked on LLVM install |
 | 7 | Optimization profiles, benchmarks, LTO, runtime minimization | M5 | **done** (PGO deferred) |
 | 8 | Standard library: strings, collections, files, I/O | M6 | string builtins + array `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat` + math `pow`/`round`/float `abs` + string `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/`pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float` done; rest planned |
-| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33), drop order (M34), element-level unique copies (M35a) done; rest planned |
+| 9 | Memory model enforcement, positive/negative compiler tests | M9 | move rule (structs/enums, then String in M33), drop order (M34), element-level unique copies (M35a), deep ownership for field strings (M35b) done; rest planned |
 | 10 | Structs, enums, pattern matching, modules, generics, traits, closures | M8+ | structs done (M7); enums + match done (M10); modules done (M12); rest planned |
 | 11 | Concurrency and FFI | later | planned |
 | 12 | Package manager, formatter, test runner, LSP, debugging | later | planned |
@@ -764,6 +764,33 @@ decision (see `memory-model.md`) is made.
       aggregate-ownership test (50-iteration loop building arrays and
       structs from bindings, String args, `push` chains — exit 0, matches
       the interpreter), full workspace suite 375 green.
+
+## Milestone 35b — Deep ownership for field strings (done)
+
+- [x] `String` field slots of struct bindings and struct parameters now
+      drop at scope exit like top-level String bindings (registered in
+      `drop_scopes` as qualified `name.field` slots). A struct parameter
+      receives unique copies from the caller (M35a's `expand_struct_arg`),
+      so the callee's field drops are sound. Enum payload strings drop
+      with their match binding, which already owns a unique copy.
+- [x] Copy-before-drop for field writes: `FieldAssign` and whole-struct
+      assignment compute the incoming value's unique copy before loading
+      and dropping the old field buffer (self-assign `p.name = p.name`
+      is safe).
+- [x] Field-wise move tracking at return: `return struct_var` moves the
+      struct's string field slots out raw (excluded from the return-path
+      drops); returned field buffers stay valid for the caller, who
+      re-copies them into its own binding via M35a boundary copies.
+- [x] Arrays remain bump-arena (their table and inner strings leak, which
+      is safe) — array-table drops are the next slice (M35c).
+- [x] Tests: IR faithfulness for struct field ownership
+      (`struct_field_string_ownership_stays_faithful`) and struct returns
+      with payload enums
+      (`struct_return_and_payload_enum_ownership_stay_faithful`), a
+      native field-drop test (50-iteration drop-pressure loop with
+      struct lets, field assigns, self-assign, twins, struct params and
+      returns, and enum payloads — exit 0, matches the interpreter),
+      full workspace suite 378 green.
 
 Further milestones are deliberately left coarse until the memory model
 decision (see `memory-model.md`) is made.

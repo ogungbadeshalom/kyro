@@ -1474,3 +1474,78 @@ fn describe(box: Label) -> String {
 struct Label { text: String, size: Int }
 ");
 }
+
+#[test]
+fn struct_field_string_ownership_stays_faithful() {
+    // M35b deep ownership: String field slots now drop at scope exit like
+    // String bindings. Every path that puts a String into a field must
+    // leave the field slot with a uniquely owned buffer, and overwrites
+    // must copy-before-drop. All three paths must produce identical output.
+    assert_same_output("\
+fn main() {
+    let name = \"ada\"
+    var box = Label { text: name, size: 1 }
+    print(box.text)
+    box.text = \"grace\"
+    print(box.text)
+    box.text = box.text
+    print(box.text)
+    let twin = box
+    print(twin.text)
+    let rebuilt = Label { text: twin.text + \"!\", size: 2 }
+    print(rebuilt.text)
+    var i = 0
+    var total = 0
+    while i < 10 {
+        let inner = Label { text: twin.text, size: i }
+        total = total + len(inner.text)
+        i = i + 1
+    }
+    print(total)
+    print(describe(twin))
+}
+
+fn describe(box: Label) -> String {
+    return box.text
+}
+
+struct Label { text: String, size: Int }
+");
+}
+
+#[test]
+fn struct_return_and_payload_enum_ownership_stay_faithful() {
+    // M35b: `return box` moves the Str field buffers out raw (their slots
+    // are excluded from the return-path drops), and a payload-enum Str
+    // payload slot drops at scope exit. Output parity on both paths.
+    assert_same_output("\
+fn main() {
+    let made = make(\"key\")
+    print(made.text)
+    let shape = Held(\"dot\")
+    let text = shapes_text(shape)
+    print(text)
+    let sized = Label { text: text, size: 4 }
+    print(sized.text)
+}
+
+fn make(word: String) -> Label {
+    let box = Label { text: word + \"-made\", size: 2 }
+    return box
+}
+
+fn shapes_text(shape: Shape) -> String {
+    return match shape {
+        Held(v) => v,
+        Empty => \"none\",
+    }
+}
+
+enum Shape {
+    Held(String),
+    Empty
+}
+
+struct Label { text: String, size: Int }
+");
+}

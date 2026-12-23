@@ -228,8 +228,8 @@ fn main() {
   `continue`. A moved binding is not dropped again (the move rule already
   prevents use-after-move, so no double free is possible in checked
   programs). String literals are copied into owned memory when bound, so
-  dropping never releases static data. Arrays of strings and structs with
-  string fields do not drop their inner strings yet (see the roadmap).
+  dropping never releases static data. Arrays of strings do not drop their
+  inner strings yet (see the roadmap).
 - **Boundary copies (M35a)**: a `String` crossing into storage it does not
   own is copied at that boundary — array elements (literals,
   `push`/`set`/`insert`), struct and enum-payload fields, and arguments to
@@ -237,6 +237,15 @@ fn main() {
   its parameters). Copies are invisible to program behavior; they exist
   so the scope-exit drops of the source binding can never free a buffer an
   aggregate or callee still holds.
+- **Deep ownership for field strings (M35b)**: `String` fields of struct
+  bindings and struct parameters are dropped at scope exit like top-level
+  String bindings (a struct parameter receives unique copies from the
+  caller, so the callee's drops are sound). Field assignment and
+  whole-struct assignment copy the incoming value before dropping the old
+  field buffer. Returning a struct by name (`return box`) moves its string
+  fields out raw instead of dropping them, so returned field buffers stay
+  valid for the caller. Enum payload strings drop with their match
+  binding.
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
 - **Structs as return values** (Milestone 8): a function whose return type is

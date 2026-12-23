@@ -743,6 +743,14 @@ fn lower_function(
                     .builder
                     .add_param(&qualified, *field_ty, slot, param.name_span);
                 lowerer.declare(&qualified, slot);
+                // Deep ownership (M35b): the caller hands over unique
+                // copies of Str fields (expand_struct_arg), so the callee
+                // owns and drops them at function exit.
+                if *field_ty == ValueType::Str {
+                    if let Some(scope) = lowerer.drop_scopes.last_mut() {
+                        scope.push((qualified, slot));
+                    }
+                }
             }
             lowerer
                 .struct_scopes
@@ -1063,8 +1071,18 @@ impl<'a> Lowerer<'a> {
                         match self.lookup(&format!("{name}.{field}")) {
                             Some(slot) => {
                                 // String fields are copied in (the field's
-                                // slot owns its buffer uniquely).
+                                // slot owns its buffer uniquely). Copy the
+                                // incoming value BEFORE dropping the old
+                                // buffer: the source may be this same struct
+                                // (`p = p` via a call is impossible, but
+                                // `p = q` where q aliases p's field does not
+                                // exist in checked code; copy-first is still
+                                // the cheap safe order).
                                 let value_id = self.owning_copy(value_id, *name_span);
+                                if self.function_slot_is_str(slot) {
+                                    let old = self.builder.load(slot, *name_span);
+                                    self.builder.drop(old, *name_span);
+                                }
                                 self.builder.store(slot, value_id, *name_span)
                             }
                             None => self.error(
@@ -1211,11 +1229,32 @@ impl<'a> Lowerer<'a> {
                 // A return leaves every open scope: drop what this function
                 // still owns. A value returned by name (`return x`) moves
                 // out — its slot keeps owning the buffer and is excluded.
+                // For struct returns (`return p`), the Str field slots of
+                // the moved binding move out too: the loaded field values
+                // are raw buffer pointers, and the caller re-copies them on
+                // binding. Excluding them means those buffers leak past the
+                // return, which is safe (no double free).
                 let mut moved_out: Vec<SlotId> = Vec::new();
                 if let Some(Expr { kind, .. }) = value {
                     if let ExprKind::Ident { name, .. } = kind.as_ref() {
                         if let Some(slot) = self.lookup(name) {
                             moved_out.push(slot);
+                        }
+                    }
+                    // A struct return moves the binding's Str field buffers
+                    // out raw (the caller re-copies them on binding), so
+                    // their slots are excluded from the return-path drops;
+                    // the buffers leak past the return, which is safe.
+                    if let Some(fields) = self.return_struct.as_ref() {
+                        if let ExprKind::Ident { name, .. } = kind.as_ref() {
+                            for (field, field_ty) in fields {
+                                if *field_ty != ValueType::Str {
+                                    continue;
+                                }
+                                if let Some(slot) = self.lookup(&format!("{name}.{field}")) {
+                                    moved_out.push(slot);
+                                }
+                            }
                         }
                     }
                 }
@@ -1959,8 +1998,14 @@ impl<'a> Lowerer<'a> {
                 match self.lookup(&qualified) {
                     Some(slot) => {
                         // String fields are copied in; the field's slot owns
-                        // its buffer uniquely.
+                        // its buffer uniquely. Copy BEFORE dropping the old
+                        // buffer: the incoming value may read the field
+                        // being overwritten (`p.name = p.name`).
                         let owned = self.owning_copy(value_id, *field_span);
+                        if self.function_slot_is_str(slot) {
+                            let old = self.builder.load(slot, *field_span);
+                            self.builder.drop(old, *field_span);
+                        }
                         self.builder.store(slot, owned, *field_span);
                     }
                     None => self.error(
@@ -2269,6 +2314,13 @@ impl<'a> Lowerer<'a> {
             let value_id = self.owning_copy(value_id, span);
             self.builder.store(slot, value_id, span);
             self.declare(&qualified, slot);
+            // Deep ownership (M35b): the field slot owns its buffer
+            // uniquely, so it drops at scope exit like a String binding.
+            if field_ty == ValueType::Str {
+                if let Some(scope) = self.drop_scopes.last_mut() {
+                    scope.push((qualified, slot));
+                }
+            }
         }
         if let Some(scope) = self.struct_scopes.last_mut() {
             scope.insert(name.to_string(), struct_name.to_string());

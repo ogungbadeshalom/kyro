@@ -115,6 +115,12 @@ open questions below are answered or deferred there.
   `push`/`set`/`insert`), struct and enum-payload fields, and arguments to
   user functions taking a `String` (the callee owns and drops its
   parameter). A `String` that escapes its binding never leaves a shared
-  buffer behind, so scope-exit drops are always sound. Field slots and
-  array tables themselves are still not dropped (bump-arena) — their inner
-  strings leak, which is safe (leak ≠ use-after-free); see `roadmap.md` M35.
+  buffer behind, so scope-exit drops are always sound.
+- Deep ownership for field strings (M35b): `String` field slots of struct
+  bindings and struct params now drop at scope exit like top-level String
+  bindings, with copy-before-drop on field assignment and field-wise move
+  tracking on `return struct_var` (the returned struct's string fields move
+  out raw instead of dropping). Enum payload strings drop with the match
+  binding. Array tables themselves are still not dropped (bump-arena) —
+  their inner strings leak, which is safe (leak ≠ use-after-free); see
+  `roadmap.md` M35c.

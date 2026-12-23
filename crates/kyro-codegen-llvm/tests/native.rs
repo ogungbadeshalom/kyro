@@ -1094,3 +1094,65 @@ struct Label { text: String, size: Int }
         interpreter_output(src)
     );
 }
+
+#[test]
+fn drops_struct_field_strings_native() {
+    // M35b deep ownership: String field slots drop at scope exit and on
+    // overwrite. Under drop pressure (loops building structs from
+    // bindings, FieldAssign overwrite, struct arguments, struct return,
+    // payload-enum payload) every buffer must be freed exactly once — a
+    // use-after-free or double-free aborts the exe with a heap error.
+    let src = "\
+fn main() {
+    var i = 0
+    var total = 0
+    while i < 50 {
+        var name = \"ada\"
+        var box = Label { text: name, size: 1 }
+        total = total + len(box.text)
+        box.text = \"grace\"
+        total = total + len(box.text)
+        box.text = box.text
+        let twin = box
+        total = total + len(twin.text)
+        let rebuilt = Label { text: twin.text + \"!\", size: 2 }
+        total = total + len(rebuilt.text)
+        let n = consume(twin)
+        total = total + n
+        let made = make(name)
+        total = total + len(made.text)
+        name = \"bob\"
+        let held = Held(name)
+        total = total + unpack(held)
+        i = i + 1
+    }
+    print(total)
+}
+fn consume(box: Label) -> Int {
+    return len(box.text)
+}
+
+fn make(word: String) -> Label {
+    let box = Label { text: word + \"-made\", size: 2 }
+    return box
+}
+
+fn unpack(shape: Shape) -> Int {
+    return len(match shape {
+        Held(v) => v,
+        Empty => \"none\",
+    })
+}
+
+enum Shape {
+    Held(String),
+    Empty
+}
+
+struct Label { text: String, size: Int }
+";
+    assert_eq!(
+        native_output(src, "kyro-native-field-drops.exe"),
+        interpreter_output(src)
+    );
+}

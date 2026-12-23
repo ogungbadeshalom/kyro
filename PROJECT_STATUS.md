@@ -4,19 +4,17 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 35a — element-level unique copies: complete** (M14 string builtins,
-M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
+**Milestone 35b — deep ownership for field strings: complete** (M14 string
+builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
 `repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
-copies — nineteen stdlib slices plus three post-ADR-0005 memory-model
-slices).
-Next: deep ownership for aggregates (dropping array tables and struct
-field slots — needs field-wise move tracking at return), borrow
-ergonomics if read-copies cost too much, or the next language feature —
-each needs design input.
+copies, M35b field-string drops — nineteen stdlib slices plus four
+post-ADR-0005 memory-model slices).
+Next: array-table drops (M35c), borrow ergonomics if read-copies cost too
+much, or the next language feature — each needs design input.
 
 ## Completed features
 
@@ -445,8 +443,9 @@ standard library exists.`
 
 1. Continue the memory model: element-level unique copies are in (M35a —
    String bindings, call boundaries, and aggregate entries are all
-   sound); deep ownership remains — dropping array tables and struct
-   field slots needs field-wise move tracking at return (M35b).
+   sound); struct/enum field strings now drop at scope exit with
+   field-wise move tracking at return (M35b); array-table drops remain
+   (M35c).
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array
