@@ -92,3 +92,18 @@ jobs:
             echo "::error::${line:0:300}"
           done
           exit 0
+
+  macos:
+    # Third-platform proof for the language pipeline: the whole workspace
+    # type-checks, and the native tests link the runtime IR's POSIX flavor
+    # (gettimeofday/nanosleep/opendir). Same skip list as Linux — extern
+    # tests need kyro_desktop.lib, which a macOS build names differently.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ensure clang
+        run: clang --version
+      - run: cargo build --workspace
+      - name: Test portable subset
+        run: cargo test --workspace -- --skip builds_extern --skip builds_draw_pixel
