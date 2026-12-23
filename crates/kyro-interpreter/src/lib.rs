@@ -372,6 +372,41 @@ pub fn eval_builtin(
             next.extend(b.iter().cloned());
             Value::Array(std::rc::Rc::new(next))
         }
+        // File I/O (M37): whole-file operations, E0802 on failure.
+        ("read_file", [Value::Str(path)]) => {
+            let path = path.clone();
+            match std::fs::read_to_string(&path) {
+                Ok(contents) => Value::Str(contents),
+                Err(err) => {
+                    return Err(Diagnostic::error(
+                        "E0802",
+                        format!("cannot read file `{path}`: {err}"),
+                        span,
+                    ))
+                }
+            }
+        }
+        ("write_file", [Value::Str(path), Value::Str(contents)]) => {
+            let path = path.clone();
+            let contents = contents.clone();
+            Value::Bool(std::fs::write(&path, contents.as_bytes()).is_ok())
+        }
+        ("append_file", [Value::Str(path), Value::Str(contents)]) => {
+            use std::io::Write;
+            let path = path.clone();
+            let contents = contents.clone();
+            let ok = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .and_then(|mut file| file.write_all(contents.as_bytes()))
+                .is_ok();
+            Value::Bool(ok)
+        }
+        ("file_exists", [Value::Str(path)]) => {
+            let path = path.clone();
+            Value::Bool(std::fs::exists(&path).unwrap_or(false))
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -2160,5 +2195,61 @@ fn main() {
     #[test]
     fn print_result_cannot_be_used_as_a_value_in_arithmetic() {
         assert_eq!(error_code("fn main() {\nprint(print(1) + 1)\n}"), "E0400");
+    }
+
+    // ---- File I/O builtins (M37) ----
+
+    fn temp_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kyro_io_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn write_then_read_round_trips() {
+        let dir = temp_dir();
+        let path = dir.join("roundtrip.txt");
+        let good = path.to_string_lossy().replace('\\', "/");
+        let src = format!(
+            "fn main() {{\nlet ok = write_file(\"{good}\", \"line one\\nline two\")\nprint(ok)\nprint(read_file(\"{good}\"))\n}}"
+        );
+        assert_eq!(
+            output(&src),
+            "true\nline one\nline two\n",
+            "roundtrip via {good}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_extends_an_existing_file() {
+        let dir = temp_dir();
+        let path = dir.join("append.txt");
+        let good = path.to_string_lossy().replace('\\', "/");
+        let src = format!(
+            "fn main() {{\nwrite_file(\"{good}\", \"a\")\nappend_file(\"{good}\", \"b\")\nprint(read_file(\"{good}\"))\n}}"
+        );
+        assert_eq!(output(&src), "ab\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_exists_tracks_creation() {
+        let dir = temp_dir();
+        let path = dir.join("exists.txt");
+        let good = path.to_string_lossy().replace('\\', "/");
+        let src = format!(
+            "fn main() {{\nprint(file_exists(\"{good}\"))\nwrite_file(\"{good}\", \"x\")\nprint(file_exists(\"{good}\"))\n}}"
+        );
+        assert_eq!(output(&src), "false\ntrue\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_a_missing_file_is_e0802() {
+        assert_eq!(
+            error_code("fn main() {\nprint(read_file(\"kyro_definitely_missing_file.txt\"))\n}"),
+            "E0802"
+        );
     }
 }

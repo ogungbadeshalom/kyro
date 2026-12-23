@@ -858,6 +858,23 @@ decision (see `memory-model.md`) is made.
       IR faithfulness for `&String`/`&Array<String>`/pass-through, native
       200-iteration drop-pressure). Full suite 393 green.
 
+## Milestone 37 — File I/O builtins (done)
+
+- [x] Four whole-file builtins: `read_file(path) -> String` (missing or
+      unreadable file is runtime error E0802), `write_file(path,
+      contents) -> Bool` (create/truncate; `false` when the file cannot
+      be opened), `append_file(path, contents) -> Bool` (create-if-needed,
+      never truncates), `file_exists(path) -> Bool`. Arguments are
+      read-only consumers (no move rule involvement).
+- [x] All four backends: checker signature table, interpreter
+      (`std::fs`), IR lowering + validator tables, and native codegen
+      (libc `fopen`/`fread`/`fwrite`/`fclose` helpers in the runtime IR;
+      `fclose(NULL)` guarded — it is a fastfail UB on Windows).
+- [x] Tests: interpreter roundtrip/append/exists/E0802 (+4), IR
+      faithfulness AST-vs-IR parity incl. filesystem-state reset between
+      engines (+1), native write+append+read+exists roundtrip (+1). Full
+      suite 400 green.
+
 Further milestones are deliberately left coarse; the next memory-model
 candidates (no `&mut`, no returned borrows, no field borrows) and
 Phase 10 traits/closures await design input.

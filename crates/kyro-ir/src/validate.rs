@@ -114,6 +114,20 @@ pub fn validate(module: &Module) -> Vec<Diagnostic> {
             vec![ValueType::Str, ValueType::Int, ValueType::Str],
             ValueType::Str,
         ),
+        // File I/O (M37): mirror the checker's rows (keep in sync with
+        // kyro_semantics::BUILTINS).
+        ("read_file", vec![ValueType::Str], ValueType::Str),
+        (
+            "write_file",
+            vec![ValueType::Str, ValueType::Str],
+            ValueType::Bool,
+        ),
+        (
+            "append_file",
+            vec![ValueType::Str, ValueType::Str],
+            ValueType::Bool,
+        ),
+        ("file_exists", vec![ValueType::Str], ValueType::Bool),
     ] {
         signatures.insert(name.to_string(), (params, vec![ret]));
     }

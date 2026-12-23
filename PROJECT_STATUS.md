@@ -4,7 +4,7 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 36a — borrowed parameters (`&T`): complete** (M14 string
+**Milestone 37 — file I/O builtins: complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
@@ -12,22 +12,23 @@ builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
 copies, M35b field-string drops, M35c array-table drops, M35d copy-cost
-measurement, M36a borrowed parameters — nineteen stdlib slices plus six
-post-ADR-0005 memory-model slices).
-`&Type` parameters are read-only views: no call-site copy, no callee
-drop, arguments bound to `&T` parameters don't move (E0905 on assign,
-E0906 on return, `&` only in parameter type position). The borrowed
-string-pass bench runs 2.7× faster than the owned one (195 ms vs
+measurement, M36a borrowed parameters, M37 file I/O — nineteen stdlib
+slices plus six post-ADR-0005 memory-model slices).
+Kyro programs can now touch the filesystem: `read_file` (whole file,
+E0802 when unreadable), `write_file`/`append_file` (return success),
+and `file_exists`, working identically in the interpreter, IR
+evaluator, and native builds. `&Type` parameters (M36a) remain
+read-only views with no boundary copy; the borrowed string-pass bench
+runs 2.7× faster than the owned one (195 ms vs
 518 ms, 300k iterations). Phase 8 tooling is also shipped:
 `kyro new --desktop` scaffolds a windowed app and `kyro dev` gives a
 save-to-rebuild hot-reload loop.
 `kyro new --desktop <dir>` scaffolds a windowed app (kd_* externs,
 event loop, animated draw) that passes `kyro check` and compiles with
 `kyro build` to a native exe against the kyro-desktop host library.
-Next: borrow ergonomics — read-copy cost is now MEASURED (string-pass ~5×,
-array-pass ~6× slower than int-only loops; ~220–250 ns per boundary copy),
-so the ADR-0005 escalation condition is met; design input needed on
-lifetime syntax vs. regions — or the next language feature.
+Next: continue stdlib growth (dir listing, env vars, more math), or the
+next language feature (Phase 10 traits/closures, `&mut` borrows) — each
+needs design input.
 
 ## Completed features
 
@@ -379,13 +380,14 @@ cross-platform.
 - Arrays of structs/enums, tuples, slices, selective imports, qualified
   names (`mod::item`), `pub`, packages, generic bounds/traits and generic
   `impl` blocks, closures, block comments.
-- Standard library, concurrency, FFI, package manager, formatter, test
+- Full standard library beyond the M37 file-I/O basics (dir listing,
+  env vars), concurrency, FFI, package manager, formatter, test
   runner, LSP.
 - PGO profile (deferred — needs a two-phase driver and real programs).
 
 ## Test results
 
-`cargo test --workspace` — **394 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **400 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -395,12 +397,12 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-parser (lib) | 33 |
 | kyro-parser (loader) | 9 |
 | kyro-semantics | 112 |
-| kyro-interpreter | 46 |
-| kyro-ir (faithfulness) | 84 |
+| kyro-interpreter | 50 |
+| kyro-ir (faithfulness) | 85 |
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
 | kyro-ir (externs) | 2 |
-| kyro-codegen-llvm (native execution) | 42 |
+| kyro-codegen-llvm (native execution) | 43 |
 | kyro-cli (integration) | 28 |
 
 ## Performance measurements
@@ -474,8 +476,9 @@ standard library exists.`
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array
    `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat`,
-   and math `pow`/`round`/float `abs`
-   (more string and array helpers, more math, I/O beyond `print`); decide
+   math `pow`/`round`/float `abs`, and file I/O
+   `read_file`/`write_file`/`append_file`/`file_exists` (M37)
+   (remaining candidates: dir listing, env vars, more math); decide
    what deserves builtin status versus user-land code.
 4. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

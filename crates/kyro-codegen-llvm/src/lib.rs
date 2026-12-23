@@ -1733,6 +1733,92 @@ copy_in:
   %buf2 = call ptr @kyro_str_copy(ptr %s)
   ret ptr %buf2
 }
+
+; ---- File I/O builtins (M37) ----
+; Whole-file operations on UTF-8 text, matching the interpreter's
+; std::fs behavior. read_file returns a fresh NUL-terminated buffer or
+; panics E0802 (missing/unreadable file); write/append return success
+; as i1; exists opens+r closes the file.
+
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
+declare i64 @fwrite(ptr, i64, i64, ptr)
+declare i32 @fseek(ptr, i64, i32)
+declare i64 @ftell(ptr)
+declare void @rewind(ptr)
+
+@mode_rb = private unnamed_addr constant [3 x i8] c"rb\00"
+@mode_wb = private unnamed_addr constant [3 x i8] c"wb\00"
+@mode_ab = private unnamed_addr constant [3 x i8] c"ab\00"
+@mode_r = private unnamed_addr constant [2 x i8] c"r\00"
+@msg_read_failed = private unnamed_addr constant [49 x i8] c"E0802: cannot read file (missing or unreadable)\0A\00"
+
+define ptr @kyro_file_read(ptr %path) {
+entry:
+  %f = call ptr @fopen(ptr %path, ptr @mode_rb)
+  %nope = icmp eq ptr %f, null
+  br i1 %nope, label %bad, label %size
+bad:
+  call void @kyro_panic_msg(ptr @msg_read_failed)
+  call void @llvm.trap()
+  unreachable
+size:
+  %ok1 = call i32 @fseek(ptr %f, i64 0, i32 2)
+  %len = call i64 @ftell(ptr %f)
+  call void @rewind(ptr %f)
+  %buf_len = add i64 %len, 1
+  %buf = call ptr @malloc(i64 %buf_len)
+  %got = call i64 @fread(ptr %buf, i64 1, i64 %len, ptr %f)
+  %endp = getelementptr inbounds i8, ptr %buf, i64 %got
+  store i8 0, ptr %endp
+  %closed = call i32 @fclose(ptr %f)
+  ret ptr %buf
+}
+
+define i1 @kyro_file_write(ptr %path, ptr %data) {
+entry:
+  %f = call ptr @fopen(ptr %path, ptr @mode_wb)
+  %nope = icmp eq ptr %f, null
+  br i1 %nope, label %fail, label %go
+fail:
+  ret i1 false
+go:
+  %len = call i64 @strlen(ptr %data)
+  %wrote = call i64 @fwrite(ptr %data, i64 1, i64 %len, ptr %f)
+  %closed = call i32 @fclose(ptr %f)
+  %all = icmp eq i64 %wrote, %len
+  ret i1 %all
+}
+
+define i1 @kyro_file_append(ptr %path, ptr %data) {
+entry:
+  %f = call ptr @fopen(ptr %path, ptr @mode_ab)
+  %nope = icmp eq ptr %f, null
+  br i1 %nope, label %fail, label %go
+fail:
+  ret i1 false
+go:
+  %len = call i64 @strlen(ptr %data)
+  %wrote = call i64 @fwrite(ptr %data, i64 1, i64 %len, ptr %f)
+  %closed = call i32 @fclose(ptr %f)
+  %all = icmp eq i64 %wrote, %len
+  ret i1 %all
+}
+
+define i1 @kyro_file_exists(ptr %path) {
+entry:
+  %f = call ptr @fopen(ptr %path, ptr @mode_r)
+  %yes = icmp ne ptr %f, null
+  ; fclose(NULL) is UB on Windows (invalid-parameter fastfail), so only
+  ; close a handle fopen actually returned.
+  br i1 %yes, label %close, label %done
+close:
+  %closed = call i32 @fclose(ptr %f)
+  br label %done
+done:
+  ret i1 %yes
+}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -2794,6 +2880,37 @@ fn emit_call(
             let _ = writeln!(
                 out,
                 "  {target_str} = call double @kyro_str_to_float(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("read_file", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_file_read(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("write_file", 2) | ("append_file", 2)
+            if arg0_ty == kyro_ir::ValueType::Str => {
+            let helper = if callee == "write_file" {
+                "kyro_file_write"
+            } else {
+                "kyro_file_append"
+            };
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i1 @{helper}(ptr {}, ptr {})",
+                arg0(args),
+                arg1(args)
+            );
+            return;
+        }
+        ("file_exists", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            let _ = writeln!(
+                out,
+                "  {target_str} = call i1 @kyro_file_exists(ptr {})",
                 arg0(args)
             );
             return;

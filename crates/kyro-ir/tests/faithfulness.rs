@@ -1628,3 +1628,39 @@ fn borrowed_params_flow_through_calls_stay_faithful() {
         "fn inner(s: &String) -> Int { return len(s) }\nfn outer(s: &String) -> Int { return inner(s) + len(s) }\nfn main() {\n    let s = \"chain\"\n    print(outer(s))\n    print(len(s))\n}",
     );
 }
+
+#[test]
+fn file_io_stays_faithful() {
+    // The AST run leaves a file behind; remove it before the IR run so
+    // both engines start from the same filesystem state.
+    let dir = std::env::temp_dir().join(format!("kyro_faith_io_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("io.txt").to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "fn main() {{\n    print(file_exists(\"{path}\"))\n    print(write_file(\"{path}\", \"one\"))\n    print(append_file(\"{path}\", \"two\"))\n    print(read_file(\"{path}\"))\n    print(file_exists(\"{path}\"))\n}}"
+    );
+    let program = source_to_program(&src);
+
+    let ast = ast_interp::run(&program);
+    let file = dir.join("io.txt");
+    let _ = std::fs::remove_file(&file); // reset for the IR engine
+    let module = lower(&program).expect("lowering failed");
+    let ir_diagnostics = validate(&module);
+    assert!(
+        ir_diagnostics.is_empty(),
+        "IR validation failed: {ir_diagnostics:?}"
+    );
+    let ir = ir::run(&module);
+    assert!(
+        ast.error.is_none() && ir.error.is_none(),
+        "unexpected error: {:?} / {:?}",
+        ast.error,
+        ir.error
+    );
+    assert_eq!(ast.output, ir.output, "AST and IR outputs diverge");
+
+    assert_same_error(&format!(
+        "fn main() {{\n    print(read_file(\"{path}missing\"))\n}}"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}

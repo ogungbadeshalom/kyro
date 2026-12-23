@@ -1249,3 +1249,19 @@ fn main() {
     let expected = bg * 42 + rect * 6;
     assert_eq!(output, format!("{expected}\n").replace("\r\n", "\n"));
 }
+
+#[test]
+fn file_io_roundtrips_native() {
+    // Each test run gets a fresh temp file; the Kyro program writes,
+    // appends, reads back, and checks existence — all through the
+    // native helpers (@kyro_file_write/append/read/exists).
+    let dir = std::env::temp_dir().join(format!("kyro_native_io_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("native_io.txt").to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "fn main() {{\n    print(file_exists(\"{path}\"))\n    print(write_file(\"{path}\", \"one\"))\n    print(append_file(\"{path}\", \"two\"))\n    print(read_file(\"{path}\"))\n    print(file_exists(\"{path}\"))\n}}"
+    );
+    let output = native_output(&src, "kyro-native-fileio.exe");
+    assert_eq!(output, "false\ntrue\ntrue\nonetwo\ntrue\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

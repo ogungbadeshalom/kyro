@@ -440,6 +440,12 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("find".to_string(), vec![ValueType::Int]);
     signatures.insert("replace".to_string(), vec![ValueType::Str]);
     signatures.insert("substring".to_string(), vec![ValueType::Str]);
+    // File I/O (M37): mirror the checker's rows (keep in sync with
+    // kyro_semantics::BUILTINS).
+    signatures.insert("read_file".to_string(), vec![ValueType::Str]);
+    signatures.insert("write_file".to_string(), vec![ValueType::Bool]);
+    signatures.insert("append_file".to_string(), vec![ValueType::Bool]);
+    signatures.insert("file_exists".to_string(), vec![ValueType::Bool]);
     // Array builtins are element-generic: their result types are derived at
     // lowering/validation time from the array argument's element code, so
     // no static signature is registered (the validator special-cases them).

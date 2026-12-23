@@ -473,6 +473,19 @@ Precedence from lowest to highest:
 | `sort(arr: Array<Float>) -> Array<Float>` | A NEW array with the elements in ascending order. |
 | `sort(arr: Array<String>) -> Array<String>` | A NEW array with the elements in ascending (lexicographic) order. |
 
+### 9.2 File I/O (Milestone 37)
+
+| Signature | Behavior |
+|-----------|----------|
+| `read_file(path: String) -> String` | The file's whole text as one string. A file that cannot be read (missing, no permission, not UTF-8) is a runtime error (`E0802`). |
+| `write_file(path: String, contents: String) -> Bool` | Creates or truncates `path` and writes `contents`. Returns `true` on success, `false` when the file could not be opened for writing (e.g. a missing parent directory). |
+| `append_file(path: String, contents: String) -> Bool` | Creates `path` if needed, then appends `contents` (never truncates). Same `Bool` result. |
+| `file_exists(path: String) -> Bool` | Whether `path` names an openable file. Missing permission or an I/O error counts as `false`. |
+
+File paths are strings; forward slashes work on Windows. The builtins are
+read-only consumers of their arguments (like `print` — arguments do not
+move). UTF-8 is assumed for `read_file`'s contents.
+
 Builtins are checked statically like user functions: arity violations are
 `E0300`, argument type violations are `E0404`, and redefining a builtin with
 `fn` is `E0302`.

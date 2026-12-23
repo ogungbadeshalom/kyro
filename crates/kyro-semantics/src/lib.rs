@@ -55,6 +55,12 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("repeat", &[Type::String, Type::Int], Type::String),
     ("pad_left", &[Type::String, Type::Int, Type::String], Type::String),
     ("pad_right", &[Type::String, Type::Int, Type::String], Type::String),
+    // File I/O (M37): whole-file operations. read_file errors at runtime
+    // (E0802) when the file cannot be read; write/append return success.
+    ("read_file", &[Type::String], Type::String),
+    ("write_file", &[Type::String, Type::String], Type::Bool),
+    ("append_file", &[Type::String, Type::String], Type::Bool),
+    ("file_exists", &[Type::String], Type::Bool),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.
