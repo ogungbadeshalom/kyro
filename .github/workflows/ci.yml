@@ -53,5 +53,24 @@ jobs:
         run: |
           clang --version || sudo apt-get update && sudo apt-get install -y clang
       - run: cargo build --workspace
-      - name: Test (skipping Win32-only native tests)
-        run: cargo test --workspace -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips
+      # One step per test binary: when a step fails, its NAME (visible
+      # through the public jobs API without log access) identifies the
+      # failing crate.
+      - name: Test kyro-diagnostics
+        run: cargo test -p kyro-diagnostics
+      - name: Test kyro-lexer
+        run: cargo test -p kyro-lexer
+      - name: Test kyro-parser
+        run: cargo test -p kyro-parser
+      - name: Test kyro-semantics
+        run: cargo test -p kyro-semantics
+      - name: Test kyro-interpreter
+        run: cargo test -p kyro-interpreter
+      - name: Test kyro-ast
+        run: cargo test -p kyro-ast
+      - name: Test kyro-ir
+        run: cargo test -p kyro-ir
+      - name: Test kyro-codegen-llvm (portable native subset)
+        run: cargo test -p kyro-codegen-llvm -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips
+      - name: Test kyro-cli
+        run: cargo test -p kyro-cli
