@@ -368,8 +368,12 @@ handle-leak and close/resume tests, a rect-clipping panic the harness
 exposed is fixed, and the Electron/Tauri comparison is published (Tauri
 ~19.7 MB working set / 8 MB exe, Electron ~262 MB / 357.7 MB dist, both
 vsync-capped; kyro-desktop single-digit MB, uncapped). See its
-docs/benchmarks.md. Next there: Phase 8 tooling or Phase 9
-cross-platform.
+docs/benchmarks.md. Phase 8 tooling shipped there too (`kyro new
+--desktop`, `kyro dev`), and Phase 9a cross-platform scaffolding is in
+place: CI on both repos (Windows full tests, Linux type-checks kyro
+and kyro-desktop — whose stub backend exposes the same 28 kd_* ABI
+symbols for non-Windows), with real Linux/macOS rendering backends as
+the remaining work.
 
 ## Not implemented
 
