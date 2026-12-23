@@ -291,9 +291,6 @@ define void @kyro_print_unit() {
 
 declare i64 @strlen(ptr)
 
-declare ptr @FindFirstFileA(ptr, ptr)
-declare i32 @FindNextFileA(i64, ptr)
-declare i32 @FindClose(i64)
 declare void @qsort(ptr, i64, i64, ptr)
 declare i32 @strcmp(ptr, ptr)
 
@@ -1858,6 +1855,28 @@ entry:
 
 declare i32 @remove(ptr)
 
+; Directory listing (M38): qsort comparator over a table of char*
+; slots. The list-producing @kyro_read_dir itself lives in the
+; platform-specific runtime (RUNTIME_LL_WINDOWS); the comparator is
+; portable.
+define i32 @kyro_strptr_cmp(ptr %a, ptr %b) {
+entry:
+  %abits = load i64, ptr %a
+  %bbits = load i64, ptr %b
+  %ap = inttoptr i64 %abits to ptr
+  %bp = inttoptr i64 %bbits to ptr
+  %r = call i32 @strcmp(ptr %ap, ptr %bp)
+  ret i32 %r
+}
+"#;
+
+/// Win32-only runtime pieces (M38 read_dir, M40 time). Appended to the
+/// emitted module only when targeting Windows; a Linux clang cannot
+/// resolve these symbols, so every generated exe would fail to link.
+const RUNTIME_LL_WINDOWS: &str = r#"
+declare ptr @FindFirstFileA(ptr, ptr)
+declare i32 @FindNextFileA(i64, ptr)
+declare i32 @FindClose(i64)
 
 ; Time (M40): wall-clock reads and a bounded sleep. Seconds come from
 ; _time64 (UCRT). Milliseconds come from _ftime64_s's FILETIME record
@@ -2017,16 +2036,6 @@ entry:
   %name = getelementptr inbounds i8, ptr %fd, i64 44
   ret ptr %name
 }
-; qsort comparator over a table of char* slots.
-define i32 @kyro_strptr_cmp(ptr %a, ptr %b) {
-entry:
-  %abits = load i64, ptr %a
-  %bbits = load i64, ptr %b
-  %ap = inttoptr i64 %abits to ptr
-  %bp = inttoptr i64 %bbits to ptr
-  %r = call i32 @strcmp(ptr %ap, ptr %bp)
-  ret i32 %r
-}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -2039,6 +2048,9 @@ pub fn emit_module(module: &Module) -> String {
         default_triple()
     );
     out.push_str(RUNTIME_LL);
+    if cfg!(target_os = "windows") {
+        out.push_str(RUNTIME_LL_WINDOWS);
+    }
 
     // Extern (host, C ABI) declarations: the symbols live in a linked
     // library (kyro_desktop.lib), not in this module.

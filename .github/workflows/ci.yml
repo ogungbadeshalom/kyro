@@ -1,14 +1,16 @@
-# Kyro compiler CI: build and test on Windows (primary), type-check and
-# run the portable test subset on Linux.
+# Kyro compiler CI: build and test on Windows (primary), run the
+# portable test subset on Linux.
 #
-# The kyro-codegen-llvm native tests compile and run executables. On
-# Linux these are skipped where they need Windows-only pieces:
-# - builds_extern_* / builds_draw_pixel_checksum need kyro_desktop.lib
-#   (the desktop host library is Windows-only; its filename search does
-#   not cover the .a a Linux build would produce).
-# - time_builtins / read_dir_roundtrips link the runtime IR's Win32
-#   helpers (_time64/_ftime64_s/Sleep/FindFirstFileA); POSIX fallbacks
-#   are future Phase 9 work.
+# The kyro-codegen-llvm native tests compile and run executables.
+# - Windows runs the FULL suite: kyro-desktop is checked out as a
+#   sibling and built first, so the extern tests can link
+#   kyro_desktop.lib (the runtime IR also carries its Win32 helpers).
+# - Linux skips the tests that need Windows-only pieces:
+#   builds_extern_* / builds_draw_pixel_checksum (host library search
+#   does not cover the .a a Linux build would produce) and
+#   time_builtins / read_dir_roundtrips (the runtime IR's Win32
+#   helpers _time64/_ftime64_s/Sleep/FindFirstFileA; POSIX fallbacks
+#   are future Phase 9 work).
 # Everything else in the workspace (lexer, parser, semantics,
 # interpreter, IR, CLI, and 42 of 46 native tests) is portable.
 
@@ -24,6 +26,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check out kyro-desktop as a sibling (host library for extern tests)
+        uses: actions/checkout@v4
+        with:
+          repository: ogungbadeshalom/kyro-desktop
+          path: kyro-desktop
       - uses: dtolnay/rust-toolchain@stable
       - name: Ensure clang (codegen pipeline drives it as a subprocess)
         run: |
@@ -31,6 +38,9 @@ jobs:
             choco install llvm -y
           }
           clang --version
+      - name: Build the host library (extern tests link against it)
+        run: cargo build --workspace
+        working-directory: kyro-desktop
       - run: cargo build --workspace
       - run: cargo test --workspace
 
