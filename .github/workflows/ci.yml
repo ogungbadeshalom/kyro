@@ -1,0 +1,47 @@
+# Kyro compiler CI: build and test on Windows (primary), type-check and
+# run the portable test subset on Linux.
+#
+# The kyro-codegen-llvm native tests compile and run executables. On
+# Linux these are skipped where they need Windows-only pieces:
+# - builds_extern_* / builds_draw_pixel_checksum need kyro_desktop.lib
+#   (the desktop host library is Windows-only; its filename search does
+#   not cover the .a a Linux build would produce).
+# - time_builtins / read_dir_roundtrips link the runtime IR's Win32
+#   helpers (_time64/_ftime64_s/Sleep/FindFirstFileA); POSIX fallbacks
+#   are future Phase 9 work.
+# Everything else in the workspace (lexer, parser, semantics,
+# interpreter, IR, CLI, and 42 of 46 native tests) is portable.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ensure clang (codegen pipeline drives it as a subprocess)
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm -y
+          }
+          clang --version
+      - run: cargo build --workspace
+      - run: cargo test --workspace
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ensure clang
+        run: |
+          clang --version || sudo apt-get update && sudo apt-get install -y clang
+      - run: cargo build --workspace
+      - name: Test (skipping Win32-only native tests)
+        run: cargo test --workspace -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips
