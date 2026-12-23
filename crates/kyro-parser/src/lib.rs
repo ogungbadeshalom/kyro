@@ -587,7 +587,9 @@ impl<'a> Parser<'a> {
             });
         }
         self.expect(TokenKind::Colon, "`:` after the parameter name")?;
-        let ty = self.type_expr()?;
+        // `&T` is allowed here (borrowed parameter, M36a); type_expr consumes
+        // the leading `&` when present.
+        let ty = self.type_expr_borrowable(true)?;
         Some(Param {
             name: name.text,
             name_span: name.span,
@@ -597,18 +599,46 @@ impl<'a> Parser<'a> {
     }
 
     fn type_expr(&mut self) -> Option<TypeExpr> {
+        self.type_expr_borrowable(false)
+    }
+
+    /// `borrow_params` is true only for parameter annotations: `&String` /
+    /// `&Array<Int>` fold into the annotation name so semantics sees one
+    /// flat type string. A `&` anywhere else (return types, `let`
+    /// annotations) is rejected with a clear parse error.
+    fn type_expr_borrowable(&mut self, borrow_params: bool) -> Option<TypeExpr> {
+        let borrowed = if borrow_params && self.at(TokenKind::Amp) {
+            let amp = self.peek();
+            self.bump();
+            Some(amp.span)
+        } else {
+            if self.at(TokenKind::Amp) {
+                let amp = self.peek();
+                self.error(
+                    "E0200",
+                    "unexpected `&`: borrowed parameters are the only supported reference form",
+                    amp.span,
+                );
+                self.bump();
+            }
+            None
+        };
         let token = self.expect(TokenKind::Ident, "a type name")?;
         let mut ty = TypeExpr {
             name: token.text,
             span: token.span,
         };
+        if let Some(amp) = borrowed {
+            ty.name = format!("&{}", ty.name);
+            ty.span = amp.merge(token.span);
+        }
         // Generic form: `Array<Int>` — the element type name folds into the
         // annotation (`Array__Int` semantics resolve it later).
-        if ty.name == "Array" && self.at(TokenKind::Lt) {
+        if ty.name.trim_start_matches('&') == "Array" && self.at(TokenKind::Lt) {
             self.bump();
             let element = self.expect(TokenKind::Ident, "an element type name")?;
             let close = self.expect(TokenKind::Gt, "`>`");
-            ty.name = format!("Array<{}>", element.text);
+            ty.name = format!("{}Array<{}>", if borrowed.is_some() { "&" } else { "" }, element.text);
             ty.span = ty.span.merge(close.map(|t| t.span).unwrap_or(element.span));
         }
         Some(ty)

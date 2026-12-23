@@ -56,6 +56,10 @@ pub enum TokenKind {
     OrOr,
     Bang,
     Eq,
+    /// `&` — currently only valid in parameter type position (borrowed
+    /// parameters, M36a). The lexer emits it; the parser validates where
+    /// it appears.
+    Amp,
     // Punctuation.
     LParen,
     RParen,
@@ -121,6 +125,7 @@ impl TokenKind {
             OrOr => "`||`",
             Bang => "`!`",
             Eq => "`=`",
+            Amp => "`&`",
             LParen => "`(`",
             RParen => "`)`",
             LBracket => "`[`",
@@ -523,6 +528,7 @@ impl<'a> Lexer<'a> {
                     Some('<') => TokenKind::Lt,
                     Some('>') => TokenKind::Gt,
                     Some('!') => TokenKind::Bang,
+                    Some('&') => TokenKind::Amp,
                     Some('=') => TokenKind::Eq,
                     Some('(') => TokenKind::LParen,
                     Some(')') => TokenKind::RParen,
@@ -794,7 +800,12 @@ mod tests {
     }
 
     #[test]
-    fn stray_ampersand_is_reported() {
-        assert_eq!(codes("a & b"), vec!["E0100"]);
+    fn bare_ampersand_outside_types_is_a_parser_error() {
+        // M36a: `&` lexes (it is legal in parameter type position); a
+        // stray one in expression position is rejected by the parser.
+        let want: Vec<TokenKind> =
+            vec![TokenKind::Ident, TokenKind::Amp, TokenKind::Ident, TokenKind::Eof];
+        assert_eq!(kinds("a & b"), want);
+        assert!(codes("a & b").is_empty()); // lexer clean
     }
 }

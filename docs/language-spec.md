@@ -254,6 +254,15 @@ fn main() {
   builtins share element words across tables, so freeing them would
   double-free; only the table record is freed. Element buffers may leak,
   which is safe.
+- **Borrowed parameters (M36a)**: a parameter annotated `&Type` (`fn
+  consume(s: &String)`, `fn head(items: &Array<String>)`) is a read-only
+  view of the caller's value: the call site copies nothing and the callee
+  drops nothing. Assigning to a borrowed parameter is E0905; returning one
+  is E0906; `&` is only legal in parameter type position (E0200 anywhere
+  else). Passing an argument to a `&T` parameter does not move it — the
+  caller keeps full use of the value (borrowed arguments are exempt from
+  the move rule). Measured: the borrowed string-pass benchmark runs 2.7×
+  faster than the owned one with identical output.
 - **Structs as parameters**: structs pass by field-wise copy, like the rest
   of the language (everything is copied by value).
 - **Structs as return values** (Milestone 8): a function whose return type is

@@ -758,7 +758,15 @@ impl<'a> Interpreter<'a> {
         self.scopes.push(HashMap::new());
 
         for (param, arg) in function.params.iter().zip(args) {
-            self.check_type(&arg, &param.ty, param.name_span)?;
+            // M36a: a borrowed annotation (`&T`) checks the inner type —
+            // the borrow is a passing convention, invisible at runtime.
+            let inner = param.ty.name.trim_start_matches('&');
+            let annotation = if inner.len() == param.ty.name.len() {
+                &param.ty
+            } else {
+                &TypeExpr { name: inner.to_string(), span: param.ty.span }
+            };
+            self.check_type(&arg, annotation, param.name_span)?;
             let scope = self.scopes.last_mut().expect("parameter scope");
             if scope
                 .insert(

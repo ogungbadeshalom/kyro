@@ -574,11 +574,13 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
             .map(|p| {
                 // Payload enums register a flattened layout in `structs`
                 // (tag + payload slots), so they expand like structs.
-                if structs.contains_key(&p.ty.name) {
+                let borrowed = p.ty.name.starts_with('&');
+                if structs.contains_key(p.ty.name.trim_start_matches('&')) {
                     ParamKind::Struct
                 } else {
                     ParamKind::Base(
-                        ValueType::from_name(&p.ty.name).unwrap_or(ValueType::Unit),
+                        ValueType::from_name(p.ty.name.trim_start_matches('&')).unwrap_or(ValueType::Unit),
+                        borrowed,
                     )
                 }
             })
@@ -597,11 +599,12 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
                 .params
                 .iter()
                 .map(|p| {
-                    if structs.contains_key(&p.ty.name) {
+                    if structs.contains_key(p.ty.name.trim_start_matches('&')) {
                         ParamKind::Struct
                     } else {
                         ParamKind::Base(
-                            ValueType::from_name(&p.ty.name).unwrap_or(ValueType::Unit),
+                            ValueType::from_name(p.ty.name.trim_start_matches('&')).unwrap_or(ValueType::Unit),
+                            p.ty.name.starts_with('&'),
                         )
                     }
                 })
@@ -671,10 +674,11 @@ fn struct_table(program: &Program) -> HashMap<String, Vec<(String, ValueType)>> 
 /// call site must expand into one argument per field. Base carries the
 /// parameter's type so String arguments are copied at the call site (the
 /// callee owns and drops its String parameters — a shared pointer would
-/// be freed twice).
+/// be freed twice). A borrowed parameter (`&T`, M36a) flips that: the
+/// caller passes its binding as-is and the callee never drops it.
 #[derive(Clone, Copy)]
 enum ParamKind {
-    Base(ValueType),
+    Base(ValueType, bool),
     Struct,
 }
 
@@ -763,7 +767,11 @@ fn lower_function(
         } else {
             // A type that is neither a built-in ValueType nor a struct is an
             // enum; its value is the variant tag, carried as an Int.
-            let ty = match ValueType::from_name(&param.ty.name) {
+            // &T annotations borrow (M36a): the caller keeps ownership, so
+            // the parameter is NOT dropped at function exit.
+            let param_borrowed = param.ty.name.starts_with('&');
+            let inner = param.ty.name.trim_start_matches('&');
+            let ty = match ValueType::from_name(inner) {
                 Some(ty) => ty,
                 None => ValueType::Int,
             };
@@ -773,8 +781,8 @@ fn lower_function(
             lowerer.builder.add_param(&param.name, ty, slot, param.span);
             lowerer.declare(&param.name, slot);
             // User functions own their heap parameters (M33 move rule):
-            // the parameter is dropped at function exit.
-            if Lowerer::ty_is_heap(&ty) {
+            // the parameter is dropped at function exit — unless borrowed.
+            if Lowerer::ty_is_heap(&ty) && !param_borrowed {
                 if let Some(scope) = lowerer.drop_scopes.last_mut() {
                     scope.push((param.name.clone(), slot));
                 }
@@ -1827,14 +1835,16 @@ impl<'a> Lowerer<'a> {
                 for (arg, kind) in args.iter().zip(expected.unwrap_or(&Vec::new())) {
                     match kind {
                         ParamKind::Struct => self.expand_struct_arg(arg, &mut arg_ids),
-                        ParamKind::Base(ty) => {
+                        ParamKind::Base(ty, borrowed) => {
                             let value_id = self.lower_expr(arg);
                             // A heap-owning argument is owned by the callee
                             // (it drops its parameter at exit), so the caller
                             // hands over a unique copy — a shared binding's
                             // buffer would be freed twice. Fresh allocations
                             // (str_copy results, fresh arrays) pass through.
-                            if Self::ty_is_heap(ty) && !Self::is_str_copy_call(arg) {
+                            // A borrowed parameter (&T, M36a) keeps caller
+                            // ownership: pass the binding as-is, no copy.
+                            if Self::ty_is_heap(ty) && !borrowed && !Self::is_str_copy_call(arg) {
                                 let owned = self.owning_copy(value_id, expr.span());
                                 arg_ids.push(owned);
                             } else {

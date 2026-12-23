@@ -1199,3 +1199,12 @@ fn build(items: Array<String>) -> Array<String> {
         interpreter_output(src)
     );
 }
+#[test]
+fn borrowed_string_params_native_no_double_free() {
+    // A borrowed param skips the call-site copy AND the callee-side
+    // drop: heavy pressure must not free the caller's buffer.
+    let src = "fn consume(s: &String) -> Int {\n    return len(s) + code_at(s, 0)\n}\nfn main() {\n    var total = 0\n    for i in 0..200 {\n        let tag = \"iteration\"\n        total = total + consume(tag) + consume(tag)\n    }\n    print(total)\n    let again = \"more\"\n    print(consume(again))\n    print(len(again))\n}";
+    let native = native_output(src, "m36a_borrowed_native");
+    let interp = interpreter_output(src);
+    assert_eq!(native, interp, "native vs interpreter mismatch");
+}

@@ -1606,3 +1606,25 @@ fn main() {
     assert_eq!(ast, "E0232");
     assert_eq!(ir, "E0232");
 }
+#[test]
+fn borrowed_params_stay_faithful() {
+    // Borrowed String param: no call-site copy, callee never drops —
+    // the caller's binding stays live and readable after the call.
+    assert_same_output(
+        "fn shout(s: &String) -> Int {\n    return len(s) + code_at(s, 0)\n}\nfn main() {\n    var greeting = \"hello\"\n    let a = shout(greeting)\n    let b = shout(greeting)\n    print(a)\n    print(b)\n    print(len(greeting))\n}",
+    );
+}
+
+#[test]
+fn borrowed_array_params_stay_faithful() {
+    assert_same_output(
+        "fn total(words: &Array<String>) -> Int {\n    var t = 0\n    for i in 0..len(words) {\n        t = t + len(words[i])\n    }\n    return t\n}\nfn main() {\n    let words = [\"alpha\", \"be\", \"gamma\"]\n    print(total(words))\n    print(len(words[0]))\n}",
+    );
+}
+
+#[test]
+fn borrowed_params_flow_through_calls_stay_faithful() {
+    assert_same_output(
+        "fn inner(s: &String) -> Int { return len(s) }\nfn outer(s: &String) -> Int { return inner(s) + len(s) }\nfn main() {\n    let s = \"chain\"\n    print(outer(s))\n    print(len(s))\n}",
+    );
+}

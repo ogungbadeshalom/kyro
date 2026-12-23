@@ -138,5 +138,16 @@ open questions below are answered or deferred there.
   runs ~5× slower and array-pass ~6× slower than the pure-int `arith-loop`
   at equal iteration counts. Read-copies on hot paths are therefore a real
   cost, and borrow ergonomics (read-only borrows that skip the copy) is the
-  documented escalation path. Designing it needs a language-level decision
-  on lifetime syntax vs. regions; no implementation exists yet.
+  documented escalation path.
+- Borrowed parameters (M36a): a parameter annotated `&Type` (e.g.
+  `fn consume(s: &String)`, `fn head(items: &Array<String>)`) is a
+  read-only view of the caller's value. The callee never takes ownership:
+  call sites emit no `str_copy`/`arr_copy`, and the callee registers no
+  drop, so the boundary copy disappears. Borrows are checked statically —
+  assigning to a borrowed parameter is E0905, returning one is E0906, and
+  `&` is only valid in parameter type position (E0200 elsewhere). The
+  caller's value is not moved when passed to a `&T` parameter (only owned
+  parameters move, per the rule above). Measured on the same bench: the
+  borrowed `string-pass` runs 2.7× faster than the owned one (195 ms vs
+  518 ms median at 300k iterations) with identical output. No `&mut`, no
+  returned borrows, no field borrows — those stay future work.

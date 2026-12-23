@@ -836,5 +836,28 @@ decision (see `memory-model.md`) is made.
       regions, static vs. dynamic enforcement) needs language-level input
       before implementation — recorded in `memory-model.md`.
 
-Further milestones are deliberately left coarse until the borrow design
-decision is made.
+## Milestone 36a — Borrowed parameters (done)
+
+- [x] `&Type` parameter annotations (e.g. `fn consume(s: &String)`,
+      `fn head(items: &Array<String>)`): read-only views of the caller's
+      value. Lexer gained `&` (parameter type position only — E0200
+      elsewhere); parser folds `&` into the annotation; checker resolves
+      the inner type and records the borrow.
+- [x] Semantics: assigning to a borrowed parameter is E0905, returning
+      one is E0906, and arguments bound to `&T` parameters do not move
+      (the caller keeps using the value; owned parameters still move per
+      the M27 rule).
+- [x] Lowering/codegen: call sites emit no `str_copy`/`arr_copy` for
+      borrowed arguments and the callee registers no drop — the boundary
+      copy disappears. Interpreter, validator, and native backend needed
+      no further changes (IR is the contract).
+- [x] Measured payoff (bench, 300k iterations): borrowed `string-pass`
+      195 ms vs owned 518 ms median — **2.7× faster** with identical
+      output.
+- [x] Tests: 9 new (checker E0905/E0906/move-exemption/`&`-position,
+      IR faithfulness for `&String`/`&Array<String>`/pass-through, native
+      200-iteration drop-pressure). Full suite 393 green.
+
+Further milestones are deliberately left coarse; the next memory-model
+candidates (no `&mut`, no returned borrows, no field borrows) and
+Phase 10 traits/closures await design input.

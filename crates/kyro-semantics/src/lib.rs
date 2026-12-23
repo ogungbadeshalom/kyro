@@ -385,10 +385,26 @@ struct GenericFn {
 
 #[derive(Clone)]
 struct FnSig {
-    params: Vec<(String, Type)>,
+    params: Vec<ParamSig>,
     ret: Type,
     name_span: Span,
     ret_span: Option<Span>,
+}
+
+/// One checked parameter. `borrowed` marks a `&Type` parameter (M36a):
+/// the caller keeps ownership (no move, no call-site copy) and the
+/// callee may read but not move, assign, or return it.
+#[derive(Clone)]
+struct ParamSig {
+    name: String,
+    ty: Type,
+    borrowed: bool,
+}
+
+impl ParamSig {
+    fn owned(name: String, ty: Type) -> Self {
+        ParamSig { name, ty, borrowed: false }
+    }
 }
 
 /// A queued instantiation: the mangled fn name to register and the concrete
@@ -409,6 +425,10 @@ struct Binding {
     /// (assignment to another variable, argument passing, `return`).
     /// Copy-type bindings never move.
     moved: bool,
+    /// `&Type` function parameters (M36a): the binding is borrowed by
+    /// this function — it cannot be moved out of, assigned to, or
+    /// returned.
+    borrowed: bool,
 }
 
 #[derive(Clone)]
@@ -713,7 +733,7 @@ impl<'a> Checker<'a> {
                         Type::Unknown
                     }
                 };
-                params.push((param.name.clone(), ty));
+                params.push(ParamSig::owned(param.name.clone(), ty));
             }
             let ret = match &extern_decl.return_type {
                 None => Type::Unit,
@@ -798,7 +818,9 @@ impl<'a> Checker<'a> {
                 // fn's own type params or known types.
                 let own = function.type_params.clone();
                 let param_names = function.params.iter().map(|p| {
-                    (p.ty.name.clone(), p.ty.span)
+                    // M36a: a borrowed annotation (`&String`) is the inner
+                    // type plus a borrow marker; the scan checks type NAMES.
+                    (p.ty.name.trim_start_matches('&').to_string(), p.ty.span)
                 });
                 let return_names = function
                     .return_type
@@ -823,7 +845,8 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let ty = self.resolve_type(&param.ty);
-                params.push((param.name.clone(), ty));
+                let borrowed = param.ty.name.starts_with('&');
+                params.push(ParamSig { name: param.name.clone(), ty, borrowed });
             }
 
             let ret = match &function.return_type {
@@ -902,7 +925,8 @@ impl<'a> Checker<'a> {
                         );
                     }
                     let ty = self.resolve_type(&param.ty);
-                    params.push((param.name.clone(), ty));
+                    let borrowed = param.ty.name.starts_with('&');
+                    params.push(ParamSig { name: param.name.clone(), ty, borrowed });
                 }
                 let ret = match &method.return_type {
                     Some(ty) => self.resolve_type(ty),
@@ -978,7 +1002,8 @@ impl<'a> Checker<'a> {
         let mut params = Vec::new();
         for param in &generic.decl.params {
             let ty = self.resolve_type(&param.ty);
-            params.push((param.name.clone(), ty));
+            let borrowed = param.ty.name.starts_with('&');
+            params.push(ParamSig { name: param.name.clone(), ty, borrowed });
         }
         let ret = match &generic.decl.return_type {
             Some(ty) => self.resolve_type(ty),
@@ -1007,13 +1032,14 @@ impl<'a> Checker<'a> {
         self.scopes.push(HashMap::new());
         let signature = self.functions.get(&pending.mangled).cloned();
         if let Some(signature) = signature {
-            for (name, ty) in &signature.params {
+            for p in &signature.params {
                 self.declare(
-                    name,
+                    &p.name,
                     Binding {
-                        ty: *ty,
+                        ty: p.ty,
                         mutable: false,
                         moved: false,
+                        borrowed: p.borrowed,
                     },
                 );
             }
@@ -1179,13 +1205,14 @@ impl<'a> Checker<'a> {
         self.current_return = signature.ret;
 
         self.scopes.push(HashMap::new());
-        for (name, ty) in &signature.params {
+        for p in &signature.params {
             self.declare(
-                name,
+                &p.name,
                 Binding {
-                    ty: *ty,
+                    ty: p.ty,
                     mutable: false,
                     moved: false,
+                    borrowed: p.borrowed,
                 },
             );
         }
@@ -1206,6 +1233,16 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_type(&mut self, annotated: &TypeExpr) -> Type {
+        // `&T`: the borrow marker travels in ParamSig.borrowed, so the
+        // checker resolves the INNER type — compatibility and typing of a
+        // borrowed param are exactly those of the owned type.
+        if let Some(rest) = annotated.name.strip_prefix('&') {
+            let inner = TypeExpr {
+                name: rest.to_string(),
+                span: annotated.span,
+            };
+            return self.resolve_type(&inner);
+        }
         if let Some(concrete) = self.substitution.get(annotated.name.as_str()) {
             return *concrete;
         }
@@ -1589,6 +1626,7 @@ impl<'a> Checker<'a> {
                         ty: binding_ty,
                         mutable: *mutable,
                         moved: false,
+                        borrowed: false,
                     },
                 );
             }
@@ -1613,7 +1651,14 @@ impl<'a> Checker<'a> {
                         );
                     }
                     Some(binding) => {
-                        if !binding.mutable {
+                        if binding.borrowed {
+                            self.error_with_help(
+                                "E0905",
+                                format!("cannot assign to borrowed parameter `{name}`"),
+                                *name_span,
+                                "borrowed parameters are read-only views of the caller's value; assign to a local copy instead",
+                            );
+                        } else if !binding.mutable {
                             self.error_with_help(
                                 "E0403",
                                 format!("cannot assign to immutable binding `{name}`"),
@@ -1650,6 +1695,19 @@ impl<'a> Checker<'a> {
                 // Returning a struct value moves it.
                 if let Some(expr) = value {
                     if let ExprKind::Ident { name, .. } = expr.kind.as_ref() {
+                        // A borrowed parameter cannot leave the callee: the
+                        // caller owns the value and expects it back intact.
+                        if self
+                            .lookup(name)
+                            .is_some_and(|b| b.borrowed)
+                        {
+                            self.error_with_help(
+                                "E0906",
+                                format!("cannot return borrowed value `{name}`"),
+                                expr.span(),
+                                "borrowed parameters are read-only views; return a copy of each field or a new value",
+                            );
+                        }
                         self.mark_moved(name);
                     }
                 }
@@ -1778,6 +1836,7 @@ impl<'a> Checker<'a> {
                         ty: Type::Int,
                         mutable: false,
                         moved: false,
+                        borrowed: false,
                     },
                 );
                 self.check_block(body);
@@ -2307,6 +2366,7 @@ impl<'a> Checker<'a> {
                             ty: *ty,
                             mutable: false,
                             moved: false,
+                            borrowed: false,
                         },
                     );
                 }
@@ -2844,15 +2904,27 @@ impl<'a> Checker<'a> {
         // (ADR-0005); builtins/externs/print are read-only consumers and
         // take implicit copies. Marked after type checking so argument
         // expression errors report first. Only bare `Ident` arguments move
-        // (a function call or field read produces a fresh value).
+        // (a function call or field read produces a fresh value). An
+        // argument bound to a `&T` (borrowed) parameter does NOT move:
+        // the callee reads it and hands it back untouched.
         if self.functions.contains_key(callee)
             && !builtin_signature(callee).is_some()
             && callee != "print"
         {
-            for (arg, arg_ty) in args.iter().zip(&arg_types) {
+            let sig = self.functions.get(callee).cloned();
+            for (index, (arg, arg_ty)) in args.iter().zip(&arg_types).enumerate() {
                 if let ExprKind::Ident { name, .. } = arg.kind.as_ref() {
                     if Self::moves(*arg_ty) {
-                        self.mark_moved(name);
+                        // Arity errors are reported below; here an
+                        // out-of-range index just means no borrowed param
+                        // can exempt this argument.
+                        let param_borrowed = sig
+                            .as_ref()
+                            .and_then(|s| s.params.get(index))
+                            .is_some_and(|p| p.borrowed);
+                        if !param_borrowed {
+                            self.mark_moved(name);
+                        }
                     }
                 }
             }
@@ -3069,13 +3141,13 @@ impl<'a> Checker<'a> {
             return signature.ret;
         }
 
-        for ((arg, arg_ty), (_, param_ty)) in args.iter().zip(&arg_types).zip(&signature.params) {
-            if !compatible(*param_ty, *arg_ty) {
+        for ((arg, arg_ty), param) in args.iter().zip(&arg_types).zip(&signature.params) {
+            if !compatible(param.ty, *arg_ty) {
                 self.error(
                     "E0404",
                     format!(
                         "argument of `{callee}` expects `{}`, found `{}`",
-                        param_ty.name(),
+                        param.ty.name(),
                         arg_ty.name()
                     ),
                     arg.span(),
@@ -3256,14 +3328,14 @@ impl<'a> Checker<'a> {
             }
             return signature.ret;
         }
-        for (arg, (_, param_ty)) in args.iter().zip(declared) {
+        for (arg, param) in args.iter().zip(declared) {
             let arg_ty = self.check_expr(arg);
-            if !compatible(*param_ty, arg_ty) {
+            if !compatible(param.ty, arg_ty) {
                 self.error(
                     "E0404",
                     format!(
                         "argument of `{type_name}.{method}` expects `{}`, found `{}`",
-                        param_ty.name(),
+                        param.ty.name(),
                         arg_ty.name()
                     ),
                     arg.span(),
@@ -3303,8 +3375,13 @@ impl<'a> Checker<'a> {
 
     /// Record that `name`'s struct value moved away from here. Copy-type
     /// bindings are left untouched, so ordinary programs are unaffected.
+    /// Borrowed parameters never move (they are read-only views owned by
+    /// the caller), so marking them is a no-op.
     fn mark_moved(&mut self, name: &str) {
         if let Some(binding) = self.lookup_mut(name) {
+            if binding.borrowed {
+                return;
+            }
             if Self::moves(binding.ty) {
                 binding.moved = true;
             }
@@ -5686,5 +5763,71 @@ fn main() {
             "fn first(a: Array<Int>) -> Int {\nreturn slice(a, 0, 1)[0]\n}\nfn main() {\nlet a = [7, 8]\nprint(first(a))\n}",
         );
         assert!(diags.is_empty(), "{diags:?}");
+    }
+
+
+    #[test]
+    fn borrowed_params_are_read_only_views() {
+        // `&T` params: caller keeps ownership, callee may read but not
+        // move or mutate. The same call site also accepts owned params.
+        ok("fn shout(s: &String) -> Int { return len(s) + code_at(s, 0) } fn main() {\n    var g = \"hi\"\n    print(shout(g))\n    print(len(g))\n}");
+        ok("fn total(words: &Array<String>) -> Int { return len(words[0]) } fn main() {\n    let w = [\"a\"]\n    print(total(w))\n    print(len(w[0]))\n}");
+        // A borrowed param can be passed through to another borrowed param.
+        ok("fn inner(s: &String) -> Int { return len(s) } fn outer(s: &String) -> Int { return inner(s) } fn main() { print(inner(\"x\")) }");
+    }
+
+    #[test]
+    fn cannot_assign_to_a_borrowed_parameter() {
+        assert_eq!(
+            codes("fn f(s: &String) { s = \"x\" } fn main() {}"),
+            vec!["E0905"]
+        );
+        // Even a shadowing-free plain read is fine; the write is what bites.
+        assert_eq!(
+            codes("fn f(n: &Int) { n = n + 1 } fn main() {}"),
+            vec!["E0905"]
+        );
+    }
+
+    #[test]
+    fn cannot_return_a_borrowed_parameter() {
+        assert_eq!(
+            codes("fn f(s: &String) -> String { return s } fn main() {}"),
+            vec!["E0906"]
+        );
+        // Returning a copy of a field of the borrowed value is fine.
+        ok("fn f(s: &String) -> String { return s + \"!\" } fn main() { print(f(\"a\")) }");
+    }
+
+    #[test]
+    fn borrowed_args_do_not_move_the_callers_value() {
+        // The E0900 move rule must NOT fire for `&T` arguments: the
+        // caller still owns the value after the call.
+        ok("fn read(s: &String) -> Int { return len(s) } fn main() {\n    var t = \"keep\"\n    let a = read(t)\n    let b = read(t)\n    print(a + b)\n}");
+        // ...but owned params still move (regression guard for the exemption).
+        assert_eq!(
+            codes("fn take(s: String) -> Int { return len(s) } fn main() {\n    var t = \"once\"\n    let a = take(t)\n    let b = take(t)\n    print(a + b)\n}"),
+            vec!["E0900"]
+        );
+    }
+
+    #[test]
+    fn ampersand_outside_param_position_is_rejected() {
+        // `&` is only a borrow in parameter type position: the parser
+        // rejects it in return annotations and let-annotations outright.
+        let lexed = kyro_lexer::lex("fn f() -> &String { return \"x\" }\nfn main() {}\n");
+        assert!(lexed.diagnostics.is_empty(), "lexer: {:?}", lexed.diagnostics);
+        let parsed = kyro_parser::parse(&lexed.tokens);
+        assert_eq!(
+            parsed.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["E0200"]
+        );
+        let lexed = kyro_lexer::lex("fn main() {\nlet s: &String = \"x\"\n}\n");
+        assert!(lexed.diagnostics.is_empty(), "lexer: {:?}", lexed.diagnostics);
+        let parsed = kyro_parser::parse(&lexed.tokens);
+        assert_eq!(
+            parsed.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["E0200"]
+        );
     }
 }

@@ -4,16 +4,23 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Phase 8 tooling — `kyro new --desktop` + `kyro dev` hot-reload:
-complete** (M14 string
+**Milestone 36a — borrowed parameters (`&T`): complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
 `repeat`/`pad_left`/`pad_right`, M28 float `abs` + one-sided trims, M29
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
-copies, M35b field-string drops, M35c array-table drops — nineteen stdlib
-slices plus five post-ADR-0005 memory-model slices).
+copies, M35b field-string drops, M35c array-table drops, M35d copy-cost
+measurement, M36a borrowed parameters — nineteen stdlib slices plus six
+post-ADR-0005 memory-model slices).
+`&Type` parameters are read-only views: no call-site copy, no callee
+drop, arguments bound to `&T` parameters don't move (E0905 on assign,
+E0906 on return, `&` only in parameter type position). The borrowed
+string-pass bench runs 2.7× faster than the owned one (195 ms vs
+518 ms, 300k iterations). Phase 8 tooling is also shipped:
+`kyro new --desktop` scaffolds a windowed app and `kyro dev` gives a
+save-to-rebuild hot-reload loop.
 `kyro new --desktop <dir>` scaffolds a windowed app (kd_* externs,
 event loop, animated draw) that passes `kyro check` and compiles with
 `kyro build` to a native exe against the kyro-desktop host library.
@@ -361,9 +368,11 @@ cross-platform.
 
 ## Not implemented
 
-- References/borrows, heap allocation by hand, element-buffer drops for
-  aggregates (aggregate tables/fields own their copies as of M35a–M35c;
-  the buffers themselves stay bump-arena, leaks are safe).
+- Mutable borrows (`&mut`), returned borrows, field borrows
+  (read-only `&T` parameters shipped in M36a); heap allocation by hand;
+  element-buffer drops for aggregates (aggregate tables/fields own their
+  copies as of M35a–M35c; the buffers themselves stay bump-arena, leaks
+  are safe).
 - Nested struct fields; struct methods that mutate through `self`
   (`self` is a field-wise copy); associated functions without a receiver;
   `Self` keyword.
@@ -376,7 +385,7 @@ cross-platform.
 
 ## Test results
 
-`cargo test --workspace` — **384 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **393 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -385,14 +394,14 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-lexer | 22 |
 | kyro-parser (lib) | 33 |
 | kyro-parser (loader) | 9 |
-| kyro-semantics | 107 |
+| kyro-semantics | 112 |
 | kyro-interpreter | 46 |
-| kyro-ir (faithfulness) | 81 |
+| kyro-ir (faithfulness) | 84 |
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
 | kyro-ir (externs) | 2 |
-| kyro-codegen-llvm (native execution) | 40 |
-| kyro-cli (integration) | 25 |
+| kyro-codegen-llvm (native execution) | 41 |
+| kyro-cli (integration) | 28 |
 
 ## Performance measurements
 
@@ -454,13 +463,9 @@ standard library exists.`
 
 ## Next tasks
 
-1. Borrow ergonomics is now the top memory-model item: the escalation
-   condition in ADR-0005 ("if read-copies cost too much") is met by
-   measurement — the bench harness's `string-pass`/`array-pass` suites
-   show ~220–250 ns per boundary copy and 5–6× slowdown vs int-only loops
-   (docs/memory-model.md "Measured read-copy cost"). What's needed next is
-   design input: read-only borrow syntax vs. regions, and static vs.
-   dynamic enforcement.
+1. Borrow ergonomics base shipped (M36a: read-only `&T` parameters, no
+   copy/no drop, E0905/E0906, 2.7× bench win). Follow-ups when design
+   input lands: `&mut`, returned borrows, field borrows.
 2. Phase 8: the `kyro new --desktop` template and the `kyro dev`
    hot-reload loop are done (save any watched .kyro to rebuild +
    relaunch; failed builds keep the watcher alive). Remaining:
