@@ -2055,6 +2055,148 @@ entry:
 }
 "#;
 
+/// POSIX runtime (Linux/macOS): the same time and directory builtins
+/// over POSIX APIs — gettimeofday() for the clock, nanosleep() for
+/// the sleep, and opendir/readdir/closedir with a two-pass count/fill
+/// like the Windows FindFirstFileA flavor.
+const RUNTIME_LL_POSIX: &str = r#"declare ptr @opendir(ptr)
+declare ptr @readdir(ptr)
+declare i32 @closedir(ptr)
+
+; gettimeofday fills two i64 slots: seconds at +0, microseconds at +8.
+declare i32 @gettimeofday(ptr, ptr)
+
+define i64 @kyro_now_unix() {
+entry:
+  %tv = alloca i64, i64 2
+  %rc = call i32 @gettimeofday(ptr %tv, ptr %tv)
+  %secs = load i64, ptr %tv
+  ret i64 %secs
+}
+
+define i64 @kyro_now_ms() {
+entry:
+  %tv = alloca i64, i64 2
+  %rc = call i32 @gettimeofday(ptr %tv, ptr %tv)
+  %secs = load i64, ptr %tv
+  %usecp = getelementptr inbounds i64, ptr %tv, i64 1
+  %usecs = load i64, ptr %usecp
+  %ms = mul i64 %secs, 1000
+  %ums = udiv i64 %usecs, 1000
+  %total = add i64 %ms, %ums
+  ret i64 %total
+}
+
+; nanosleep takes a { i64 tv_sec; i64 tv_nsec; } record by value (by
+; address); two slots cover it.
+declare i32 @nanosleep(ptr, ptr)
+
+define void @kyro_sleep_ms(i64 %ms) {
+entry:
+  %neg = icmp slt i64 %ms, 0
+  %clamped = select i1 %neg, i64 0, i64 %ms
+  %req = alloca i64, i64 2
+  store i64 %clamped, ptr %req
+  %nsecp = getelementptr inbounds i64, ptr %req, i64 1
+  %ns = mul i64 %clamped, 1000000
+  store i64 %ns, ptr %nsecp
+  %rc = call i32 @nanosleep(ptr %req, ptr %req)
+  ret void
+}
+
+; Directory listing (M38, POSIX flavor): opendir/readdir loop, the
+; same two-pass count/fill shape as the Windows flavor. readdir
+; returns a dirent whose first field (+0) is ino_t and whose name
+; d_name starts at +19 on x86_64 glibc/musl (8 ino + 8 off + 2
+; reclen + 1 type = 19 bytes of prefix before the name). "." and
+; ".." are skipped; a directory that cannot be opened panics E0802.
+define ptr @kyro_read_dir(ptr %path) {
+entry:
+  %dir = call ptr @opendir(ptr %path)
+  %ok = icmp ne ptr %dir, null
+  br i1 %ok, label %alloc, label %bad
+bad:
+  call void @kyro_panic_msg(ptr @msg_read_failed)
+  unreachable
+alloc:
+  %ncell = alloca i64
+  store i64 0, ptr %ncell
+  br label %count
+count:
+  %ent = call ptr @readdir(ptr %dir)
+  %has = icmp ne ptr %ent, null
+  br i1 %has, label %count_classify, label %alloc2
+count_classify:
+  %namep = getelementptr inbounds i8, ptr %ent, i64 19
+  %first = load i8, ptr %namep
+  %is_dot = icmp eq i8 %first, 46
+  br i1 %is_dot, label %count_second, label %count_keep
+count_second:
+  %second = getelementptr inbounds i8, ptr %namep, i64 1
+  %second_b = load i8, ptr %second
+  ; "." is dot-NUL; ".." is dot-dot-NUL. Other dotfiles are kept.
+  %is_dot_name = icmp eq i8 %second_b, 0
+  br i1 %is_dot_name, label %count, label %count_third
+count_third:
+  %third = getelementptr inbounds i8, ptr %namep, i64 2
+  %third_b = load i8, ptr %third
+  %is_dotdot = icmp eq i8 %third_b, 0
+  br i1 %is_dotdot, label %count, label %count_keep
+count_keep:
+  %n = load i64, ptr %ncell
+  %nnext = add i64 %n, 1
+  store i64 %nnext, ptr %ncell
+  br label %count
+alloc2:
+  %n2 = load i64, ptr %ncell
+  %arr = call ptr @kyro_arr_new(i64 %n2)
+  %kcell = alloca i64
+  store i64 0, ptr %kcell
+  call i32 @closedir(ptr %dir)
+  %dir2 = call ptr @opendir(ptr %path)
+  %ok2 = icmp ne ptr %dir2, null
+  br i1 %ok2, label %fill, label %bad
+fill:
+  %ent2 = call ptr @readdir(ptr %dir2)
+  %has2 = icmp ne ptr %ent2, null
+  br i1 %has2, label %fill_classify, label %sort
+fill_classify:
+  %fnamep = getelementptr inbounds i8, ptr %ent2, i64 19
+  %ffirst = load i8, ptr %fnamep
+  %fis_dot = icmp eq i8 %ffirst, 46
+  br i1 %fis_dot, label %fill_second, label %fill_keep
+fill_second:
+  %fsecond = getelementptr inbounds i8, ptr %fnamep, i64 1
+  %fsecond_b = load i8, ptr %fsecond
+  %fis_dot_name = icmp eq i8 %fsecond_b, 0
+  br i1 %fis_dot_name, label %fill, label %fill_third
+fill_third:
+  %fthird = getelementptr inbounds i8, ptr %fnamep, i64 2
+  %fthird_b = load i8, ptr %fthird
+  %fis_dotdot = icmp eq i8 %fthird_b, 0
+  br i1 %fis_dotdot, label %fill, label %fill_keep
+fill_keep:
+  %k = load i64, ptr %kcell
+  %nlen = call i64 @strlen(ptr %fnamep)
+  %nbuf_len = add i64 %nlen, 1
+  %nbuf = call ptr @malloc(i64 %nbuf_len)
+  call void @llvm.memcpy.p0.p0.i64(ptr %nbuf, ptr %fnamep, i64 %nbuf_len, i1 false)
+  %slot1 = getelementptr inbounds i64, ptr %arr, i64 1
+  %slotk = getelementptr inbounds i64, ptr %slot1, i64 %k
+  %nbits = ptrtoint ptr %nbuf to i64
+  store i64 %nbits, ptr %slotk
+  %knext = add i64 %k, 1
+  store i64 %knext, ptr %kcell
+  br label %fill
+sort:
+  call i32 @closedir(ptr %dir2)
+  %n3 = load i64, ptr %ncell
+  %base = getelementptr inbounds i64, ptr %arr, i64 1
+  call void @qsort(ptr %base, i64 %n3, i64 8, ptr @kyro_strptr_cmp)
+  ret ptr %arr
+}
+"#;
+
 /// Emit a complete LLVM IR module for the program.
 pub fn emit_module(module: &Module) -> String {
     let mut out = String::new();
@@ -2067,6 +2209,8 @@ pub fn emit_module(module: &Module) -> String {
     out.push_str(RUNTIME_LL);
     if cfg!(target_os = "windows") {
         out.push_str(RUNTIME_LL_WINDOWS);
+    } else {
+        out.push_str(RUNTIME_LL_POSIX);
     }
 
     // Extern (host, C ABI) declarations: the symbols live in a linked

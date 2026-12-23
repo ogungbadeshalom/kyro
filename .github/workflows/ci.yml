@@ -5,14 +5,12 @@
 # - Windows runs the FULL suite: kyro-desktop is checked out as a
 #   sibling and built first, so the extern tests can link
 #   kyro_desktop.lib (the runtime IR also carries its Win32 helpers).
-# - Linux skips the tests that need Windows-only pieces:
-#   builds_extern_* / builds_draw_pixel_checksum (host library search
-#   does not cover the .a a Linux build would produce) and
-#   time_builtins / read_dir_roundtrips (the runtime IR's Win32
-#   helpers _time64/_ftime64_s/Sleep/FindFirstFileA; POSIX fallbacks
-#   are future Phase 9 work).
-# Everything else in the workspace (lexer, parser, semantics,
-# interpreter, IR, CLI, and 42 of 46 native tests) is portable.
+# - Linux runs the native suite too: the runtime IR now has a POSIX
+#   flavor (gettimeofday/nanosleep/opendir) for time and directory
+#   builtins. Only the extern tests are skipped — they link
+#   kyro_desktop.lib, and the host-library search does not yet cover
+#   the libkyro_desktop.a name a Linux build would produce.
+# Everything else in the workspace is portable.
 
 name: CI
 
@@ -71,7 +69,7 @@ jobs:
       - name: Test kyro-ir
         run: cargo test -p kyro-ir
       - name: Test kyro-codegen-llvm (portable native subset)
-        run: cargo test -p kyro-codegen-llvm -- --skip builds_extern --skip builds_draw_pixel --skip time_builtins --skip read_dir_roundtrips
+        run: cargo test -p kyro-codegen-llvm -- --skip builds_extern --skip builds_draw_pixel
       # The native test binary panics on ubuntu without log access to see
       # why. Relay the panic text as ::error:: workflow commands — they
       # become check-run annotations, which the public API exposes
