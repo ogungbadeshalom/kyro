@@ -13,8 +13,10 @@ builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
 copies, M35b field-string drops, M35c array-table drops — nineteen stdlib
 slices plus five post-ADR-0005 memory-model slices).
-Next: borrow ergonomics if read-copies cost too much, or the next language
-feature — each needs design input.
+Next: borrow ergonomics — read-copy cost is now MEASURED (string-pass ~5×,
+array-pass ~6× slower than int-only loops; ~220–250 ns per boundary copy),
+so the ADR-0005 escalation condition is met; design input needed on
+lifetime syntax vs. regions — or the next language feature.
 
 ## Completed features
 
@@ -442,13 +444,13 @@ standard library exists.`
 
 ## Next tasks
 
-1. Continue the memory model: element-level unique copies are in (M35a —
-   String bindings, call boundaries, and aggregate entries are all
-   sound); struct/enum field strings now drop at scope exit with
-   field-wise move tracking at return (M35b); array tables drop at scope
-   exit with unique-handle copies, elements bump-arena (M35c). What
-   remains is policy work — element-buffer leaks, and borrow ergonomics
-   if read-copies cost too much — plus design input for the next slice.
+1. Borrow ergonomics is now the top memory-model item: the escalation
+   condition in ADR-0005 ("if read-copies cost too much") is met by
+   measurement — the bench harness's `string-pass`/`array-pass` suites
+   show ~220–250 ns per boundary copy and 5–6× slowdown vs int-only loops
+   (docs/memory-model.md "Measured read-copy cost"). What's needed next is
+   design input: read-only borrow syntax vs. regions, and static vs.
+   dynamic enforcement.
 2. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

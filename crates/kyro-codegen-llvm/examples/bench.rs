@@ -104,6 +104,49 @@ fn main() {
 }
 ",
     },
+    Suite {
+        name: "string-pass",
+        // ADR-0005 read-copy cost probe: every call to `consume` copies its
+        // String argument (M35a boundary copies). Median wall-clock vs the
+        // int-heavy suites shows whether copies dominate and borrow
+        // ergonomics (read-only borrows) are worth designing.
+        source: "\
+fn consume(s: String) -> Int {
+    return len(s) + code_at(s, 0)
+}
+
+fn main() {
+    var total = 0
+    var i = 0
+    while i < 300000 {
+        total = total + consume(\"abcdefgh\") + consume(\"ijklmnop\")
+        i = i + 1
+    }
+    print(total)
+}
+",
+    },
+    Suite {
+        name: "array-pass",
+        // M35c unique-handle copy cost probe: passing an Array<Str> to a
+        // function copies the table (shallow) at the call site.
+        source: "\
+fn head(items: Array<String>) -> Int {
+    return len(items[0])
+}
+
+fn main() {
+    var total = 0
+    var i = 0
+    while i < 300000 {
+        let xs = [\"aa\", \"bb\", \"cc\", \"dd\"]
+        total = total + head(xs) + head(xs)
+        i = i + 1
+    }
+    print(total)
+}
+",
+    },
 ];
 
 const RUNS: usize = 5;

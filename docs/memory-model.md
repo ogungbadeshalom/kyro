@@ -131,3 +131,12 @@ open questions below are answered or deferred there.
   freeing elements would double-free; only the `{len, elems[len]}` record
   is freed. Leaks of element buffers remain possible, which is safe
   (leak ≠ use-after-free).
+- Measured read-copy cost (Dec 2026): the `kyro-codegen-llvm` bench harness
+  gained `string-pass` and `array-pass` suites that pass a `String` /
+  `Array<String>` to a user function twice per loop iteration. Native
+  release: ~220 ns per string copy, ~250 ns per table copy — string-pass
+  runs ~5× slower and array-pass ~6× slower than the pure-int `arith-loop`
+  at equal iteration counts. Read-copies on hot paths are therefore a real
+  cost, and borrow ergonomics (read-only borrows that skip the copy) is the
+  documented escalation path. Designing it needs a language-level decision
+  on lifetime syntax vs. regions; no implementation exists yet.

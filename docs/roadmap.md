@@ -822,5 +822,19 @@ decision (see `memory-model.md`) is made.
       `Array<Int>` with push/sort/slice/concat/param/return — exit 0,
       matches the interpreter), full workspace suite 381 green.
 
-Further milestones are deliberately left coarse until the memory model
-decision (see `memory-model.md`) is made.
+## Milestone 35d — Read-copy cost measured (done)
+
+- [x] Added `string-pass` and `array-pass` suites to the bench harness
+      (`crates/kyro-codegen-llvm/examples/bench.rs`): a `String` /
+      `Array<String>` passed to a user function twice per iteration.
+- [x] Result (native release, 300k iterations, median of 5): string copy
+      ≈ 220 ns per boundary copy, table copy ≈ 250 ns; `string-pass` runs
+      ~5× and `array-pass` ~6× slower than the int-only `arith-loop`.
+- [x] Conclusion: ADR-0005's escalation condition ("if measuring shows
+      copies must be eliminated") is met. Read-only borrow ergonomics is
+      now the top memory-model follow-up; its design (borrow syntax vs.
+      regions, static vs. dynamic enforcement) needs language-level input
+      before implementation — recorded in `memory-model.md`.
+
+Further milestones are deliberately left coarse until the borrow design
+decision is made.
