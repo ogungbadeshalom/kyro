@@ -156,6 +156,13 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
         // Link against the dynamic CRT so printf resolves.
         link.arg("-Wl,/MD");
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Ubuntu's clang links PIE executables by default; the generated
+        // IR is not position-independent (absolute globals), so the link
+        // fails with R_X86_64_32S relocations. Build non-PIE like Windows.
+        link.arg("-no-pie");
+    }
     let link_output = link.output().map_err(|error| {
         Diagnostic::error(
             "E0800",
