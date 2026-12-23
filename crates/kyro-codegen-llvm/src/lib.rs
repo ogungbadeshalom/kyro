@@ -291,6 +291,12 @@ define void @kyro_print_unit() {
 
 declare i64 @strlen(ptr)
 
+declare ptr @FindFirstFileA(ptr, ptr)
+declare i32 @FindNextFileA(i64, ptr)
+declare i32 @FindClose(i64)
+declare void @qsort(ptr, i64, i64, ptr)
+declare i32 @strcmp(ptr, ptr)
+
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.floor.f64(double)
 declare double @llvm.ceil.f64(double)
@@ -1819,6 +1825,132 @@ close:
 done:
   ret i1 %yes
 }
+
+
+; Directory listing (M38, Windows flavor): sorted Array<Str> of entry
+; NAMES, matching the interpreter. Win32 flavor: FindFirstFileA loop
+; (UCRT has no POSIX opendir/readdir). "." and ".." are skipped. A
+; directory that cannot be opened panics E0802 (mirrors read_file).
+define ptr @kyro_read_dir(ptr %path) {
+entry:
+  ; FindFirstFileA needs a search pattern: "<path>\\*".
+  %plen = call i64 @strlen(ptr %path)
+  %pat = call ptr @malloc(i64 %plen)
+  call void @llvm.memcpy.p0.p0.i64(ptr %pat, ptr %path, i64 %plen, i1 false)
+  %star = getelementptr inbounds i8, ptr %pat, i64 %plen
+  store i8 92, ptr %star
+  %star2 = getelementptr inbounds i8, ptr %pat, i64 %plen
+  %s2 = getelementptr inbounds i8, ptr %star2, i64 1
+  store i8 42, ptr %s2
+  %s3 = getelementptr inbounds i8, ptr %star2, i64 2
+  store i8 0, ptr %s3
+  ; WIN32_FIND_DATAA is 320 bytes: dwFileAttributes(4) + 3 FILETIMEs
+  ; (24) + sizes (8) + dwReserved0/1 (8) + cFileName[260] (at offset
+  ; 44) + cAlternateFileName[14] + pad. 42 i64s = 336 bytes covers it.
+  %fd = alloca i64, i64 42
+  %find = call i64 @FindFirstFileA(ptr %pat, ptr %fd)
+  %ok = icmp ne i64 %find, -1
+  br i1 %ok, label %alloc, label %bad
+bad:
+  call void @kyro_panic_msg(ptr @msg_read_failed)
+  unreachable
+alloc:
+  %ncell = alloca i64
+  store i64 0, ptr %ncell
+  ; Count pass: FindFirstFileA already yielded the first entry.
+  br label %count
+count:
+  %n = load i64, ptr %ncell
+  %namep = call ptr @kyro_find_name(ptr %fd)
+  %first = load i8, ptr %namep
+  %is_dot = icmp eq i8 %first, 46
+  br i1 %is_dot, label %count_second, label %count_keep
+count_second:
+  %second = getelementptr inbounds i8, ptr %namep, i64 1
+  %second_b = load i8, ptr %second
+  ; Skip "." (NUL after the dot) and ".." (dot-dot-NUL). Dotfiles
+  ; like ".gitignore" are kept.
+  %is_dot_name = icmp eq i8 %second_b, 0
+  br i1 %is_dot_name, label %count_next, label %count_third
+count_third:
+  %third = getelementptr inbounds i8, ptr %namep, i64 2
+  %third_b = load i8, ptr %third
+  %is_dotdot = icmp eq i8 %third_b, 0
+  br i1 %is_dotdot, label %count_next, label %count_keep
+count_keep:
+  %nnext = add i64 %n, 1
+  store i64 %nnext, ptr %ncell
+  br label %count_next
+count_next:
+  %more = call i32 @FindNextFileA(i64 %find, ptr %fd)
+  %has = icmp ne i32 %more, 0
+  br i1 %has, label %count, label %alloc2
+alloc2:
+  %n2 = load i64, ptr %ncell
+  %arr = call ptr @kyro_arr_new(i64 %n2)
+  %kcell = alloca i64
+  store i64 0, ptr %kcell
+  ; Fill pass: restart the enumeration from the first entry.
+  call i32 @FindClose(i64 %find)
+  %find2 = call i64 @FindFirstFileA(ptr %pat, ptr %fd)
+  br label %fill
+fill:
+  %k = load i64, ptr %kcell
+  %fnamep = call ptr @kyro_find_name(ptr %fd)
+  %ffirst = load i8, ptr %fnamep
+  %fis_dot = icmp eq i8 %ffirst, 46
+  br i1 %fis_dot, label %fill_second, label %fill_keep
+fill_second:
+  %fsecond = getelementptr inbounds i8, ptr %fnamep, i64 1
+  %fsecond_b = load i8, ptr %fsecond
+  %fis_dot_name = icmp eq i8 %fsecond_b, 0
+  br i1 %fis_dot_name, label %fill_next, label %fill_third
+fill_third:
+  %fthird = getelementptr inbounds i8, ptr %fnamep, i64 2
+  %fthird_b = load i8, ptr %fthird
+  %fis_dotdot = icmp eq i8 %fthird_b, 0
+  br i1 %fis_dotdot, label %fill_next, label %fill_keep
+fill_keep:
+  %nlen = call i64 @strlen(ptr %fnamep)
+  %nbuf_len = add i64 %nlen, 1
+  %nbuf = call ptr @malloc(i64 %nbuf_len)
+  call void @llvm.memcpy.p0.p0.i64(ptr %nbuf, ptr %fnamep, i64 %nbuf_len, i1 false)
+  %slot1 = getelementptr inbounds i64, ptr %arr, i64 1
+  %slotk = getelementptr inbounds i64, ptr %slot1, i64 %k
+  %nbits = ptrtoint ptr %nbuf to i64
+  store i64 %nbits, ptr %slotk
+  %knext = add i64 %k, 1
+  store i64 %knext, ptr %kcell
+  br label %fill_next
+fill_next:
+  %fmore = call i32 @FindNextFileA(i64 %find2, ptr %fd)
+  %fhas = icmp ne i32 %fmore, 0
+  br i1 %fhas, label %fill, label %sort
+sort:
+  call i32 @FindClose(i64 %find2)
+  %n3 = load i64, ptr %ncell
+  %base = getelementptr inbounds i64, ptr %arr, i64 1
+  call void @qsort(ptr %base, i64 %n3, i64 8, ptr @kyro_strptr_cmp)
+  ret ptr %arr
+}
+
+define ptr @kyro_find_name(ptr %fd) {
+entry:
+  ; cFileName is at offset 44 (attributes + 3 FILETIMEs + sizes +
+  ; two reserved dwords).
+  %name = getelementptr inbounds i8, ptr %fd, i64 44
+  ret ptr %name
+}
+; qsort comparator over a table of char* slots.
+define i32 @kyro_strptr_cmp(ptr %a, ptr %b) {
+entry:
+  %abits = load i64, ptr %a
+  %bbits = load i64, ptr %b
+  %ap = inttoptr i64 %abits to ptr
+  %bp = inttoptr i64 %bbits to ptr
+  %r = call i32 @strcmp(ptr %ap, ptr %bp)
+  ret i32 %r
+}
 "#;
 
 /// Emit a complete LLVM IR module for the program.
@@ -2911,6 +3043,16 @@ fn emit_call(
             let _ = writeln!(
                 out,
                 "  {target_str} = call i1 @kyro_file_exists(ptr {})",
+                arg0(args)
+            );
+            return;
+        }
+        ("read_dir", 1) if arg0_ty == kyro_ir::ValueType::Str => {
+            // Sorted Array<Str> of entry names (M38); the helper owns the
+            // malloc'd name buffers.
+            let _ = writeln!(
+                out,
+                "  {target_str} = call ptr @kyro_read_dir(ptr {})",
                 arg0(args)
             );
             return;

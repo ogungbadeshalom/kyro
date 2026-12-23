@@ -4,7 +4,7 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Milestone 37 — file I/O builtins: complete** (M14 string
+**Milestone 38 — directory listing: complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
@@ -12,11 +12,12 @@ builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `insert`/`remove`, M30 `char_at`/`code_at`, M31 `to_int`/`to_float`, M32
 `concat`, M33 string move semantics, M34 drop order, M35a element-level
 copies, M35b field-string drops, M35c array-table drops, M35d copy-cost
-measurement, M36a borrowed parameters, M37 file I/O — nineteen stdlib
-slices plus six post-ADR-0005 memory-model slices).
+measurement, M36a borrowed parameters, M37 file I/O, M38 read_dir —
+twenty stdlib slices plus six post-ADR-0005 memory-model slices).
 Kyro programs can now touch the filesystem: `read_file` (whole file,
 E0802 when unreadable), `write_file`/`append_file` (return success),
-and `file_exists`, working identically in the interpreter, IR
+`file_exists`, and `read_dir` (sorted `Array<Str>` of names, E0802
+when unreadable) — all working identically in the interpreter, IR
 evaluator, and native builds. `&Type` parameters (M36a) remain
 read-only views with no boundary copy; the borrowed string-pass bench
 runs 2.7× faster than the owned one (195 ms vs
@@ -380,14 +381,14 @@ cross-platform.
 - Arrays of structs/enums, tuples, slices, selective imports, qualified
   names (`mod::item`), `pub`, packages, generic bounds/traits and generic
   `impl` blocks, closures, block comments.
-- Full standard library beyond the M37 file-I/O basics (dir listing,
-  env vars), concurrency, FFI, package manager, formatter, test
-  runner, LSP.
+- Full standard library beyond the M37/M38 file-I/O basics (env vars,
+  writes outside the working directory are un sandboxed), concurrency,
+  FFI, package manager, formatter, test runner, LSP.
 - PGO profile (deferred — needs a two-phase driver and real programs).
 
 ## Test results
 
-`cargo test --workspace` — **400 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **404 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -397,12 +398,12 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-parser (lib) | 33 |
 | kyro-parser (loader) | 9 |
 | kyro-semantics | 112 |
-| kyro-interpreter | 50 |
-| kyro-ir (faithfulness) | 85 |
+| kyro-interpreter | 52 |
+| kyro-ir (faithfulness) | 86 |
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
 | kyro-ir (externs) | 2 |
-| kyro-codegen-llvm (native execution) | 43 |
+| kyro-codegen-llvm (native execution) | 44 |
 | kyro-cli (integration) | 28 |
 
 ## Performance measurements
@@ -477,8 +478,9 @@ standard library exists.`
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array
    `len`/`contains`/`index_of`/`reverse`/`sum`/`min`/`max`/`slice`/`sort`/`first`/`last`/`insert`/`remove`/`concat`,
    math `pow`/`round`/float `abs`, and file I/O
-   `read_file`/`write_file`/`append_file`/`file_exists` (M37)
-   (remaining candidates: dir listing, env vars, more math); decide
+   `read_file`/`write_file`/`append_file`/`file_exists` (M37) plus
+   `read_dir` (M38)
+   (remaining candidates: env vars, more math); decide
    what deserves builtin status versus user-land code.
 4. Optimizer depth beyond `-O2`: LTO, `--codegen-opt` passthrough, or
    IR-level passes of our own if profiling justifies them.

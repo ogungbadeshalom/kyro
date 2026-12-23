@@ -1265,3 +1265,20 @@ fn file_io_roundtrips_native() {
     assert_eq!(output, "false\ntrue\ntrue\nonetwo\ntrue\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn read_dir_roundtrips_native() {
+    // The native @kyro_read_dir helper (FindFirstFileA/FindNextFileA)
+    // must match the interpreter: sorted names, no "." / "..".
+    let dir = std::env::temp_dir().join(format!("kyro_native_dir_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join("beta.txt"), "b").unwrap();
+    std::fs::write(dir.join("alpha.txt"), "a").unwrap();
+    let good = dir.to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "fn main() {{\n    let names = read_dir(\"{good}\")\n    print(len(names))\n    print(names[0])\n    print(names[1])\n}}"
+    );
+    let output = native_output(&src, "kyro-native-readdir.exe");
+    assert_eq!(output, "2\nalpha.txt\nbeta.txt\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

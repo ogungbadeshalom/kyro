@@ -446,6 +446,7 @@ pub fn lower(program: &Program) -> Result<Module, Vec<Diagnostic>> {
     signatures.insert("write_file".to_string(), vec![ValueType::Bool]);
     signatures.insert("append_file".to_string(), vec![ValueType::Bool]);
     signatures.insert("file_exists".to_string(), vec![ValueType::Bool]);
+    signatures.insert("read_dir".to_string(), vec![ValueType::Array(3)]);
     // Array builtins are element-generic: their result types are derived at
     // lowering/validation time from the array argument's element code, so
     // no static signature is registered (the validator special-cases them).

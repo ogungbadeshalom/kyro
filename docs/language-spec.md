@@ -473,7 +473,7 @@ Precedence from lowest to highest:
 | `sort(arr: Array<Float>) -> Array<Float>` | A NEW array with the elements in ascending order. |
 | `sort(arr: Array<String>) -> Array<String>` | A NEW array with the elements in ascending (lexicographic) order. |
 
-### 9.2 File I/O (Milestone 37)
+### 9.2 File I/O (Milestones 37–38)
 
 | Signature | Behavior |
 |-----------|----------|
@@ -481,6 +481,7 @@ Precedence from lowest to highest:
 | `write_file(path: String, contents: String) -> Bool` | Creates or truncates `path` and writes `contents`. Returns `true` on success, `false` when the file could not be opened for writing (e.g. a missing parent directory). |
 | `append_file(path: String, contents: String) -> Bool` | Creates `path` if needed, then appends `contents` (never truncates). Same `Bool` result. |
 | `file_exists(path: String) -> Bool` | Whether `path` names an openable file. Missing permission or an I/O error counts as `false`. |
+| `read_dir(path: String) -> Array<Str>` | The entry names of directory `path`, sorted, without `.` / `..` (dotfiles like `.gitignore` are kept). A directory that cannot be read (missing, no permission) is a runtime error (`E0802`). |
 
 File paths are strings; forward slashes work on Windows. The builtins are
 read-only consumers of their arguments (like `print` — arguments do not

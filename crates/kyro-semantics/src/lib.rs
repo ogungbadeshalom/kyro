@@ -61,6 +61,8 @@ pub const BUILTINS: &[(&str, &[Type], Type)] = &[
     ("write_file", &[Type::String, Type::String], Type::Bool),
     ("append_file", &[Type::String, Type::String], Type::Bool),
     ("file_exists", &[Type::String], Type::Bool),
+    // Directory listing (M38): `Array<Str>` of entry names, sorted.
+    ("read_dir", &[Type::String], Type::Array(3)),
 ];
 
 /// Element types an `Array<T>` may hold, in `ARRAY_CODES` order.

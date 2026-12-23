@@ -407,6 +407,31 @@ pub fn eval_builtin(
             let path = path.clone();
             Value::Bool(std::fs::exists(&path).unwrap_or(false))
         }
+        // Directory listing (M38): `read_dir(path) -> Array<Str>` of entry
+        // names (not full paths), sorted for determinism. Directory
+        // missing/unreadable is E0802 like read_file.
+        ("read_dir", [Value::Str(path)]) => {
+            let path = path.clone();
+            match std::fs::read_dir(&path) {
+                Ok(entries) => {
+                    let mut names: Vec<String> = entries
+                        .filter_map(|entry| entry.ok())
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect();
+                    names.sort();
+                    Value::Array(std::rc::Rc::new(
+                        names.into_iter().map(Value::Str).collect(),
+                    ))
+                }
+                Err(err) => {
+                    return Err(Diagnostic::error(
+                        "E0802",
+                        format!("cannot read directory `{path}`: {err}"),
+                        span,
+                    ))
+                }
+            }
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -2249,6 +2274,30 @@ fn main() {
     fn reading_a_missing_file_is_e0802() {
         assert_eq!(
             error_code("fn main() {\nprint(read_file(\"kyro_definitely_missing_file.txt\"))\n}"),
+            "E0802"
+        );
+    }
+
+    #[test]
+    fn read_dir_lists_sorted_names_without_dots() {
+        let dir = temp_dir();
+        let good = dir.to_string_lossy().replace('\\', "/");
+        std::fs::write(dir.join("zsub.txt"), "z").unwrap();
+        std::fs::write(dir.join("alpha.txt"), "a").unwrap();
+        std::fs::create_dir(dir.join("mid")).unwrap();
+        let src = format!(
+            "fn main() {{\nlet names = read_dir(\"{good}\")\nprint(len(names))\nprint(names[0])\nprint(names[1])\nprint(names[2])\n}}"
+        );
+        assert_eq!(output(&src), "3\nalpha.txt\nmid\nzsub.txt\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_a_missing_directory_is_e0802() {
+        assert_eq!(
+            error_code(
+                "fn main() {\nprint(read_dir(\"kyro_definitely_missing_dir\"))\n}"
+            ),
             "E0802"
         );
     }

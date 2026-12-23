@@ -875,6 +875,20 @@ decision (see `memory-model.md`) is made.
       engines (+1), native write+append+read+exists roundtrip (+1). Full
       suite 400 green.
 
+## Milestone 38 — Directory listing (done)
+
+- [x] `read_dir(path: String) -> Array<Str>`: the entry names of a
+      directory, sorted, `.` / `..` skipped (dotfiles kept). Missing or
+      unreadable directory is runtime error E0802. Read-only consumer
+      like the other file builtins.
+- [x] All four backends: checker signature table, interpreter
+      (`std::fs::read_dir` + sort), IR lowering + validator tables, and
+      native codegen (`FindFirstFileA`/`FindNextFileA`/`FindClose` +
+      `qsort` in the runtime IR — two-pass count/fill over the same
+      handle, `WIN32_FIND_DATAA::cFileName` at offset 44).
+- [x] Tests: interpreter sorted-listing/E0802 (+2), IR faithfulness
+      parity (+1), native roundtrip (+1). Full suite 404 green.
+
 Further milestones are deliberately left coarse; the next memory-model
 candidates (no `&mut`, no returned borrows, no field borrows) and
 Phase 10 traits/closures await design input.

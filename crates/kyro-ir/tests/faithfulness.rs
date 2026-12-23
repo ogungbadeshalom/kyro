@@ -1664,3 +1664,41 @@ fn file_io_stays_faithful() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn read_dir_stays_faithful() {
+    // Same reset pattern as file_io_stays_faithful: the AST and IR runs
+    // share one process (and one filesystem), so the directory contents
+    // must be identical for both engines.
+    let dir = std::env::temp_dir().join(format!("kyro_faith_dir_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join("beta.txt"), "b").unwrap();
+    std::fs::write(dir.join("alpha.txt"), "a").unwrap();
+    let good = dir.to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "fn main() {{\n    let names = read_dir(\"{good}\")\n    print(len(names))\n    print(names[0])\n    print(names[1])\n}}"
+    );
+    let program = source_to_program(&src);
+
+    let ast = ast_interp::run(&program);
+    let module = lower(&program).expect("lowering failed");
+    let ir_diagnostics = validate(&module);
+    assert!(
+        ir_diagnostics.is_empty(),
+        "IR validation failed: {ir_diagnostics:?}"
+    );
+    let ir = ir::run(&module);
+    assert!(
+        ast.error.is_none() && ir.error.is_none(),
+        "unexpected error: {:?} / {:?}",
+        ast.error,
+        ir.error
+    );
+    assert_eq!(ast.output, ir.output, "AST and IR outputs diverge");
+    assert_eq!(ast.output, "2\nalpha.txt\nbeta.txt\n");
+
+    assert_same_error(&format!(
+        "fn main() {{\n    print(read_dir(\"{good}missing\"))\n}}"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
