@@ -351,9 +351,9 @@ kyro-desktop repo.
 
 ## Not implemented
 
-- References, heap allocation by hand, drop order for aggregates
-  (arrays of strings / structs with string fields — string bindings
-  themselves drop as of M34).
+- References/borrows, heap allocation by hand, element-buffer drops for
+  aggregates (aggregate tables/fields own their copies as of M35a–M35c;
+  the buffers themselves stay bump-arena, leaks are safe).
 - Nested struct fields; struct methods that mutate through `self`
   (`self` is a field-wise copy); associated functions without a receiver;
   `Self` keyword.
