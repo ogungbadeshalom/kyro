@@ -385,7 +385,7 @@ cross-platform.
 
 ## Test results
 
-`cargo test --workspace` — **393 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **394 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -400,7 +400,7 @@ x86-64, Rust 1.100.0, LLVM 17.0.6):
 | kyro-ir (generics) | 5 |
 | kyro-ir (modules) | 2 |
 | kyro-ir (externs) | 2 |
-| kyro-codegen-llvm (native execution) | 41 |
+| kyro-codegen-llvm (native execution) | 42 |
 | kyro-cli (integration) | 28 |
 
 ## Performance measurements
@@ -466,10 +466,10 @@ standard library exists.`
 1. Borrow ergonomics base shipped (M36a: read-only `&T` parameters, no
    copy/no drop, E0905/E0906, 2.7× bench win). Follow-ups when design
    input lands: `&mut`, returned borrows, field borrows.
-2. Phase 8: the `kyro new --desktop` template and the `kyro dev`
-   hot-reload loop are done (save any watched .kyro to rebuild +
-   relaunch; failed builds keep the watcher alive). Remaining:
-   screenshot-based regression tests (needs a host pixel-read API).
+2. Phase 8 complete: `kyro new --desktop`, `kyro dev` hot-reload, and
+   screenshot-style regression via the host's `kd_draw_read_pixel` ABI
+   (native tests pin exact framebuffer checksums). Nothing open here
+   except optional polish.
 3. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

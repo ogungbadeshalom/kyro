@@ -1208,3 +1208,44 @@ fn borrowed_string_params_native_no_double_free() {
     let interp = interpreter_output(src);
     assert_eq!(native, interp, "native vs interpreter mismatch");
 }
+#[test]
+fn builds_draw_pixel_checksum_native() {
+    // Phase 8c regression: draw a deterministic scene, read pixels back
+    // through the host ABI (single-pixel form), print a checksum. The
+    // framebuffer is software, so the result is stable with no window
+    // ever shown.
+    let src = "\
+extern fn kd_window_create(title: String, w: Int, h: Int) -> Int
+extern fn kd_window_destroy(handle: Int)
+extern fn kd_draw_clear(handle: Int, color: Int)
+extern fn kd_draw_rect(handle: Int, x: Int, y: Int, w: Int, h: Int, color: Int)
+extern fn kd_draw_read_pixel(handle: Int, x: Int, y: Int) -> Int
+
+fn main() {
+    let h = kd_window_create(\"probe\", 8, 6)
+    kd_draw_clear(h, 0x112233)
+    kd_draw_rect(h, 1, 1, 3, 2, 0xFF0000)
+    var total = 0
+    var y = 0
+    while y < 6 {
+        var x = 0
+        while x < 8 {
+            total = total + kd_draw_read_pixel(h, x, y)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    print(total)
+    kd_window_destroy(h)
+}
+";
+    let output = native_output(src, "kyro-native-drawpx.exe");
+    // Deterministic: cleared background BGRA(0x112233) = 0xFF112233 on
+    // 42 pixels, 3x2 rect BGRA(0xFF0000) = 0xFFFF0000 on 6 pixels
+    // (x..x+w, y..y+h exclusive). Checksum is the sum of the signed i64
+    // words the ABI returns.
+    let bg = 0xFF112233_u32 as i64;
+    let rect = 0xFFFF0000_u32 as i64;
+    let expected = bg * 42 + rect * 6;
+    assert_eq!(output, format!("{expected}\n").replace("\r\n", "\n"));
+}
