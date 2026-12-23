@@ -369,13 +369,15 @@ exposed is fixed, and the Electron/Tauri comparison is published (Tauri
 ~19.7 MB working set / 8 MB exe, Electron ~262 MB / 357.7 MB dist, both
 vsync-capped; kyro-desktop single-digit MB, uncapped). See its
 docs/benchmarks.md. Phase 8 tooling shipped there too (`kyro new
---desktop`, `kyro dev`), and Phase 9a cross-platform scaffolding is in
-place and CI-green: both repos run GitHub Actions with Windows full
-test suites and Linux jobs (kyro runs the portable test subset — Win32
-native helpers and host-library extern tests excluded; kyro-desktop
-type-checks its stub backend exposing the same 28 kd_* ABI symbols).
-Portability fixes landed on the way: the runtime IR now splits Win32
-helpers (time/read_dir) behind cfg, Linux native links get `-lm` and
+--desktop`, `kyro dev`), and Phase 9a/9b cross-platform work is
+CI-green: both repos run GitHub Actions with Windows full test suites
+and Linux jobs (kyro-desktop type-checks its stub backend exposing the
+same 28 kd_* ABI symbols; kyro's linux job runs the full portable
+suite — only the host-library extern tests are skipped, since the time
+and directory builtins gained POSIX runtime flavors: gettimeofday/
+nanosleep/opendir-readdir with the gettimeofday tz-aliasing bug fixed).
+Portability fixes landed on the way: the runtime IR splits Win32 vs
+POSIX helper flavors behind cfg, Linux native links get `-lm` and
 `-no-pie`, and ReleaseLto uses `lld` instead of `lld-link` outside
 Windows. Real Linux/macOS rendering backends remain future work.
 
