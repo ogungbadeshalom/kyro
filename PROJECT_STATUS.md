@@ -4,7 +4,8 @@ Last updated: 2026-12-23
 
 ## Current milestone
 
-**Phase 8 tooling — `kyro new --desktop`: complete** (M14 string
+**Phase 8 tooling — `kyro new --desktop` + `kyro dev` hot-reload:
+complete** (M14 string
 builtins, M15 array `len`, M16 searches, M17 reverse, M18 `pow`/`round`, M19
 `split`/`join`, M20 `find`/`replace`, M21 `sum`, M22 `min`/`max`, M23
 `slice`, M24 `sort`, M25 `first`/`last`, M26 `substring`, M27
@@ -375,7 +376,7 @@ cross-platform.
 
 ## Test results
 
-`cargo test --workspace` — **382 passed, 0 failed** (2026-12-23, Windows
+`cargo test --workspace` — **384 passed, 0 failed** (2026-12-23, Windows
 x86-64, Rust 1.100.0, LLVM 17.0.6):
 
 | Crate | Tests |
@@ -460,9 +461,10 @@ standard library exists.`
    (docs/memory-model.md "Measured read-copy cost"). What's needed next is
    design input: read-only borrow syntax vs. regions, and static vs.
    dynamic enforcement.
-2. Phase 8 remains partially open: a hot-reload-friendly dev loop and
-   screenshot-based regression tests (roadmap); the `kyro new --desktop`
-   template itself is done.
+2. Phase 8: the `kyro new --desktop` template and the `kyro dev`
+   hot-reload loop are done (save any watched .kyro to rebuild +
+   relaunch; failed builds keep the watcher alive). Remaining:
+   screenshot-based regression tests (needs a host pixel-read API).
 3. Grow the standard library beyond the string builtins (incl.
    `split`/`join`/`find`/`replace`/`substring`/`repeat`/`pad_left`/
    `pad_right`/`trim_start`/`trim_end`/`char_at`/`code_at`/`to_int`/`to_float`), array

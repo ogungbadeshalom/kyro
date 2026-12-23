@@ -26,6 +26,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("build") => build_command(&args[1..]),
+        Some("dev") => dev_command(&args[1..]),
         Some(verb @ ("test" | "fmt" | "clean")) => {
             eprintln!("kyro: `{verb}` is not implemented yet");
             ExitCode::from(EXIT_USAGE)
@@ -54,6 +55,7 @@ usage:
                           (--release optimizes with clang -O2;
                            --profile=P picks debug, release,
                            release-lto, or size)
+  kyro dev <file.kyro>    hot-reload dev loop (rebuild + relaunch on save)
   kyro new [--desktop] <dir>  create a starter project
   kyro version            print the version
   kyro help               show this message"
@@ -243,6 +245,76 @@ fn build_command(args: &[String]) -> ExitCode {
 
     println!("Compiled {}", output.display());
     ExitCode::SUCCESS
+}
+
+/// Phase 8 hot-reload dev loop: build, run, watch *.kyro files, rebuild
+/// and relaunch on save. `kyro dev <file.kyro> [-- args...]`.
+fn dev_command(args: &[String]) -> ExitCode {
+    let mut positional: Vec<&String> = Vec::new();
+    let mut passthrough: Vec<String> = Vec::new();
+    let mut past_separator = false;
+    for arg in args {
+        if arg == "--" {
+            past_separator = true;
+        } else if past_separator {
+            passthrough.push(arg.clone());
+        } else {
+            positional.push(arg);
+        }
+    }
+    let Some(path) = positional.first() else {
+        eprintln!("kyro: usage: kyro dev <file.kyro> [-- args...]");
+        return ExitCode::from(EXIT_USAGE);
+    };
+    let source = Path::new(path);
+    if !source.exists() {
+        eprintln!("kyro: cannot read `{path}`");
+        return ExitCode::from(EXIT_ERROR);
+    }
+    // Watch every .kyro next to the entry file (same rule as imports:
+    // the CLI frontend resolves them from the entry's directory).
+    let watch_dir = source.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let newest_mtime = |dir: &Path| -> Option<std::time::SystemTime> {
+        std::fs::read_dir(dir)
+            .ok()?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().extension().is_some_and(|e| e == "kyro"))
+            .filter_map(|entry| entry.metadata().ok())
+            .filter_map(|meta| meta.modified().ok())
+            .max()
+    };
+    let mut baseline = newest_mtime(&watch_dir);
+    let exe = source.with_extension("exe");
+
+    loop {
+        print!("\x1b[2J\x1b[H"); // clear screen: one app run per screen
+        println!("kyro dev - watching {}/*.kyro (Ctrl+C to stop)", watch_dir.display());
+        let build = build_command(&[path.to_string()]);
+        if build != ExitCode::SUCCESS {
+            eprintln!("kyro dev: build failed; fix the errors and the app relaunches on save");
+        } else {
+            let mut run = std::process::Command::new(&exe);
+            run.args(&passthrough);
+            let _ = run.status();
+        }
+        // Wait for the newest .kyro mtime to move past `baseline`. The
+        // app may already be closed, so poll cheaply and bail if the
+        // source tree vanished.
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let current = newest_mtime(&watch_dir);
+            if current != baseline {
+                baseline = current;
+                break;
+            }
+            if !source.exists() {
+                return ExitCode::SUCCESS;
+            }
+        }
+        println!();
+        println!("change detected - rebuilding...");
+        println!();
+    }
 }
 
 const STARTER_PROGRAM: &str = "fn main() {\n    print(\"Hello from Kyro!\")\n}\n";

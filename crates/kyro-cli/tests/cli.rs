@@ -186,6 +186,22 @@ fn unknown_command_is_a_usage_error() {
 }
 
 #[test]
+fn dev_without_a_file_is_a_usage_error() {
+    let output = kyro(&["dev"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("kyro dev <file.kyro>"));
+}
+
+#[test]
+fn dev_relies_on_a_missing_source() {
+    // A source that vanishes ends the watch loop cleanly; a missing one
+    // is an error up front.
+    let output = kyro(&["dev", "no/such/file.kyro"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("cannot read"));
+}
+
+#[test]
 fn unimplemented_commands_say_so_instead_of_pretending() {
     for verb in ["test", "fmt", "clean"] {
         let output = kyro(&[verb]);
