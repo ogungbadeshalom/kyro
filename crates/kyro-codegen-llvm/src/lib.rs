@@ -145,16 +145,17 @@ pub fn compile_with_opt(module: &Module, output: &Path, opt: Opt) -> Result<(), 
         // WakeByAddress*, user profile).
         link.arg("-lws2_32").arg("-lntdll").arg("-lsynchronization").arg("-luserenv");
     }
-    // LTO objects (LLVM bitcode) need the flag and the LLD linker at link
-    // time; the default MSVC linker cannot consume bitcode objects.
+    // LTO objects (LLVM bitcode) need the flag and an LTO-aware linker at
+    // link time; the default MSVC linker cannot consume bitcode objects.
     // lld-link links the dynamic CRT by default, so no /MD is needed there.
-    // On non-Windows, lld-link (a PE/COFF linker) does not exist; the
-    // system lld handles ELF bitcode instead.
+    // On Linux the system lld handles ELF bitcode; on macOS the default
+    // ld64 already links bitcode — passing -fuse-ld at all breaks it
+    // (there is no `lld` binary on macOS runners).
     if opt == Opt::ReleaseLto {
         link.arg("-flto");
         if cfg!(target_os = "windows") {
             link.arg("-fuse-ld=lld-link");
-        } else {
+        } else if cfg!(target_os = "linux") {
             link.arg("-fuse-ld=lld");
         }
     }
