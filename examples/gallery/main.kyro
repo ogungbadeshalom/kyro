@@ -33,10 +33,13 @@ fn main() {
     var my = 0
     var down = false
     var was_pressed = false
+    var typed = ""
 
     var clicks = 0
     var dark = false
     var rounded = false
+    var name = ""
+    var editing = false
 
     while !kd_window_should_close(handle) {
         let tag = kd_window_poll(handle)
@@ -53,6 +56,12 @@ fn main() {
         }
         if tag == 4 {
             down = false
+        }
+        if tag == 5 {
+            let code = kd_event_int(handle, 2)
+            if code == 8 || (code >= 32 && code < 127) || code == 10 || code == 13 {
+                typed = typed + chr(code)
+            }
         }
 
         // Panel color flips with the "dark panel" checkbox.
@@ -91,6 +100,20 @@ fn main() {
         if !down {
             was_pressed = false
         }
+
+        // The name field: an editable text input under the checkboxes.
+        label(handle, 32, 130, "your name")
+        let next = text_input(handle, 32, 150, 200, name, editing, typed, mx, my, down)
+        // Enter appends "\n" in text_input: that's the commit marker.
+        let last = substring(next, len(next) - 1, 1)
+        if last == "\n" {
+            name = substring(next, 0, len(next) - 1)
+            editing = false
+        } else {
+            name = next
+            editing = true
+        }
+        typed = ""
 
         kd_draw_present(handle)
         kd_frame_wait(16)
